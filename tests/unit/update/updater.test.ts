@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -169,6 +171,51 @@ describe('downloadAndReplace', () => {
       }),
     ).rejects.toThrow('rename failed');
     expect(readFileSync(target, 'utf8')).toBe('original-binary');
+  });
+
+  const leftovers = () =>
+    readdirSync(workDir).filter((f) => f.startsWith('.ccpod-update-'));
+
+  it.each([
+    ['checksum mismatch', { fetch: fetchFor(`${'0'.repeat(64)}  ccpod-test`) }],
+    [
+      'chmod',
+      {
+        chmod: () => {
+          throw new Error('chmod failed');
+        },
+      },
+    ],
+    [
+      'rename',
+      {
+        rename: () => {
+          throw Object.assign(new Error('rename failed'), { code: 'EPERM' });
+        },
+      },
+    ],
+  ])('removes the staging directory after a %s failure', async (_, broken) => {
+    const target = targetWithOriginal();
+    await expect(
+      downloadAndReplace(release, target, {
+        fetch: fetchFor(validSums),
+        ...broken,
+      }),
+    ).rejects.toThrow();
+    expect(leftovers()).toEqual([]);
+    expect(readFileSync(target, 'utf8')).toBe('original-binary');
+  });
+
+  // `ccpod update` suggests sudo based on the error code.
+  it('keeps the error code of a failed replacement', async () => {
+    const target = targetWithOriginal();
+    rmSync(target);
+    mkdirSync(join(target, 'occupied'), { recursive: true });
+    await expect(
+      downloadAndReplace(release, target, { fetch: fetchFor(validSums) }),
+    ).rejects.toHaveProperty('code', expect.stringMatching(/^E/));
+    expect(existsSync(join(target, 'occupied'))).toBe(true);
+    expect(leftovers()).toEqual([]);
   });
 });
 

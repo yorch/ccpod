@@ -62,6 +62,7 @@ export default defineCommand({
           `Manual inspect: docker run --rm -v ${volName}:/p alpine ls /p`,
         ),
       );
+      process.exitCode = 1;
       return;
     }
 
