@@ -116,7 +116,7 @@ export async function listCcpodContainers(
           '{{.State.ExitCode}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',
           container.id,
         ]).catch(() => null);
-        if (!result || result.exitCode !== 0) {
+        if (result?.exitCode !== 0) {
           container.exitCode = null;
           container.health = null;
           return;

@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import simpleGit from 'simple-git';
 import { OFFICIAL_IMAGE } from '../constants.ts';
+import { createGit } from './git.ts';
 
 const GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
 // Hosts that serve raw file content rather than clonable repositories — must
@@ -201,7 +201,7 @@ export async function fetchProfileYaml(source: InstallSource): Promise<string> {
       const tmpBase = mkdtempSync(join(tmpdir(), 'ccpod-install-'));
       const tmpDir = join(tmpBase, 'repo');
       try {
-        await simpleGit().clone(source.url, tmpDir, ['--depth', '1']);
+        await createGit().clone(source.url, tmpDir, ['--depth', '1']);
         const profilePath = join(tmpDir, 'profile.yml');
         if (!existsSync(profilePath)) {
           throw new Error(`No profile.yml found at root of ${source.url}`);

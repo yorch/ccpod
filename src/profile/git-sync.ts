@@ -6,8 +6,8 @@ import {
   rmSync,
 } from 'node:fs';
 import chalk from 'chalk';
-import simpleGit from 'simple-git';
 import type { SyncStrategy } from '../types/index.ts';
+import { createGit } from './git.ts';
 import { shouldSync, writeSyncLock } from './lock.ts';
 
 export async function syncGitConfig(
@@ -29,7 +29,7 @@ export async function syncGitConfig(
     const tmpDir = `${configDir}.tmp-${process.pid}`;
     const rmTmp = () => rmSync(tmpDir, { force: true, recursive: true });
     rmTmp();
-    const git = simpleGit();
+    const git = createGit();
     try {
       try {
         await git.clone(repo, tmpDir, ['--depth', '1', '--branch', ref]);
@@ -74,7 +74,7 @@ export async function syncGitConfig(
   }
 
   console.log(chalk.dim('Syncing profile config...'));
-  const git = simpleGit(realpathSync(configDir));
+  const git = createGit(realpathSync(configDir));
   // Reset to FETCH_HEAD rather than `origin/<ref>`: a shallow single-branch
   // clone only tracks its clone branch, so a tag or a since-changed ref has no
   // `origin/<ref>` remote-tracking ref and `reset --hard origin/<ref>` fails
@@ -136,7 +136,7 @@ async function verifyGitCheckout(
     }
     if (!reason) {
       const canonicalDir = realpathSync(configDir);
-      const git = simpleGit(canonicalDir);
+      const git = createGit(canonicalDir);
       let worktreeRoot: string | undefined;
       try {
         // Fails on a directory that is not a git checkout, so this replaces a
@@ -229,7 +229,7 @@ function normalizeRepoUrl(repo: string): string {
  * only destructive step.
  */
 async function assertUntrackedResetSafe(configDir: string): Promise<void> {
-  const git = simpleGit(realpathSync(configDir));
+  const git = createGit(realpathSync(configDir));
   let untracked: string[];
   let incomingFiles: Set<string>;
   try {
@@ -308,7 +308,7 @@ async function cloneAtRef(
   ref: string,
 ): Promise<void> {
   mkdirSync(dir, { recursive: true });
-  const git = simpleGit(dir);
+  const git = createGit(dir);
   await git.init();
   await git.addRemote('origin', repo);
   await git.fetch('origin', ref, { '--depth': '1' });

@@ -13,10 +13,15 @@ beforeAll(async () => {
   if (exitCode !== 0) {
     throw new Error('Docker is not available — skipping integration tests');
   }
-  // Pre-pull so the first test doesn't pay for the pull inside its own timeout
-  const pull = await dockerExec(['pull', 'alpine']);
-  if (pull.exitCode !== 0) {
-    throw new Error(`Failed to pull alpine: ${pull.stderr}`);
+  // Pre-pull so the first test doesn't pay for the pull inside its own timeout.
+  // Skip it when the image is already here: Docker Hub rate-limits anonymous
+  // pulls, and even an up-to-date pull contacts the registry.
+  const present = await dockerExec(['image', 'inspect', 'alpine']);
+  if (present.exitCode !== 0) {
+    const pull = await dockerExec(['pull', 'alpine']);
+    if (pull.exitCode !== 0) {
+      throw new Error(`Failed to pull alpine: ${pull.stderr}`);
+    }
   }
   // The first `docker run` on a fresh CI runner also pays one-time costs
   // (snapshot unpack, network setup) beyond the pull; do it here so the timed

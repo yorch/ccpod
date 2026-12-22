@@ -19,7 +19,7 @@ const fakeGit = {
   },
 };
 
-mock.module('simple-git', () => ({ default: () => fakeGit }));
+mock.module('simple-git', () => ({ simpleGit: () => fakeGit }));
 const { syncGitConfig } = await import('../../../src/profile/git-sync.ts');
 
 const roots: string[] = [];

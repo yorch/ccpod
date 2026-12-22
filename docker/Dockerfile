@@ -1,12 +1,12 @@
 # uv is copied from its official image; the tag is pinned so builds are
 # reproducible; bump deliberately. PRs touching docker/ build and smoke-test
 # the image (.github/workflows/docker-check.yml).
-FROM ghcr.io/astral-sh/uv:0.12.22 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM node:24-slim
+FROM node:26-slim
 
 # bun is installed with its official script at a pinned release.
-ARG BUN_VERSION=1.4.2
+ARG BUN_VERSION=1.5.0
 
 # Install system deps + tools Claude Code actively uses:
 #   ripgrep  — Grep tool falls back to system rg
