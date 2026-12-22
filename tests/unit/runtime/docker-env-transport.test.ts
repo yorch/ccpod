@@ -92,8 +92,9 @@ process.exit(${exitCode});\n`,
   return root;
 }
 
+// Only this process's own: another ccpod may be running on the machine.
 async function listTransportDirectories() {
-  const prefix = `ccpod-env-${process.getuid?.() ?? 'user'}-`;
+  const prefix = `ccpod-env-${process.getuid?.() ?? 'user'}-${process.pid}-`;
   return (await readdir(tmpdir()))
     .filter((name) => name.startsWith(prefix))
     .sort();
