@@ -151,10 +151,9 @@ function findGitLink(projectDir: string): GitLink | null {
       throw new Unproven('the repository directory belongs to another user');
     }
   }
-  // Docker's `-v` separates its fields with a colon.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting them is the point
-  if (/[:\x00-\x1f\x7f]/.test(commonDir + project)) {
-    throw new Unproven('its path contains a colon or a control character');
+  if (/[\x00-\x1f\x7f]/.test(commonDir + project)) {
+    throw new Unproven('its path contains a control character');
   }
   return link;
 }

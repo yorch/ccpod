@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { resolveGitMount } from '../../../src/container/git-mount.ts';
 
 let root: string;
@@ -53,7 +53,7 @@ function repo(name: string): string {
 
 function worktree(main: string, path: string): string {
   const dir = join(root, path);
-  git(main, 'worktree', 'add', '-q', dir);
+  git(main, 'worktree', 'add', '-q', '--detach', dir);
   return dir;
 }
 
@@ -251,9 +251,11 @@ describe('resolveGitMount', () => {
     expectRefused(join(root, 'moved'), /does not exist/);
   });
 
-  it('refuses paths Docker cannot mount', () => {
+  it('mounts paths with a colon, but none with control characters', () => {
     const main = repo('a:b/r');
-    expectRefused(worktree(main, 'w'), /colon/);
-    expect(dirname(main)).toContain(':');
+    expect(resolveGitMount(worktree(main, 'w'), true)?.binds).toContainEqual(
+      expect.stringContaining('type=bind,"source='),
+    );
+    expectRefused(worktree(repo('r'), 'w\tx'), /git will not work/);
   });
 });
