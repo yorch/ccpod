@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { relative, sep } from 'node:path';
 import {
   CONTAINER_CONFIG_DIR,
@@ -11,9 +10,10 @@ import {
 } from '../constants.ts';
 import { pluginsVolumeName } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
-import { detectRuntime } from '../runtime/detector.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
+import { hostBind } from './mounts.ts';
+import { sshAccess } from './ssh.ts';
 
 export const LABEL_PROFILE = 'ccpod.profile';
 export const LABEL_PROJECT = 'ccpod.project';
@@ -51,6 +51,7 @@ export interface BuildSpecOptions {
 }
 
 export interface ContainerSpec {
+  /** `-v` or `--mount` values, see mounts.ts. */
   binds: string[];
   capAdd?: string[];
   cmd?: string[];
@@ -132,6 +133,18 @@ function hostIds(projectDir: string): { gid: number; uid: number } | null {
   return null;
 }
 
+// Defense-in-depth: the resolver already blocks CCPOD_* and DOCKER_* from
+// project env. A CCPOD_* could override the control vars ccpod sets itself
+// (docker's last `-e` wins), and a DOCKER_* (e.g. DOCKER_HOST) would redirect
+// the docker CLI if it ever reached its environment.
+export function stripControlEnv(
+  env: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !/^(CCPOD|DOCKER)_/i.test(key)),
+  );
+}
+
 export function buildContainerSpec(
   config: ResolvedConfig,
   projectDir: string,
@@ -145,20 +158,19 @@ export function buildContainerSpec(
   const isProxyAuth = config.auth.type === 'proxy';
 
   const binds = [
-    `${projectDir}:${CONTAINER_WORKSPACE}:rw`,
-    `${config.mergedConfigDir}:${CONTAINER_CONFIG_DIR}:ro`,
+    hostBind(projectDir, CONTAINER_WORKSPACE, 'rw'),
+    hostBind(config.mergedConfigDir, CONTAINER_CONFIG_DIR, 'ro'),
   ];
 
   // Proxy mode doesn't use a credential file — the sentinel API key and
   // ANTHROPIC_BASE_URL are injected as env vars. Skip the credentials mount
   // so no OAuth tokens enter the container.
   if (!isProxyAuth) {
-    binds.push(`${credentialsDir}:${CONTAINER_CREDENTIALS_DIR}:rw`);
+    binds.push(hostBind(credentialsDir, CONTAINER_CREDENTIALS_DIR, 'rw'));
   }
 
-  if (config.ssh.mountSshDir) {
-    binds.push(`${homedir()}/.ssh:/home/node/.ssh:ro`);
-  }
+  const ssh = sshAccess(config.ssh);
+  binds.push(...ssh.binds);
 
   binds.push(
     `${pluginsVolumeName(config.profileName)}:${CONTAINER_PLUGINS_DIR}`,
@@ -167,7 +179,15 @@ export function buildContainerSpec(
     const projectHash =
       config.stateIsolation === 'per-project' ? hash : undefined;
     binds.push(
-      `${getStateDir(config.profileName, projectHash, projectHash ? projectDir : undefined)}:${CONTAINER_STATE_DIR}:rw`,
+      hostBind(
+        getStateDir(
+          config.profileName,
+          projectHash,
+          projectHash ? projectDir : undefined,
+        ),
+        CONTAINER_STATE_DIR,
+        'rw',
+      ),
     );
   }
 
@@ -196,18 +216,7 @@ export function buildContainerSpec(
   // and transported through a private temporary env-file for Docker run/create,
   // never as values in argv or the Docker client's process environment.
   // ccpod's own control vars below are not secret and stay as plain flags.
-  // Defense-in-depth: strip CCPOD_* and DOCKER_* from secretEnv even though
-  // the resolver already blocks them from project env. A CCPOD_* in secretEnv
-  // could override the control vars we construct below (docker's last `-e`
-  // wins), and a DOCKER_* (e.g. DOCKER_HOST) would redirect the docker CLI
-  // itself when dockerSpawn merges extraEnv into its environment.
-  const secretEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(config.env)) {
-    const upper = k.toUpperCase();
-    if (!upper.startsWith('CCPOD_') && !upper.startsWith('DOCKER_')) {
-      secretEnv[k] = v;
-    }
-  }
+  const secretEnv = stripControlEnv(config.env);
   // Proxy injection happens here (after the CCPOD_*/DOCKER_* strip above) so
   // callers never have to mutate a built spec. The container runs claude in
   // API-key mode with the sentinel key; the proxy swaps in the real token.
@@ -263,22 +272,7 @@ export function buildContainerSpec(
     }
   }
 
-  if (config.ssh.agentForward && process.env.SSH_AUTH_SOCK) {
-    const sshSock = process.env.SSH_AUTH_SOCK;
-    const runtime = detectRuntime();
-    if (runtime.name === 'podman') {
-      console.warn(
-        'Warning: ssh.agentForward is not supported with Podman (host Unix sockets cannot be bind-mounted into the Podman VM). Skipping.',
-      );
-    } else if (sshSock.includes(':')) {
-      console.warn(
-        'Warning: SSH_AUTH_SOCK contains ":" and cannot be bind-mounted safely. Skipping ssh.agentForward.',
-      );
-    } else {
-      env.push('SSH_AUTH_SOCK=/run/host-services/ssh-auth.sock');
-      binds.push(`${sshSock}:/run/host-services/ssh-auth.sock:ro`);
-    }
-  }
+  env.push(...ssh.env);
 
   return {
     binds,

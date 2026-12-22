@@ -160,10 +160,11 @@ ccpod profile install <paste-string-here>
 
 ```sh
 ccpod plugins list [--profile <name>] [--json]   # list plugins in a profile's volume
+ccpod plugins update [--profile <name>]          # update the installed plugins
 ccpod plugins update --reset [--profile <name>]  # remove the plugins volume (reinstalled on next run)
 ```
 
-`plugins update` does nothing without `--reset`; with it, the volume is removed and every plugin listed under `plugins:` in the profile is reinstalled on the next `ccpod run`.
+`plugins update` refreshes the plugin marketplaces and runs `claude plugin update` for every plugin in the profile's volume, in a temporary container of the profile's image. That container gets the profile's `env` and SSH access (for private marketplaces), but not your project or Claude login. Restart running sessions to use the new versions; the command exits non-zero if any update fails. With `--reset`, the volume is removed and every plugin listed under `plugins:` in the profile is reinstalled on the next `ccpod run`.
 
 ## Image commands
 
@@ -207,7 +208,7 @@ After editing the Dockerfile, run `ccpod image build --apply` to build and activ
 ```sh
 ccpod ps [--all] [--profile <name>] [--json] [--details]  # list ccpod containers
 ccpod logs [--tail <n|all>] [--follow] [--all] [--profile <name>] [--service <name>]
-ccpod down [--all] [--profile <name>]          # stop + remove containers (and sidecars)
+ccpod down [--all] [--force] [--profile <name>]  # stop + remove containers (and sidecars)
 ccpod prune [--dry-run] [--force] [--profile <name>]
 ccpod state clear [--profile <name>] [--all] [--force]
 ```
@@ -228,7 +229,7 @@ ccpod logs --all --follow --profile team
 
 ### `ccpod down`
 
-Stops and removes the containers for the current project (matched by the `ccpod.project` label, which holds the project hash of the resolved project path; run it from the project directory). A container that is already gone is reported as such; any other stop/remove failure sets a non-zero exit code. `--all` targets every project on this machine; `--profile <name>` narrows either form to one profile.
+Stops and removes the containers for the current project (matched by the `ccpod.project` label, which holds the project hash of the resolved project path; run it from the project directory). A container that is already gone is reported as such; any other stop/remove failure sets a non-zero exit code. `--all` targets every project on this machine; in a terminal it first asks if that would stop running containers of other projects (`--force` / `--yes` skips the question, and scripts are never asked); `--profile <name>` narrows either form to one profile.
 
 ### `ccpod prune`
 
@@ -297,7 +298,7 @@ ccpod config set autoCheckUpdates false
 | Var | Purpose |
 |---|---|
 | `DOCKER_HOST` | Honored when set (including remote `tcp://` / `ssh://` hosts and an existing `unix://` socket). Otherwise ccpod auto-detects OrbStack, Docker (including rootless), Colima, or Podman. |
-| `DOCKER_SOCKET_PATH` | Override the default `/var/run/docker.sock` candidate during auto-detection. Useful for non-standard setups and tests. |
+| `DOCKER_SOCKET_PATH` | Docker socket to use instead of auto-detecting a runtime (`DOCKER_HOST` still goes first). If it does not exist, auto-detection continues without `/var/run/docker.sock`. |
 | `CCPOD_INSTALL_SKIP_VERIFY` | `install.sh` only: proceed even if the download's checksum cannot be verified. |
 | `CCPOD_TEST_DIR` | Used by tests to redirect `~/.ccpod` to a temp dir. |
 | Anything in your profile's `env:` list | Forwarded into the container. |

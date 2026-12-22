@@ -17,6 +17,8 @@ export function createGit(baseDir?: string): SimpleGit {
     allowEnvironment: Object.keys(process.env).filter((key) =>
       FORWARDED_GIT_ENV.test(key),
     ),
+    // Give up on an http(s) server that sends nothing for a minute.
+    config: ['http.lowSpeedLimit=1', 'http.lowSpeedTime=60'],
     ...(baseDir === undefined ? {} : { baseDir }),
   });
 }

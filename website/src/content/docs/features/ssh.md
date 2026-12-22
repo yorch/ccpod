@@ -17,9 +17,16 @@ ccpod forwards your host's `SSH_AUTH_SOCK` into the container. Claude can use an
 
 Requires `ssh-agent` to be running on the host with your keys added (`ssh-add ~/.ssh/id_ed25519`).
 
-### Safety check
+### Known hosts
 
-If `SSH_AUTH_SOCK` contains `:`, ccpod **rejects** it before starting the container. The colon would corrupt the Docker bind-mount spec, so we fail fast rather than mount the wrong path.
+Together with the agent, ccpod mounts your `~/.ssh/known_hosts` read-only at `/etc/ssh/ssh_known_hosts2`, a global file that ssh reads by default, so git over ssh does not stop at an unknown host key. It holds public keys only, but shows the names of hosts you connect to unless they are hashed (`HashKnownHosts yes`). It is not mounted when `agentForward` is off.
+
+### Where the socket comes from
+
+- **Linux**: the socket in `SSH_AUTH_SOCK`. If it does not exist, ccpod skips forwarding with a warning.
+- **macOS, and Docker Desktop for Linux**: containers run in a VM that cannot use a socket of the host. Docker Desktop, OrbStack and Colima offer the agent inside the VM at `/run/host-services/ssh-auth.sock`, and ccpod mounts that. With Colima, start the VM with `colima start --ssh-agent`. Which agent it is, is up to the runtime: Docker Desktop uses the one of your login session, not necessarily the `SSH_AUTH_SOCK` of your shell.
+
+When the socket belongs to another user than the one Claude runs as (Docker Desktop, or ccpod run as root on Linux), the container relays it through `/run/ccpod-ssh-agent.sock`.
 
 ### Podman limitation
 

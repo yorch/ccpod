@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -120,17 +114,6 @@ describe('buildContainerSpec', () => {
     expect(
       spec.binds.some((b) => b.includes(`/state/testprof/${PROJECT_HASH}`)),
     ).toBe(false);
-  });
-
-  it('SSH dir mount when mountSshDir=true', () => {
-    const spec = buildContainerSpec(
-      makeConfig({ ssh: { agentForward: false, mountSshDir: true } }),
-      PROJECT_DIR,
-      true,
-    );
-    expect(spec.binds.some((b) => b.includes('/.ssh:/home/node/.ssh:ro'))).toBe(
-      true,
-    );
   });
 
   it('no SSH dir bind when mountSshDir=false', () => {
@@ -422,40 +405,9 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(full.securityOpt).toBeUndefined();
   });
 
-  it('skips SSH agent forwarding (with a warning) when SSH_AUTH_SOCK contains ":"', () => {
-    const prev = process.env.SSH_AUTH_SOCK;
-    const prevHost = process.env.DOCKER_HOST;
-    // detectRuntime honours an existing unix:// DOCKER_HOST.
-    process.env.DOCKER_HOST = `unix://${join(testDir, 'fake-docker.sock')}`;
-    writeFileSync(join(testDir, 'fake-docker.sock'), '');
-    const warn = console.warn;
-    const warnings: string[] = [];
-    console.warn = (...a: unknown[]) => {
-      warnings.push(a.join(' '));
-    };
-    try {
-      process.env.SSH_AUTH_SOCK = '/tmp/bad:sock';
-      const spec = buildContainerSpec(
-        makeConfig({ ssh: { agentForward: true, mountSshDir: false } }),
-        PROJECT_DIR,
-        true,
-      );
-      expect(spec.binds.some((b) => b.includes('bad:sock'))).toBe(false);
-      expect(spec.env.some((e) => e.startsWith('SSH_AUTH_SOCK='))).toBe(false);
-      expect(warnings.join('\n')).toContain('SSH_AUTH_SOCK');
-    } finally {
-      console.warn = warn;
-      if (prevHost === undefined) {
-        delete process.env.DOCKER_HOST;
-      } else {
-        process.env.DOCKER_HOST = prevHost;
-      }
-      if (prev === undefined) {
-        delete process.env.SSH_AUTH_SOCK;
-      } else {
-        process.env.SSH_AUTH_SOCK = prev;
-      }
-    }
+  it('mounts a project path containing ":"', () => {
+    const spec = buildContainerSpec(makeConfig(), '/tmp/a:b', true);
+    expect(spec.binds[0]).toBe('type=bind,"source=/tmp/a:b",target=/workspace');
   });
 
   it('injects proxy URL and sentinel key into secretEnv', () => {

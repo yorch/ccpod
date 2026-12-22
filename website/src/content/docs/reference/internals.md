@@ -282,8 +282,9 @@ Every CLI command that accepts `--profile` validates the name with `validateProf
 ccpod run [-- claude-args]
 │
 ├─ 1. Detect container runtime (first matching socket wins)
+│     $DOCKER_HOST, then $DOCKER_SOCKET_PATH, if usable
 │     try: OrbStack (~/.orbstack/run/docker.sock)
-│          Docker   ($DOCKER_SOCKET_PATH or /var/run/docker.sock, ~/.docker/run/docker.sock)
+│          Docker   (/var/run/docker.sock, ~/.docker/run/docker.sock)
 │          Colima   (~/.colima/default/docker.sock, ~/.colima/docker.sock)
 │          Podman   ($XDG_RUNTIME_DIR/podman/podman.sock)
 │     error if none available
@@ -368,7 +369,7 @@ tests/
 
 ## Runtime socket paths
 
-`src/runtime/detector.ts` first honors `DOCKER_HOST`. A remote `tcp://` or `ssh://` value is used as-is. A `unix://` value is used only if that socket exists; otherwise detection continues. Without a usable `DOCKER_HOST`, it tries these sockets in order until one exists. OrbStack is preferred over Docker because OrbStack also installs the standard `/var/run/docker.sock` symlink, so this order ensures the native OrbStack socket is chosen when both exist:
+`src/runtime/detector.ts` first honors `DOCKER_HOST`. A remote `tcp://` or `ssh://` value is used as-is. A `unix://` value is used only if that socket exists; otherwise detection continues. An existing `DOCKER_SOCKET_PATH` comes next. Without either, it tries these sockets in order until one exists. OrbStack is preferred over Docker because OrbStack also installs the standard `/var/run/docker.sock` symlink, so this order ensures the native OrbStack socket is chosen when both exist:
 
 ```typescript
 const candidates = [
@@ -376,7 +377,7 @@ const candidates = [
   {
     name: 'docker',
     sockets: [
-      dockerSock, // $DOCKER_SOCKET_PATH, default /var/run/docker.sock
+      '/var/run/docker.sock', // left out when DOCKER_SOCKET_PATH is set
       `${home}/.docker/run/docker.sock`,
       `${XDG_RUNTIME_DIR}/docker.sock`, // rootless Docker, when XDG_RUNTIME_DIR is set
     ],
@@ -395,7 +396,7 @@ const candidates = [
 ];
 ```
 
-Set `DOCKER_HOST` to choose a daemon explicitly. Override only the default Docker socket path with `DOCKER_SOCKET_PATH` (useful for non-standard Docker installs and tests).
+Set `DOCKER_HOST` to choose a daemon explicitly. Set `DOCKER_SOCKET_PATH` to choose only the socket (useful for non-standard Docker installs and tests).
 
 Once a runtime is detected, `src/runtime/docker.ts` selects the CLI binary: `podman` when the runtime name is `podman`, `docker` for everything else. No `podman-docker` shim required.
 

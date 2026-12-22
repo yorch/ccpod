@@ -120,8 +120,8 @@ plugins:
 
 | Field | Default | Notes |
 |---|---|---|
-| `agentForward` | `true` | Forwards `SSH_AUTH_SOCK` into the container. Rejected if the value contains `:`. Not supported with Podman (skipped with a warning). |
-| `mountSshDir` | `false` | Mounts `~/.ssh` read-only. |
+| `agentForward` | `true` | Forwards your SSH agent into the container, and mounts `~/.ssh/known_hosts` read-only. See [SSH](../../features/ssh/). Not supported with Podman (skipped with a warning). |
+| `mountSshDir` | `false` | Mounts `~/.ssh` read-only. Skipped with a warning if it does not exist. |
 
 ### `network`
 

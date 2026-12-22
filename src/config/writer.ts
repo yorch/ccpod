@@ -103,6 +103,9 @@ function copyTreeSkipSymlinks(src: string, dest: string): void {
   if (stat.isDirectory()) {
     mkdirSync(dest, { recursive: true });
     for (const entry of readdirSync(src)) {
+      if (IGNORED_ASSETS.has(entry)) {
+        continue;
+      }
       copyTreeSkipSymlinks(join(src, entry), join(dest, entry));
     }
   } else {
@@ -114,10 +117,10 @@ const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
-const CACHE_FORMAT_VERSION = 6;
+const CACHE_FORMAT_VERSION = 7;
 
-// VCS metadata: useless to Claude, and a git-sourced profile's .git/config can
-// hold a token embedded in the remote URL.
+// VCS metadata, at any depth (a vendored skill repository has its own): useless
+// to Claude, and .git/config can hold a token embedded in the remote URL.
 const IGNORED_ASSETS = new Set(['.git']);
 
 // Credential files must never be copied into the (container-visible) config

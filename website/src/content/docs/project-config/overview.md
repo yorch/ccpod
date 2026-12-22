@@ -67,7 +67,7 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `config.claudeMd` | `append` \| `override` | How to combine `CLAUDE.md` files. |
 | `network` | — | Not honored. Network policy is profile-owned; a project `network:` block is ignored with a warning. See [Network Policy](../../features/network/). |
 | `ports` | object | Extra port mappings (`list`, `autoDetectMcp`). |
-| `services` | object | Extra sidecars; merged by key. **Ignored unless the profile sets `allowProjectServices: true`.** |
+| `services` | object | Extra sidecars; one with the name of a profile sidecar replaces it. **Ignored unless the profile sets `allowProjectServices: true`.** |
 | `env` | string[] | Extra env entries. Each is `KEY=value` (literal), or a bare `KEY` (forward host var — **ignored unless the profile lists `KEY` in `allowProjectEnvForward`**). Unlike profile and `--env`, project entries may **not** use `${VAR}` interpolation — a malicious project repo could otherwise exfiltrate host secrets. See [profile env reference](../../profiles/configuration/#env). |
 
 > **Note:** If the profile has [`isolation: true`](../../profiles/configuration/#isolation), this entire file is ignored — the profile config is used as-is regardless of what `.ccpod.yml` contains.

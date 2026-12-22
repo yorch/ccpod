@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { findProjectRoot } from '../../config/loader.ts';
 import { computeProjectHash } from '../../container/builder.ts';
-import { listCcpodContainers } from '../../container/list.ts';
+import { isActiveState, listCcpodContainers } from '../../container/list.ts';
 import {
   removeSidecarNetwork,
   sidecarNetworkName,
@@ -18,6 +18,12 @@ export default defineCommand({
     all: {
       default: false,
       description: 'Stop all ccpod containers on this machine',
+      type: 'boolean',
+    },
+    force: {
+      alias: ['y', 'yes'],
+      default: false,
+      description: 'Skip the --all confirmation',
       type: 'boolean',
     },
     profile: { description: 'Limit to a specific profile', type: 'string' },
@@ -50,6 +56,27 @@ export default defineCommand({
         `No ccpod containers found${args.all ? '.' : ' for this project.'}`,
       );
       return;
+    }
+
+    const others = rows.filter(
+      (row) => row.project !== currentProjectHash && isActiveState(row.state),
+    );
+    if (others.length > 0 && !args.force && process.stdin.isTTY) {
+      console.log('Still running for other projects:');
+      for (const row of others) {
+        console.log(
+          `  ${chalk.cyan(row.name)}${row.workdir ? chalk.dim(` ${row.workdir}`) : ''}`,
+        );
+      }
+      const { confirm } = await import('@inquirer/prompts');
+      const ok = await confirm({
+        default: false,
+        message: `Stop ${others.length === 1 ? 'it' : `all ${others.length}`} as well?`,
+      });
+      if (!ok) {
+        console.log('Aborted.');
+        return;
+      }
     }
 
     const networks = new Map<string, { profile: string; project: string }>();

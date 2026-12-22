@@ -110,6 +110,43 @@ done
 # host uid on Linux, so chown-ing the state bind mount is a no-op there.)
 chown -R node:node "${CLAUDE_DIR}" "${NODE_HOME}" /ccpod/plugins /ccpod/state 2>/dev/null || true
 
+# 4b. SSH: let `node` use what the host shared.
+if [ -f /etc/ssh/ssh_known_hosts2 ] && ! "${GOSU}" node test -r /etc/ssh/ssh_known_hosts2; then
+  # A 0600 file of another uid (root on the host): give ssh a readable copy.
+  cat /etc/ssh/ssh_known_hosts2 >> /etc/ssh/ssh_known_hosts && \
+    chmod 644 /etc/ssh/ssh_known_hosts
+fi
+if [ -n "${SSH_AUTH_SOCK}" ] && [ ! -S "${SSH_AUTH_SOCK}" ]; then
+  echo "ccpod: warning: the host offers no SSH agent (with Colima, start it with --ssh-agent)" >&2
+elif [ -n "${SSH_AUTH_SOCK}" ] && [ "$(stat -c %u "${SSH_AUTH_SOCK}")" != "$(id -u node)" ]; then
+  # Another uid owns the socket (always root on Docker Desktop, or root on a
+  # Linux host). Opening its mode would not do: ssh-agent itself refuses other
+  # users. So root relays. `env -i`, because NODE_OPTIONS could load code that
+  # `node` can write; the path is also known to src/container/runner.ts.
+  if command -v node >/dev/null 2>&1; then
+    rm -f /run/ccpod-ssh-agent.sock
+    (cd / && umask 177 && exec env -i "$(command -v node)" -e '
+      const net = require("net"), fs = require("fs");
+      const [from, to, uid, gid] = process.argv.slice(1);
+      // Ctrl-C in the terminal reaches the whole process group.
+      for (const s of ["SIGINT", "SIGQUIT", "SIGHUP"]) process.on(s, () => {});
+      net.createServer({ allowHalfOpen: true }, (client) => {
+        const agent = net.connect({ path: from, allowHalfOpen: true });
+        client.on("error", () => agent.destroy()).pipe(agent);
+        agent.on("error", () => client.destroy()).pipe(client);
+      }).listen(to, () => fs.chownSync(to, +uid, +gid));
+    ' "${SSH_AUTH_SOCK}" /run/ccpod-ssh-agent.sock "$(id -u node)" "$(id -g node)") </dev/null >/dev/null 2>&1 &
+    _n=0
+    until [ "$(stat -c %u /run/ccpod-ssh-agent.sock 2>/dev/null)" = "$(id -u node)" ] || [ "$_n" -ge 50 ]; do
+      sleep 0.1
+      _n=$((_n + 1))
+    done
+    export SSH_AUTH_SOCK=/run/ccpod-ssh-agent.sock
+  else
+    echo "ccpod: warning: the SSH agent belongs to another user and this image has no node to relay it; ssh cannot use it" >&2
+  fi
+fi
+
 # 5. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then

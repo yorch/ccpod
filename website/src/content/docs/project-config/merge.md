@@ -34,7 +34,7 @@ When the profile sets `isolation: true`, **all project config is ignored** — m
 | `.claude/` (`settings.json`, `skills/`, `hooks`, agents, commands) | Not merged. The profile's become Claude's user-level config; Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt. Claude Code then applies its own precedence (project settings over user settings). |
 | `CLAUDE.md` | Profile content first, then project appended. Set `config.claudeMd: override` to replace. |
 | `plugins` | The install list lives in the profile only. |
-| `services` | Merged by key — only if the profile sets `allowProjectServices: true`; otherwise project services are ignored. |
+| `services` | Combined by service name — only if the profile sets `allowProjectServices: true`; otherwise project services are ignored. A project service with the name of a profile service replaces it whole; ccpod warns about the settings lost. See [Sidecar Services](../../features/sidecars/#when-to-use-a-profile-sidecar-vs-a-project-sidecar). |
 | `env` | Union of both lists. Project bare names (host-var forwarding) need `allowProjectEnvForward` in the profile. |
 | `ports.list` | Concatenated; project ports bind to `127.0.0.1` only. If the profile and the project publish the same host port, the profile's entry is used. |
 | `network` | Ignored. The policy and allow-list are profile-owned; a project that declares `network:` gets a warning. See [Network Policy](../../features/network/). |

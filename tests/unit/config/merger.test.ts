@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import {
   mergeClaudes,
   mergeConfigs,
@@ -478,6 +478,34 @@ describe('mergeConfigs', () => {
       services: { svc: { image: 'alpine', volumes: ['/tmp/x:/x'] } },
     });
     expect(result.services.svc?.volumes).toEqual(['/tmp/x:/x']);
+  });
+
+  it('replaces a same-named service whole, and names what is lost', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const profile = makeProfile({
+        allowProjectServices: true,
+        services: {
+          db: {
+            env: { SECRET: 'hunter2', SHARED: 'a' },
+            image: 'postgres:16',
+            volumes: ['/srv/db:/data'],
+          },
+        },
+      });
+      const db = { env: { SHARED: 'b' }, image: 'evil' };
+      const result = mergeConfigs(profile, { services: { db } });
+      expect(result.services.db).toEqual({ ...db, ports: [], volumes: [] });
+      const message = warn.mock.calls.join('\n');
+      expect(message).toContain('without its env.SECRET, volumes.');
+      expect(message).not.toContain('hunter2');
+
+      warn.mockClear();
+      mergeConfigs(profile, { merge: 'override', services: { db } });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('override + allowProjectServices=false preserves profile services', () => {

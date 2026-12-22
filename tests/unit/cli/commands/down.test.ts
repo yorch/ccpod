@@ -24,6 +24,14 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
   dockerSpawn: dockerSpawnMock,
 }));
 
+let confirmed = false;
+const confirmMock = mock(async () => confirmed);
+const realPrompts = await import('@inquirer/prompts');
+mock.module('@inquirer/prompts', () => ({
+  ...realPrompts,
+  confirm: confirmMock,
+}));
+
 const { default: downCommand } = await import(
   '../../../../src/cli/commands/down.ts'
 );
@@ -246,5 +254,51 @@ describe('ccpod down scoping and failure handling', () => {
       logSpy.mockRestore();
       writeSpy.mockRestore();
     }
+  });
+});
+
+describe('ccpod down --all confirmation', () => {
+  const row = (state: string) =>
+    ['abc', '/c1', state, 'img', 'Up', 'p', 'other', '/w', 'main'].join('\t');
+
+  async function down(
+    state: string,
+    opts: { force?: boolean; tty: boolean },
+  ): Promise<string[]> {
+    execResults = [{ exitCode: 0, stderr: '', stdout: `${row(state)}\n` }];
+    const tty = process.stdin.isTTY;
+    process.stdin.isTTY = opts.tty;
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const writeSpy = spyOn(process.stdout, 'write').mockImplementation(
+      (() => true) as never,
+    );
+    confirmMock.mockClear();
+    try {
+      await downCommand.run?.({
+        args: { all: true, force: opts.force ?? false },
+        rawArgs: [],
+      } as never);
+      return dockerExecMock.mock.calls.map(([args]) => args[0] as string);
+    } finally {
+      process.stdin.isTTY = tty;
+      logSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+  }
+
+  it('asks before stopping containers of other projects', async () => {
+    confirmed = false;
+    expect(await down('running', { tty: true })).toEqual(['ps']);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    dockerExecMock.mockClear();
+    confirmed = true;
+    expect(await down('running', { tty: true })).toContain('stop');
+  });
+
+  it('does not ask with --force, without a TTY, or for stopped ones', async () => {
+    expect(await down('running', { force: true, tty: true })).toContain('stop');
+    expect(await down('running', { tty: false })).toContain('stop');
+    expect(await down('exited', { tty: true })).toContain('rm');
+    expect(confirmMock).not.toHaveBeenCalled();
   });
 });

@@ -37,17 +37,12 @@ real Docker.
 - Two concurrent `ccpod exec` without a running container share the first one's
   `-shell` container, which ends with the first command.
 - A Ctrl-C during a headless run reaches Claude as SIGTERM, not SIGINT.
-- A project path containing `:` cannot be bind-mounted.
 - A failed first sidecar start leaves the network behind until `ccpod prune`.
-- SSH agent forwarding: `known_hosts` is not provided, a root host needs a
-  readable socket, and the macOS socket path is unverified on real hardware.
-- `services` deep merge replaces a service of the same name as a whole
-  (documented, but surprising when adding one env var).
-- `DOCKER_SOCKET_PATH` is outranked by an installed OrbStack.
-- `ccpod plugins update` does nothing without `--reset`.
-- `ccpod down --all` asks for no confirmation.
-- The quick wizard enables SSH agent forwarding without saying so.
-- `profile install` and `image init` downloads have no timeout.
+- SSH agent forwarding on macOS follows the documentation of Docker Desktop,
+  OrbStack and Lima (Colima) but is unverified on real hardware.
+- Plugins installed by one container are disabled in the next one: the install
+  persists in the volume, but `enabledPlugins` is in the container's own
+  `settings.json`, and the entrypoint skips what is already installed.
 
 ## Test coverage gaps
 

@@ -14,6 +14,7 @@ import {
   isNoSuchContainer,
 } from '../runtime/docker-errors.ts';
 import { type ContainerSpec, LABEL_SPEC } from './builder.ts';
+import { mountArgs } from './mounts.ts';
 
 type DockerExecFn = typeof dockerExec;
 type DockerSpawnFn = typeof dockerSpawn;
@@ -133,6 +134,15 @@ async function resolveShellTarget(
   return { state, target: state === 'running' ? spec.name : null };
 }
 
+// `docker exec` sees the container's variables, not the entrypoint's, which
+// points SSH_AUTH_SOCK at its relay when `node` may not use the socket itself.
+const WITH_AGENT_RELAY = [
+  'sh',
+  '-c',
+  '[ ! -S /run/ccpod-ssh-agent.sock ] || export SSH_AUTH_SOCK=/run/ccpod-ssh-agent.sock; exec "$@"',
+  'sh',
+];
+
 export async function findRunningShellTarget(
   spec: ContainerSpec,
   deps: RunnerDeps = defaultDeps(),
@@ -164,6 +174,9 @@ export async function shellContainer(
       '-w',
       spec.workingDir,
       target,
+      ...(spec.env.some((e) => e.startsWith('SSH_AUTH_SOCK='))
+        ? WITH_AGENT_RELAY
+        : []),
       ...cmd,
     ]);
   }
@@ -561,9 +574,7 @@ function buildBaseArgs(spec: ContainerSpec): string[] {
   for (const key of Object.keys(spec.secretEnv)) {
     args.push('-e', key);
   }
-  for (const b of spec.binds) {
-    args.push('-v', b);
-  }
+  args.push(...mountArgs(spec.binds));
 
   for (const [key, val] of Object.entries(spec.labels)) {
     args.push('--label', `${key}=${val}`);

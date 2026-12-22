@@ -129,7 +129,7 @@ env:
 | `settings.json`, skills, hooks | Not merged: the profile's become the user-level config, and Claude Code reads the project's `.claude/` itself |
 | `CLAUDE.md` | Profile content first, project appended (or `override` to replace) |
 | plugins | Profile-only (`plugins:` in `profile.yml`); projects cannot change the `plugins:` install list |
-| `services` | Merged by key — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |
+| `services` | Combined by name, a project service replacing the profile's of the same name — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |
 | `env` | Union of both lists (project bare-name forwards need `allowProjectEnvForward`) |
 
 ---
@@ -164,7 +164,7 @@ ccpod profile install <source>   Install a profile from URL, git repo, or base64
 ccpod profile export <name>      Print a portable base64-encoded profile blob
 
 ccpod plugins list [--profile <name>]
-ccpod plugins update --reset [--profile <name>]   Remove the plugins volume (reinstalled next run)
+ccpod plugins update [--profile <name>] [--reset]   Update installed plugins; --reset removes them all (reinstalled next run)
 
 ccpod image init [--profile <name>]       Download Dockerfile for local customization
 ccpod image init --from <url>             Use a custom Dockerfile URL
@@ -176,7 +176,7 @@ ccpod ps                         List running ccpod containers
 ccpod ps --all                   Include stopped containers (also: --profile, --json, --details)
 ccpod logs --all --follow        Follow logs from every project
 ccpod down                       Stop Claude container + sidecars for $PWD
-ccpod down --all                 Stop every ccpod container on this machine
+ccpod down --all [--force]       Stop every ccpod container on this machine
 ccpod down --profile <name>      Limit teardown to a specific profile
 
 ccpod state clear [--profile <name>]      Delete state directory (resets projects/todos)

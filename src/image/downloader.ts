@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GITHUB_RAW_BASE_URL } from '../constants.ts';
+import { fetchWithTimeout } from '../util/fetch.ts';
 import { VERSION } from '../version.ts';
 
 const DOCKER_BASE_URL = `${GITHUB_RAW_BASE_URL}/v${VERSION}/docker`;
@@ -13,9 +14,9 @@ async function fetchWithFallback(
   fallbackUrl: string,
   label: string,
 ): Promise<string> {
-  const res = await fetch(primaryUrl);
+  const res = await fetchWithTimeout(primaryUrl);
   if (res.ok) {
-    return res.text();
+    return res.text;
   }
   if (res.status !== 404) {
     throw new Error(`Failed to download ${label}: HTTP ${res.status}`);
@@ -23,9 +24,9 @@ async function fetchWithFallback(
   process.stderr.write(
     `Warning: v${VERSION} tag not found for ${label}, falling back to main branch.\n`,
   );
-  const fallback = await fetch(fallbackUrl);
+  const fallback = await fetchWithTimeout(fallbackUrl);
   if (fallback.ok) {
-    return fallback.text();
+    return fallback.text;
   }
   throw new Error(`Failed to download ${label}: HTTP ${fallback.status}`);
 }

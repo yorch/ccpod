@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OFFICIAL_IMAGE } from '../constants.ts';
+import { fetchWithTimeout } from '../util/fetch.ts';
 import { createGit } from './git.ts';
 
 const GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
@@ -218,11 +219,11 @@ export async function fetchProfileYaml(source: InstallSource): Promise<string> {
       }
     }
     case 'url': {
-      const res = await fetch(source.url);
+      const res = await fetchWithTimeout(source.url);
       if (!res.ok) {
         throw new Error(`Failed to fetch ${source.url}: HTTP ${res.status}`);
       }
-      return res.text();
+      return res.text;
     }
     case 'file': {
       if (!existsSync(source.path)) {

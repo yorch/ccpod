@@ -132,7 +132,7 @@ All ccpod-managed containers get these labels for discovery (used by `ccpod ps` 
 - `--file` paths are rejected if absolute or starting with `..`.
 - Merged config dirs are written mode `0o700`, files `0o600`.
 - `SSH_AUTH_SOCK` is rejected if it contains `:`.
-- `DOCKER_SOCKET_PATH` env var lets ops override the hardcoded socket path for non-standard setups.
+- `DOCKER_SOCKET_PATH` env var selects the socket for non-standard setups, before any auto-detection.
 
 ## See also
 

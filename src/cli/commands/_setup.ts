@@ -235,7 +235,7 @@ async function assertHeadlessAuth(
 
 // Returns the image reference to run: the configured image, or a locally
 // built tag when the profile points at a Dockerfile.
-async function resolveImage(
+export async function resolveImage(
   partial: Pick<ResolvedConfig, 'image' | 'dockerfile'>,
   profileName: string,
   rebuild: boolean,

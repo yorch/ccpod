@@ -11,6 +11,7 @@ import {
   getProfileDir,
   updateProfileDockerfile,
 } from '../../../profile/manager.ts';
+import { fetchWithTimeout } from '../../../util/fetch.ts';
 import { rejectExtraPositionals } from '../../args.ts';
 import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
@@ -65,13 +66,13 @@ export default defineCommand({
     if (args.from) {
       // Custom URL: only fetch the Dockerfile
       console.log(chalk.dim(`Downloading Dockerfile from ${url}...`));
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url);
       if (!res.ok) {
         exitWithError(
           new Error(`Failed to download Dockerfile: HTTP ${res.status}`),
         );
       }
-      writeFileSync(destPath, await res.text(), { mode: 0o644 });
+      writeFileSync(destPath, res.text, { mode: 0o644 });
     } else {
       // Official: use shared downloader (fetches Dockerfile + entrypoint.sh)
       console.log(chalk.dim(`Downloading Dockerfile from ${url}...`));

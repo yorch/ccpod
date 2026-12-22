@@ -331,6 +331,12 @@ export async function runWizard(profileName = 'default'): Promise<void> {
 
   // Quick mode — defaults for everything else
   if (mode === 'quick') {
+    console.log();
+    console.log(
+      chalk.dim(
+        'Your SSH agent will be available in the container, so git can use your\nkeys. To turn that off, set ssh.agentForward: false in the profile.',
+      ),
+    );
     const written = await writeProfile(profileName, totalSteps, {
       auth,
       config: buildEmptyConfig(),

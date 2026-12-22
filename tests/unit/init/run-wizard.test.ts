@@ -53,6 +53,7 @@ describe('runWizard', () => {
   it('quick mode asks for auth only and creates the config dir', async () => {
     answers.push('quick', 'env', 'MY_KEY', true);
     await runWizard('quick');
+    expect(log.mock.calls.join('\n')).toContain('ssh.agentForward: false');
     const profileDir = join(dir, 'profiles', 'quick');
     expect(asked).toHaveLength(4);
     expect(asked[1]).toBe('[2/3] Auth method');

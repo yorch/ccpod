@@ -290,6 +290,17 @@ describe('writeMergedConfig', () => {
 });
 
 describe('VCS metadata', () => {
+  it('leaves out .git at every depth', () => {
+    const profileDir = makeTempDir();
+    const nested = join(profileDir, 'skills', 'vendored');
+    mkdirSync(join(nested, '.git'), { recursive: true });
+    writeFileSync(join(nested, '.git', 'config'), 'url = https://tok@host');
+    writeFileSync(join(nested, 'SKILL.md'), 'x');
+    const out = run(profileDir, 'nested-git', {});
+    expect(existsSync(join(out, 'skills/vendored/SKILL.md'))).toBe(true);
+    expect(existsSync(join(out, 'skills/vendored/.git'))).toBe(false);
+  });
+
   it('is neither copied nor part of the content hash', () => {
     const profileDir = makeTempDir();
     mkdirSync(join(profileDir, '.git'));
