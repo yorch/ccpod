@@ -233,7 +233,7 @@ services:
 profile: personal
 merge: deep                         # "deep" | "override"
 
-claudeArgs:                         # deep: appended after profile; override: replaces profile
+claudeArgs:                         # model, effort and verbosity only, unless the profile sets allowProjectClaudeArgs
   - "--verbose"
 
 config:

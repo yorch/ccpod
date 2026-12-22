@@ -1,5 +1,6 @@
 import { explainProjectEnvEntry } from '../auth/resolver.ts';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
+import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
 
 export function redactLiteral(_value: string): string {
   return '<redacted>';
@@ -37,6 +38,27 @@ export function redactServiceEnv<T extends Record<string, unknown>>(
   ) as T;
 }
 
+function explainClaudeArgsSource(
+  profile: ProfileConfig,
+  project: ProjectConfig | null,
+): string {
+  if (!project || profile.isolation) {
+    return 'profile';
+  }
+  const args = project.claudeArgs ?? [];
+  if (!profile.allowProjectClaudeArgs) {
+    return filterProjectClaudeArgs(args).accepted.length > 0
+      ? 'profile + permitted project flags'
+      : 'profile';
+  }
+  if (project.merge === 'override') {
+    return project.claudeArgs
+      ? 'project (override)'
+      : 'project (empty override)';
+  }
+  return project.claudeArgs ? 'profile + project' : 'profile';
+}
+
 export function explainConfig(
   profile: ProfileConfig,
   project: ProjectConfig | null,
@@ -54,6 +76,15 @@ export function explainConfig(
       ignored.push({
         path: 'project.network',
         reason: 'network policy is profile-owned',
+      });
+    }
+    const refusedArgs = profile.allowProjectClaudeArgs
+      ? []
+      : filterProjectClaudeArgs(project.claudeArgs ?? []).refused;
+    if (refusedArgs.length > 0) {
+      ignored.push({
+        path: `project.claudeArgs (${describeRefusedArgs(refusedArgs)})`,
+        reason: 'profile allowProjectClaudeArgs is false',
       });
     }
     if (project.init?.length && !profile.allowProjectInit) {
@@ -95,8 +126,6 @@ export function explainConfig(
     projectApplied &&
     profile.allowProjectServices &&
     Object.keys(project?.services ?? {}).length > 0;
-  const projectInitApplies =
-    projectApplied && profile.allowProjectInit && project?.init !== undefined;
   const sources = {
     allowProject: 'profile',
     auth: 'profile',
@@ -104,14 +133,7 @@ export function explainConfig(
       projectApplied && project?.ports?.autoDetectMcp !== undefined
         ? 'project'
         : 'profile',
-    claudeArgs:
-      projectApplied && project?.claudeArgs !== undefined
-        ? project?.merge === 'override'
-          ? 'project (override)'
-          : 'profile + project'
-        : projectApplied && project?.merge === 'override'
-          ? 'project (empty override)'
-          : 'profile',
+    claudeArgs: explainClaudeArgsSource(profile, project),
     claudeMd: profile.isolation
       ? 'profile'
       : project?.config?.claudeMd === 'override'
@@ -120,12 +142,13 @@ export function explainConfig(
     env: 'profile entries, then eligible project entries (values never resolved)',
     git: 'profile',
     image: 'profile',
-    init:
-      projectApplied && project?.merge === 'override'
-        ? projectInitApplies && project?.init?.length
+    init: !(projectApplied && profile.allowProjectInit)
+      ? 'profile'
+      : project?.merge === 'override'
+        ? project.init?.length
           ? 'project (override)'
           : 'project (empty override)'
-        : projectInitApplies && project?.init?.length
+        : project?.init?.length
           ? 'profile + project'
           : 'profile',
     isolation: 'profile',

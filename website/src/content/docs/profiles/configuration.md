@@ -208,11 +208,15 @@ allowProjectEnvForward:
   - NPM_TOKEN
 ```
 
-Project `KEY=literal` entries are unaffected. Profile `env:` and `--env` are trusted and can forward anything.
+Project `KEY=literal` entries do not need this, but [blocked names](../../project-config/overview/#what-a-project-cant-do) stay blocked. Profile `env:` and `--env` are trusted and can forward anything.
 
 ### `allowProjectServices`
 
 Default `false`. When `true`, the `services:` declared in a project's `.ccpod.yml` are started as sidecars. Otherwise they are ignored with a warning. Even when enabled, project service volumes and ports are sanitized (named volumes only, loopback ports only) unless `allowProjectHostMounts` is also set. Named volumes whose names start with `ccpod-` are rejected, so a project cannot mount ccpod's plugin volumes. See [Untrusted repos](../../guides/untrusted-repos/).
+
+### `allowProjectClaudeArgs`
+
+Default `false`. A project's `claudeArgs` may then contain only `--model`, `--effort`, `--fallback-model` and `--verbose`; other flags are ignored with a warning, and the profile's own `claudeArgs` always apply, also with `merge: override`. When `true`, a project may pass any flag to `claude`. That includes turning off permission prompts, and `--settings`, which can redirect API traffic together with your key. Turn it on only for repos you trust, or put the flags in the profile.
 
 ### `allowProjectInit`
 
@@ -228,7 +232,7 @@ Optional free-text label shown in `ccpod profile list`. It has no effect on the 
 
 ### `claudeArgs`
 
-A list of extra CLI flags passed verbatim to the `claude` command on every run. These are appended before any `claudeArgs` in the project config.
+A list of extra CLI flags passed verbatim to the `claude` command on every run. They come before the `claudeArgs` of the project config, which are limited unless [`allowProjectClaudeArgs`](#allowprojectclaudeargs) is on.
 
 ```yaml
 claudeArgs:
@@ -245,7 +249,7 @@ init:
   - git config --global pull.rebase true
 ```
 
-Merge behaviour: in `deep` mode (default) profile commands run first, project commands appended. In `override` mode, project commands replace profile commands entirely. When `isolation: true`, project `init` is ignored.
+Merge behaviour: in `deep` mode (default) profile commands run first, project commands appended. In `override` mode, project commands replace profile commands entirely. Both need `allowProjectInit: true`; without it the profile's commands always run. When `isolation: true`, project `init` is ignored.
 
 ### `isolation`
 

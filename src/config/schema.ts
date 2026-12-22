@@ -110,6 +110,7 @@ export function isHostnameAllowEntry(entry: string): boolean {
 
 export const profileConfigSchema = z
   .object({
+    allowProjectClaudeArgs: z.boolean().default(false),
     allowProjectEnvForward: z.array(z.string()).default([]),
     allowProjectHostMounts: z.boolean().default(false),
     allowProjectInit: z.boolean().default(false),

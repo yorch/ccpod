@@ -259,6 +259,7 @@ describe('summarizeProfileRisks', () => {
   it('lists init commands, sidecars, ssh mount, open network and trust flags', () => {
     const lines = summarizeProfileRisks({
       ...benign,
+      allowProjectClaudeArgs: true,
       allowProjectInit: true,
       config: { repo: 'https://example.com/cfg.git' },
       // biome-ignore lint/suspicious/noTemplateCurlyInString: literal profile env entry
@@ -272,6 +273,7 @@ describe('summarizeProfileRisks', () => {
     expect(lines).toContain('postgres:16');
     expect(lines).toContain('~/.ssh');
     expect(lines).toContain('network.policy: full');
+    expect(lines).toContain('allowProjectClaudeArgs');
     expect(lines).toContain('allowProjectInit');
     expect(lines).toContain('https://example.com/cfg.git');
     // biome-ignore lint/suspicious/noTemplateCurlyInString: literal profile env entry
