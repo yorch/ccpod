@@ -1,5 +1,35 @@
 # ccpod
 
+## 0.11.0
+
+### Minor Changes
+
+- [#48](https://github.com/yorch/ccpod/pull/48) [`c63dcbb`](https://github.com/yorch/ccpod/commit/c63dcbbb6bf8eb358b93227d858e53834ea6f5fc) Thanks [@yorch](https://github.com/yorch)! - **Changes for existing profiles (security):** each project now has its own installed plugins. Before, all projects of a profile shared one volume, so code in one project could alter a plugin that the next project ran with its login.
+  
+  - **What you will notice:** the first `ccpod run` in each project installs the plugins listed under `plugins:` again. Plugins you installed by hand (`/plugin`) are not carried over, because they may have been altered: add them to `plugins:` in the profile, or install them again where you need them. Marketplaces you added yourself are not carried over either: add `claude plugin marketplace add <source>` to `init:` in the profile. ccpod reminds you once per profile.
+  - **To keep sharing them,** set the new `pluginIsolation: per-profile` in the profile. Do so only if you trust all of its projects.
+  - `ccpod plugins list` and `ccpod plugins update` act on the current project; the new `--all` covers every project of the profile. `ccpod plugins update --reset --all` also removes the old shared volume; stop its containers first (`ccpod down`, or `ccpod prune` for stopped ones).
+  - `ccpod prune` also removes the plugins of projects whose directory no longer exists. It keeps the old shared volume and prints the command to remove it. `ccpod profile delete` removes all of the profile's plugins volumes.
+
+- [#48](https://github.com/yorch/ccpod/pull/48) [`c63dcbb`](https://github.com/yorch/ccpod/commit/c63dcbbb6bf8eb358b93227d858e53834ea6f5fc) Thanks [@yorch](https://github.com/yorch)! - **Changes for existing profiles (security):** projects that share a profile no longer reach each other through the saved logins:
+  
+  - Code in the container can no longer read or change `~/.ccpod/credentials/<profile>`. This needs the image of this release; ccpod warns when yours is older (`ccpod image pull`, or `ccpod run --rebuild` for your own Dockerfile) and works with it as before.
+  - MCP servers, MCP logins and other settings that a session saves now stay in that project. The Claude login, the account, onboarding and a few preferences remain shared. **`claude mcp add -s user` therefore no longer reaches the profile's other projects**; servers you added earlier still do, but you may have to sign in to them once per project. The docs (Persistent or Ephemeral Claude State) show how to give a server to all projects of a profile.
+  - If you ran code you do not trust with a profile, check once what it may have left for the other projects: `jq '{mcpServers, env}' ~/.ccpod/credentials/<profile>/.claude.json`.
+
+- [#48](https://github.com/yorch/ccpod/pull/48) [`c63dcbb`](https://github.com/yorch/ccpod/commit/c63dcbbb6bf8eb358b93227d858e53834ea6f5fc) Thanks [@yorch](https://github.com/yorch)! - **Profiles created by `ccpod init` and `ccpod profile create` are more restrictive.** Existing and installed profiles keep their settings.
+  
+  - **Network:** the wizard suggests a network filtered by host name, with a list of package registries, GitHub, GitLab and what Claude needs written to `profile.yml`. Other hosts are blocked, including web pages Claude tries to fetch. You can edit the list or choose full access instead.
+  - **SSH:** the SSH agent is off unless you turn it on in full mode. The docs show how to use private repositories over HTTPS with a token.
+  - When a session ends, ccpod names the hosts the filter refused (needs the image of this release: `ccpod image pull`).
+  - An old copy of the official image is updated automatically when the profile filters by host name. Other start-up errors of the filter say how to fix them.
+  - `ccpod init` without a terminal fails at once instead of hanging.
+  
+  **Changes for existing profiles with `network.policy: restricted`:**
+  
+  - The container can now reach the sidecars declared in the same profile without listing them in `network.allow`. If you kept one blocked on purpose, note that this no longer works. Sidecars declared by a project stay blocked unless listed; ccpod now warns and names what to add. Project service names with a dot are refused, because they could pass for an allowed internet host.
+  - With `auth.type: api-key`, `platform.claude.com` is allowed. Without it, the first start of Claude Code failed.
+
 ## 0.10.0
 
 ### Minor Changes
