@@ -60,7 +60,7 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 5. Write merged config
 
-`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. The project's `.claude/` is not part of it. The project `CLAUDE.md` is read only when it resolves to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
+`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). Files over 1 MiB are identified by size and mtime instead of content. The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. The project's `.claude/` is not part of it. The project `CLAUDE.md` is read only when it resolves to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
 
 ### 6. Build container spec
 
@@ -113,6 +113,7 @@ If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rul
 | `src/mcp/parser.ts` | Parse `.mcp.json`, extract HTTP/SSE ports. |
 | `src/image/manager.ts` | Pull or `docker build` the image. |
 | `src/auth/resolver.ts` | Resolve auth block to env/creds. |
+| `src/auth/detector.ts` | Find auth sources on the host for the setup wizard. |
 
 ## Container labels
 

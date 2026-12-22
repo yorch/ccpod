@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -296,5 +298,63 @@ describe('VCS metadata', () => {
     expect(existsSync(join(first, '.git'))).toBe(false);
     writeFileSync(join(profileDir, '.git', 'FETCH_HEAD'), 'changed');
     expect(run(profileDir, 'x', {})).toBe(first);
+  });
+});
+
+describe('profile dir hash', () => {
+  const later = new Date(Date.now() + 60_000);
+
+  it('ignores mtimes, so a fresh checkout reuses the cache', () => {
+    const profileDir = makeTempDir();
+    const file = join(profileDir, 'hook.sh');
+    writeFileSync(file, 'echo a');
+    const first = run(profileDir, 'x', {});
+    utimesSync(file, later, later);
+    expect(run(profileDir, 'x', {})).toBe(first);
+  });
+
+  it('sees an edit that keeps size and mtime', () => {
+    const profileDir = makeTempDir();
+    const file = join(profileDir, 'hook.sh');
+    writeFileSync(file, 'echo a');
+    utimesSync(file, later, later);
+    const first = run(profileDir, 'x', {});
+    writeFileSync(file, 'echo b');
+    utimesSync(file, later, later);
+    const second = run(profileDir, 'x', {});
+    expect(second).not.toBe(first);
+    expect(readFileSync(join(second, 'hook.sh'), 'utf8')).toBe('echo b');
+  });
+
+  it('sees a hook that becomes executable', () => {
+    const profileDir = makeTempDir();
+    const file = join(profileDir, 'hook.sh');
+    writeFileSync(file, 'echo a', { mode: 0o644 });
+    const first = run(profileDir, 'x', {});
+    chmodSync(file, 0o755);
+    const second = run(profileDir, 'x', {});
+    expect(second).not.toBe(first);
+    expect(statSync(join(second, 'hook.sh')).mode & 0o111).not.toBe(0);
+  });
+
+  it('sees a file moved out of a directory', () => {
+    const profileDir = makeTempDir();
+    mkdirSync(join(profileDir, 'a'));
+    writeFileSync(join(profileDir, 'a', 'b'), 'same');
+    const first = run(profileDir, 'x', {});
+    renameSync(join(profileDir, 'a', 'b'), join(profileDir, 'b'));
+    const second = run(profileDir, 'x', {});
+    expect(second).not.toBe(first);
+    expect(existsSync(join(second, 'b'))).toBe(true);
+  });
+
+  it('keys large files on size and mtime instead of reading them', () => {
+    const profileDir = makeTempDir();
+    const file = join(profileDir, 'big.bin');
+    writeFileSync(file, Buffer.alloc(1024 * 1024 + 1));
+    const first = run(profileDir, 'x', {});
+    expect(run(profileDir, 'x', {})).toBe(first);
+    utimesSync(file, later, later);
+    expect(run(profileDir, 'x', {})).not.toBe(first);
   });
 });

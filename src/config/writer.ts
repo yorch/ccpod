@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -38,7 +39,15 @@ function secureParentDir(): string {
   return dir;
 }
 
-function hashDir(dir: string, hash: ReturnType<typeof createHash>): void {
+// Larger files are identified by size and mtime: reading them all would be felt
+// on every start (about 150 ms per 100 MB).
+const CONTENT_HASH_MAX_BYTES = 1024 * 1024;
+
+function hashDir(
+  dir: string,
+  hash: ReturnType<typeof createHash>,
+  isTopLevel = true,
+): void {
   if (!existsSync(dir)) {
     return;
   }
@@ -52,10 +61,30 @@ function hashDir(dir: string, hash: ReturnType<typeof createHash>): void {
       continue;
     }
     if (stat.isDirectory()) {
-      hash.update(`${entry}/`);
-      hashDir(p, hash);
+      hash.update(`${JSON.stringify(entry)}{`);
+      hashDir(p, hash, false);
+      hash.update('}');
+    } else if (
+      isTopLevel &&
+      (RESERVED_ASSETS.has(entry) || CREDENTIAL_ASSETS.has(entry))
+    ) {
+      // Never copied, so only its presence matters (a new credentials file
+      // must reach the warning in copyAssets).
+      hash.update(JSON.stringify([entry]));
     } else {
-      hash.update(`${entry}:${stat.mtimeMs}:${stat.size}`);
+      // The mode is copied too: a hook that turns executable is a change.
+      const byContent = stat.isFile() && stat.size <= CONTENT_HASH_MAX_BYTES;
+      hash.update(
+        JSON.stringify([
+          entry,
+          stat.mode,
+          stat.size,
+          byContent ? null : stat.mtimeMs,
+        ]),
+      );
+      if (byContent) {
+        hash.update(createHash('sha256').update(readFileSync(p)).digest());
+      }
     }
   }
 }
@@ -85,7 +114,7 @@ const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
-const CACHE_FORMAT_VERSION = 5;
+const CACHE_FORMAT_VERSION = 6;
 
 // VCS metadata: useless to Claude, and a git-sourced profile's .git/config can
 // hold a token embedded in the remote URL.
@@ -194,7 +223,7 @@ function touch(path: string): void {
   }
 }
 
-// Every change to settings or an asset mtime yields a new content-addressed
+// Every change to settings or an asset yields a new content-addressed
 // `ccpod-<hash>` dir, so old ones pile up. Remove ones unused for two weeks
 // (a reused dir is touched on every run) and abandoned `tmp-*` build dirs.
 // A running container keeps its bind mount alive even if the path is removed.
