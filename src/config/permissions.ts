@@ -1,6 +1,10 @@
 import type { PermissionsPreset } from '../types/index.ts';
 
 type PermissionsBlock = { allow?: string[]; defaultMode?: string };
+type PermissionSettings = {
+  permissions?: PermissionsBlock;
+  skipDangerousModePermissionPrompt?: boolean;
+};
 
 // Read, Glob, Grep require no permission in Claude Code — they're free tools.
 // Only Bash, Edit, Write, WebFetch, WebSearch, NotebookEdit gate prompts.
@@ -15,9 +19,16 @@ const PRESETS: Record<PermissionsPreset, PermissionsBlock> = {
 
 export function expandPermissionsPreset(
   preset: PermissionsPreset | undefined,
-): { permissions?: PermissionsBlock } {
+): PermissionSettings {
   if (!preset) {
     return {};
   }
-  return { permissions: PRESETS[preset] };
+  return {
+    permissions: PRESETS[preset],
+    // Choosing the preset is the consent; with ephemeral state Claude would
+    // otherwise ask again on every start.
+    ...(preset === 'permissive'
+      ? { skipDangerousModePermissionPrompt: true }
+      : {}),
+  };
 }

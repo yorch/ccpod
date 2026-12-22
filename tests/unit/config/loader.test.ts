@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
 import {
   findProjectConfig,
+  findProjectRoot,
   getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
@@ -217,5 +218,39 @@ describe('getConfigSourceDir', () => {
     expect(resolveConfigPath('{{profile_dir}}/config', '/p/x')).toBe(
       '/p/x/config',
     );
+  });
+});
+
+describe('findProjectRoot', () => {
+  it('is the directory of the .ccpod.yml that applies, else cwd', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-root-')));
+    const sub = join(root, 'packages', 'a');
+    mkdirSync(sub, { recursive: true });
+    try {
+      expect(findProjectRoot(sub)).toBe(sub);
+      writeFileSync(join(root, '.ccpod.yml'), '');
+      expect(findProjectRoot(sub)).toBe(root);
+      expect(findProjectRoot(root)).toBe(root);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it('never mounts the home directory because of a ~/.ccpod.yml', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-home-')));
+    const project = join(home, 'code', 'app');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(home, '.ccpod.yml'), '');
+    const script = `import { findProjectRoot } from ${JSON.stringify(
+      join(import.meta.dir, '../../../src/config/loader.ts'),
+    )}; console.log(findProjectRoot(${JSON.stringify(project)}));`;
+    try {
+      const result = Bun.spawnSync([process.execPath, '-e', script], {
+        env: { ...process.env, HOME: home },
+      });
+      expect(result.stdout.toString().trim()).toBe(project);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
   });
 });

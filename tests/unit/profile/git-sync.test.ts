@@ -169,7 +169,7 @@ describe('syncGitConfig', () => {
     await syncGitConfig(profileDir, repoDir, ref, 'daily');
 
     const lockMs = Number(
-      readFileSync(join(profileDir, '.ccpod-sync-lock'), 'utf8'),
+      readFileSync(join(profileDir, '.ccpod-sync-lock'), 'utf8').split('\n')[0],
     );
     expect(lockMs).toBeGreaterThanOrEqual(beforeMs);
   });

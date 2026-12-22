@@ -9,8 +9,12 @@ let proxyStartGate: Promise<void> | null = null;
 let onProxyStart: (() => void) | null = null;
 const runtimeExec = mock(async (args: string[]) => {
   lifecycle.push(`docker:${args[0]}`);
-  return { exitCode: 1, stderr: 'not found', stdout: '' };
+  return args[0] === 'network'
+    ? { exitCode: 0, stderr: '', stdout: '172.17.0.1 ' }
+    : { exitCode: 1, stderr: 'not found', stdout: '' };
 });
+let unavailableHost: string | null = null;
+const boundHosts: (string | undefined)[] = [];
 mock.module('../../../src/runtime/docker.ts', () => ({
   ...realDocker,
   dockerExec: runtimeExec,
@@ -23,11 +27,16 @@ mock.module('../../../src/auth/proxy.ts', () => ({
   AuthProxy: class {
     address = 'http://127.0.0.1:1234';
     resolvedPort = 1234;
+    constructor(private readonly opts: { hostname?: string }) {}
 
     async start() {
       lifecycle.push('proxy:start');
       onProxyStart?.();
       await proxyStartGate;
+      if (unavailableHost && this.opts.hostname === unavailableHost) {
+        throw Object.assign(new Error('bind'), { code: 'EADDRNOTAVAIL' });
+      }
+      boundHosts.push(this.opts.hostname);
     }
 
     async stop() {
@@ -146,4 +155,25 @@ describe('withAuthProxy owned-container lifecycle', () => {
     );
     expect(lifecycle.at(-1)).toBe('proxy:stop');
   });
+});
+
+describe('proxy bind address', () => {
+  const config = { auth: { type: 'proxy' } } as Parameters<
+    typeof withAuthProxy
+  >[0];
+
+  it.skipIf(process.platform === 'darwin')(
+    'binds the bridge gateway, and falls back only if it is not on this host',
+    async () => {
+      boundHosts.length = 0;
+      await withAuthProxy(config, true, async () => 0);
+      unavailableHost = '172.17.0.1';
+      try {
+        await withAuthProxy(config, true, async () => 0);
+      } finally {
+        unavailableHost = null;
+      }
+      expect(boundHosts).toEqual(['172.17.0.1', undefined]);
+    },
+  );
 });

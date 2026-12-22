@@ -15,7 +15,7 @@ import {
 } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
 import { readProjectFileIfExists } from '../../config/project-files.ts';
-import { isRegularDir, writeMergedConfig } from '../../config/writer.ts';
+import { writeMergedConfig } from '../../config/writer.ts';
 import { computeProjectHash } from '../../container/builder.ts';
 import {
   sidecarNetworkName,
@@ -137,7 +137,15 @@ export async function setupContainer(
     );
   }
 
-  const profileClaudeMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
+  // A git-sourced profile is someone else's repository: a symlink in it must not
+  // pull host files into the container.
+  const readConfigFile = (name: string) => {
+    const path = join(configSourceDir, name);
+    return profile.config.source === 'git'
+      ? readProjectFileIfExists(configSourceDir, path)
+      : readIfExists(path);
+  };
+  const profileClaudeMd = readConfigFile('CLAUDE.md');
   const projectClaudeMd = profile.isolation
     ? null
     : readProjectFileIfExists(cwd, join(cwd, 'CLAUDE.md'));
@@ -149,23 +157,20 @@ export async function setupContainer(
       ? mergeClaudes(profileClaudeMd ?? '', projectClaudeMd ?? '', claudeMdMode)
       : '';
 
-  const projectClaudeDir = join(cwd, '.claude');
-  // lstat of the file alone misses a symlinked .claude/ directory, so check
-  // the directory too before trusting anything inside it.
-  const projectSettings =
-    profile.isolation || !isRegularDir(projectClaudeDir)
-      ? {}
-      : (readJsonIfExists(join(projectClaudeDir, 'settings.json'), cwd) ?? {});
+  // The project's .claude/ is not merged in: Claude reads it from /workspace
+  // itself. Copying it to user level would apply its env, hooks and permissions
+  // before Claude has asked whether to trust the folder.
   const mergedSettings = mergeSettings(
     expandPermissionsPreset(profile.permissions),
-    readJsonIfExists(join(configSourceDir, 'settings.json')) ?? {},
-    projectSettings,
+    parseSettings(
+      readConfigFile('settings.json'),
+      join(configSourceDir, 'settings.json'),
+    ),
   );
   const mergedConfigDir = writeMergedConfig(
     configSourceDir,
     mergedClaudeMd,
     mergedSettings,
-    profile.isolation ? undefined : projectClaudeDir,
     partial.init,
   );
 
@@ -174,18 +179,23 @@ export async function setupContainer(
 
   const config: ResolvedConfig = {
     ...partial,
-    claudeArgs: [...partial.claudeArgs, ...(args.claudeArgs ?? [])],
+    claudeArgs: [
+      // Claude reads /workspace/.claude and /workspace/CLAUDE.md by itself.
+      ...(profile.isolation ? ['--setting-sources', 'user'] : []),
+      ...partial.claudeArgs,
+      ...(args.claudeArgs ?? []),
+    ],
     env,
     image,
     mergedConfigDir,
-    ports: [...partial.ports, ...mcpPorts],
+    ports: dedupePorts([...partial.ports, ...mcpPorts]),
   };
 
   const hash = computeProjectHash(cwd);
   let networkName: string | undefined;
 
   if (Object.keys(config.services).length > 0) {
-    networkName = sidecarNetworkName(hash);
+    networkName = sidecarNetworkName(profileName, hash);
     console.log(chalk.bold('Starting sidecars...'));
     await startSidecars(config.services, networkName, profileName, hash);
   }
@@ -248,23 +258,37 @@ function readIfExists(path: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null;
 }
 
-function readJsonIfExists(path: string, projectRoot?: string): object | null {
-  const raw = projectRoot
-    ? readProjectFileIfExists(projectRoot, path)
-    : readIfExists(path);
+// The profile's own choice comes first in the list and wins: Docker cannot
+// publish one host port twice.
+function dedupePorts(ports: ResolvedConfig['ports']): ResolvedConfig['ports'] {
+  const byHost = new Map<number, ResolvedConfig['ports'][number]>();
+  for (const port of ports) {
+    const taken = byHost.get(port.host);
+    if (!taken) {
+      byHost.set(port.host, port);
+    } else if (taken.container !== port.container) {
+      console.warn(
+        `Warning: host port ${port.host} is already mapped to container port ${taken.container}; ignoring the mapping to ${port.container}.`,
+      );
+    }
+  }
+  return [...byHost.values()];
+}
+
+function parseSettings(raw: string | null, path: string): object {
   if (raw === null) {
-    return null;
+    return {};
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     console.warn(`Warning: ${path} is not valid JSON — ignoring it.`);
-    return null;
+    return {};
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     console.warn(`Warning: ${path} is not a JSON object — ignoring it.`);
-    return null;
+    return {};
   }
   return parsed;
 }

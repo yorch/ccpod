@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import type { ServiceConfig } from '../../../src/types/index.ts';
 
@@ -436,9 +444,56 @@ describe('startSidecars', () => {
   });
 });
 
+describe('service names and drift', () => {
+  it('makes a service reachable by its own name', async () => {
+    await startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+    const args = execCalls.find((c) => c.args[0] === 'create')?.args ?? [];
+    expect(args[args.indexOf('--network-alias') + 1]).toBe('db');
+  });
+
+  it('fails when docker cannot be asked about an existing sidecar', async () => {
+    containers.set(containerName('db'), {
+      health: '',
+      healthcheck: false,
+      id: 'existing-id',
+      state: 'running',
+    });
+    inspectHook = () => ({
+      exitCode: 1,
+      stderr: 'template parsing error',
+      stdout: '',
+    });
+    await expect(
+      startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123'),
+    ).rejects.toThrow(/template parsing error/);
+  });
+
+  it('warns when a running sidecar was started with another config', async () => {
+    containers.set(containerName('db'), {
+      health: '',
+      healthcheck: false,
+      id: 'existing-id',
+      state: 'running',
+    });
+    inspectHook = () => ({
+      exitCode: 0,
+      stderr: '',
+      stdout: 'existing-id|running|||old-hash',
+    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+      expect(String(warn.mock.calls[0]?.[0])).toContain('ccpod down');
+      expect(startedIds()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('sidecarNetworkName', () => {
-  it('produces ccpod-net-<hash>', () =>
-    expect(sidecarNetworkName('abc123')).toBe('ccpod-net-abc123'));
+  it('is scoped to the profile and the project', () =>
+    expect(sidecarNetworkName('prof', 'abc123')).toBe('ccpod-net-prof-abc123'));
 });
 
 describe('removeSidecarNetwork', () => {

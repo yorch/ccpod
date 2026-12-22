@@ -37,6 +37,15 @@ describe('shouldSync', () => {
     writeFileSync(join(tmpDir, '.ccpod-sync-lock'), String(yesterday));
     expect(shouldSync(tmpDir, 'daily')).toBe(true);
   });
+
+  it('syncs when the configured ref is not the one last synced', () => {
+    writeSyncLock(tmpDir, 'v1');
+    for (const strategy of ['daily', 'pin'] as const) {
+      expect(shouldSync(tmpDir, strategy, 'v1')).toBe(false);
+      expect(shouldSync(tmpDir, strategy, 'v2')).toBe(true);
+    }
+    expect(getLastSync(tmpDir)).toBeInstanceOf(Date);
+  });
 });
 
 describe('getLastSync', () => {

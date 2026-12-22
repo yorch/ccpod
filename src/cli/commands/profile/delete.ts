@@ -1,14 +1,18 @@
 import { confirm } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { listCcpodContainers } from '../../../container/list.ts';
+import { isActiveState, listCcpodContainers } from '../../../container/list.ts';
 import {
   pluginsVolumeName,
   removeVolume,
   volumeExists,
 } from '../../../plugins/volume.ts';
 import { deleteProfile, profileExists } from '../../../profile/manager.ts';
-import { exitWithError, profileNotFound } from '../../errors.ts';
+import {
+  exitWithError,
+  formatCliError,
+  profileNotFound,
+} from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
@@ -46,9 +50,13 @@ export default defineCommand({
         profile: args.name,
       });
     } catch (err) {
-      exitWithError(err);
+      exitWithError(
+        new Error(
+          `Cannot check for containers that use this profile: ${formatCliError(err)}. Start the container runtime and try again.`,
+        ),
+      );
     }
-    if (containers.some((c) => c.running)) {
+    if (containers.some((c) => isActiveState(c.state))) {
       exitWithError(
         new Error(
           `Profile '${args.name}' has running containers. Stop them first with: ccpod down --profile ${args.name}`,

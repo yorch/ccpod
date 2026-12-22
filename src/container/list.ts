@@ -32,6 +32,11 @@ export interface ListFilter {
   service?: string;
 }
 
+/** The container has (or is about to have) live processes. */
+export function isActiveState(state: string): boolean {
+  return state === 'running' || state === 'paused' || state === 'restarting';
+}
+
 // Tab can't appear in a container id/name/state/image or a ccpod label value,
 // unlike ',' or '|' (workdir paths may contain either).
 const SEP = '\t';

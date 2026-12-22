@@ -10,6 +10,7 @@ import {
   redactServiceEnv,
 } from '../../../config/explain.ts';
 import {
+  findProjectRoot,
   getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
@@ -39,7 +40,7 @@ export default defineCommand({
   },
   run({ args }) {
     rejectExtraPositionals(args);
-    const cwd = process.cwd();
+    const cwd = findProjectRoot(process.cwd());
     const projectConfig = loadProjectConfig(cwd);
     const profileName = resolveProfileName(args.profile, cwd);
 

@@ -522,4 +522,28 @@ describe('ccpod prune', () => {
       logSpy.mockRestore();
     }
   });
+
+  it('dry-run also reports a volume held only by containers it would remove', async () => {
+    queueResults(
+      {
+        exitCode: 0,
+        stderr: '',
+        stdout: psRow('abc123', 'ccpod-gone-hash', 'exited', 'gone'),
+      }, // ps -a
+      { exitCode: 0, stderr: '', stdout: '' }, // network ls
+      { exitCode: 0, stderr: '', stdout: 'ccpod-plugins-gone\n' }, // volume ls
+      { exitCode: 0, stderr: '', stdout: 'abc123\n' }, // volume references
+    );
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await pruneCommand.run?.({
+        args: { 'dry-run': true, force: false, profile: undefined },
+        rawArgs: [],
+      } as never);
+      const output = logSpy.mock.calls.map((c) => c[0] as string).join('\n');
+      expect(output).toMatch(/1 unreferenced plugin volume/);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
 });

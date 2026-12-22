@@ -2,51 +2,16 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { findProjectRoot } from '../../config/loader.ts';
 import { isInsideDir } from '../../config/project-files.ts';
 import { buildContainerSpec } from '../../container/builder.ts';
-import {
-  forceRemoveOwnedContainers,
-  runContainer,
-} from '../../container/runner.ts';
+import { runContainer } from '../../container/runner.ts';
 import { dockerExec } from '../../runtime/docker.ts';
-import { leadingPositional, repeatedFlag, splitPassthrough } from '../args.ts';
+import { leadingPositionals, repeatedFlag, splitPassthrough } from '../args.ts';
 import { withAuthProxy } from '../auth-proxy.ts';
 import { exitWithError } from '../errors.ts';
+import { installSignalForwarding } from '../signals.ts';
 import { setupContainer } from './_setup.ts';
-
-function installSignalForwarding(keepListeningAfterSignal = false): {
-  detach: () => void;
-  signal: AbortSignal;
-} {
-  let triggered = false;
-  const controller = new AbortController();
-  const handler = () => {
-    if (triggered) {
-      // When the first signal only aborts (proxy mode needs a coordinated
-      // shutdown), a second one means the user wants out now: honour it instead
-      // of swallowing every later Ctrl+C. Remove anything this process still
-      // owns first, because exiting here would otherwise orphan a container
-      // that was created moments ago; leftovers are swept on the next start.
-      if (keepListeningAfterSignal) {
-        forceRemoveOwnedContainers();
-        process.exit(130);
-      }
-      return;
-    }
-    triggered = true;
-    controller.abort();
-    if (!keepListeningAfterSignal) {
-      detach();
-    }
-  };
-  const detach = () => {
-    process.off('SIGINT', handler);
-    process.off('SIGTERM', handler);
-  };
-  process.on('SIGINT', handler);
-  process.on('SIGTERM', handler);
-  return { detach, signal: controller.signal };
-}
 
 const MAX_PROMPT_BYTES = 100_000;
 
@@ -146,14 +111,19 @@ export default defineCommand({
   async run({ args, rawArgs }) {
     try {
       const cwd = process.cwd();
-      console.log(chalk.dim('Loading config...'));
+      const projectDir = findProjectRoot(cwd);
 
       // Everything after `--` belongs to claude. citty's own `prompt`
       // positional also grabs the first token after `--`, so derive the prompt
       // and the passthrough from the raw argv instead.
       const { before, passthrough: passthroughArgs } =
         splitPassthrough(rawArgs);
-      const promptArg = leadingPositional(before, RUN_VALUE_FLAGS);
+      const [promptArg, ...extra] = leadingPositionals(before, RUN_VALUE_FLAGS);
+      if (extra.length > 0) {
+        throw new Error(
+          `Unexpected argument '${extra[0]}'. Quote a prompt of several words: ccpod run "fix the tests"`,
+        );
+      }
       if (args.file && promptArg) {
         console.error(
           `${chalk.red('error:')} --file and prompt text are mutually exclusive`,
@@ -166,26 +136,32 @@ export default defineCommand({
         fileArg = resolvePromptFileArg(args.file);
       }
 
-      if (promptArg && passthroughArgs.some((a) => !a.startsWith('-'))) {
-        console.error(
-          `${chalk.red('error:')} cannot combine inline prompt with bare positional args after --`,
-        );
-        process.exit(1);
-      }
-
       const envArgs = repeatedFlag(rawArgs, 'env');
       const promptText = fileArg
         ? readPromptFile(cwd, fileArg, fileArg)
         : promptArg;
-      const headless = promptText !== undefined;
+      // `ccpod run -- -p "..."` is headless too, just spelled for claude.
+      const headless =
+        promptText !== undefined ||
+        passthroughArgs.some((a) => a === '-p' || a === '--print');
+      if (headless) {
+        // stdout belongs to claude's answer.
+        console.log = console.error;
+      } else if (!process.stdin.isTTY) {
+        throw new Error(
+          'An interactive session needs a terminal. For a headless run, pass a prompt: ccpod run "..."',
+        );
+      }
       const claudeArgs = [
         ...(args.resume ? ['--resume', args.resume] : []),
         ...passthroughArgs,
         // Headless: `-p` runs a single non-interactive turn and prints the
-        // result; the prompt is the argument that follows.
-        ...(headless ? ['-p', promptText] : []),
+        // result. `--` keeps a prompt like "- fix the bug" from being parsed
+        // as an option.
+        ...(promptText !== undefined ? ['-p', '--', promptText] : []),
       ];
 
+      console.log(chalk.dim('Loading config...'));
       const { config, networkName } = await setupContainer(
         {
           claudeArgs,
@@ -195,7 +171,7 @@ export default defineCommand({
           rebuild: args.rebuild,
           requireAuth: headless,
         },
-        cwd,
+        projectDir,
       );
 
       const tty = !headless;
@@ -214,9 +190,18 @@ export default defineCommand({
           config,
           true,
           async (proxy) => {
-            const spec = buildContainerSpec(config, cwd, tty, networkName, {
-              ...(proxy ? { proxy } : {}),
-            });
+            const spec = buildContainerSpec(
+              config,
+              projectDir,
+              tty,
+              networkName,
+              {
+                cwd,
+                ...(proxy ? { proxy } : {}),
+                // `cat log | ccpod run "explain"`: hand piped input to claude.
+                stdin: tty || !process.stdin.isTTY,
+              },
+            );
             console.log(chalk.dim('Starting container...'));
             return {
               exitCode: await runContainer(spec, undefined, forwarding?.signal),
@@ -247,7 +232,7 @@ export default defineCommand({
         }
       }
 
-      if (tty && !args.resume) {
+      if (tty && !args.resume && config.state === 'persistent') {
         const profileFlag = args.profile ? ` --profile ${args.profile}` : '';
         console.log(
           chalk.dim(

@@ -8,16 +8,22 @@ on:
   pull_request:
     paths:
       - docker/**
+      - tests/integration/entrypoint.sh
       - .github/workflows/docker.yml
       - .github/workflows/docker-check.yml
 
 permissions:
   contents: read
 
+concurrency:
+  group: docker-check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and smoke-test image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -52,3 +58,6 @@ jobs:
             done
             test "$(id -un)" = node
           '
+
+      - name: Entrypoint behaviour
+        run: tests/integration/entrypoint.sh ccpod-check:latest

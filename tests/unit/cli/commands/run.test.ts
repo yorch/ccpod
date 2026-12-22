@@ -4,18 +4,30 @@ import type { ResolvedConfig } from '../../../../src/types/index.ts';
 
 const state: {
   authType: 'proxy' | 'api-key';
-  nextSignal: 'SIGINT' | 'SIGTERM' | null;
+  nextSignal: 'SIGHUP' | 'SIGINT' | 'SIGTERM' | null;
   signals: (AbortSignal | undefined)[];
   exits: number[];
-} = { authType: 'proxy', exits: [], nextSignal: null, signals: [] };
+  claudeArgs: string[];
+} = {
+  authType: 'proxy',
+  claudeArgs: [],
+  exits: [],
+  nextSignal: null,
+  signals: [],
+};
 
 mock.module('../../../../src/cli/commands/_setup.ts', () => ({
-  setupContainer: async () => ({
-    config: { auth: { type: state.authType } } as ResolvedConfig,
-    networkName: 'test-network',
-  }),
+  setupContainer: async (args: { claudeArgs: string[] }) => {
+    state.claudeArgs = args.claudeArgs;
+    return {
+      config: { auth: { type: state.authType } } as ResolvedConfig,
+      networkName: 'test-network',
+    };
+  },
 }));
+const realBuilder = await import('../../../../src/container/builder.ts');
 mock.module('../../../../src/container/builder.ts', () => ({
+  ...realBuilder,
   buildContainerSpec: () =>
     ({ name: 'ccpod-run-test', proxyAuth: true }) as ContainerSpec,
 }));
@@ -57,12 +69,19 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 
 const command = (await import('../../../../src/cli/commands/run.ts')).default;
 const originalExit = process.exit;
+const originalTty = process.stdin.isTTY;
+const originalLog = console.log;
+
+function setTty(value: boolean | undefined): void {
+  Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value });
+}
 
 beforeEach(() => {
   state.authType = 'proxy';
   state.nextSignal = null;
   state.signals = [];
   state.exits = [];
+  setTty(true);
   process.exit = ((code?: number) => {
     state.exits.push(code ?? 0);
   }) as typeof process.exit;
@@ -70,6 +89,8 @@ beforeEach(() => {
 
 afterEach(() => {
   process.exit = originalExit;
+  console.log = originalLog;
+  setTty(originalTty);
   state.nextSignal = null;
 });
 
@@ -87,7 +108,7 @@ describe('run proxy cancellation wiring', () => {
     expect(process.listenerCount('SIGINT')).toBe(before);
   });
 
-  for (const signalName of ['SIGINT', 'SIGTERM'] as const) {
+  for (const signalName of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     it(`passes ${signalName} cancellation to an interactive proxy run`, async () => {
       state.nextSignal = signalName;
       const before = process.listenerCount(signalName);
@@ -104,4 +125,45 @@ describe('run proxy cancellation wiring', () => {
       expect(process.listenerCount(signalName)).toBe(before);
     });
   }
+});
+
+describe('run arguments', () => {
+  const run = (rawArgs: string[], args = {}) =>
+    command.run({
+      args: { rebuild: false, state: true, ...args },
+      rawArgs,
+    } as Parameters<typeof command.run>[0]);
+
+  it('puts claude options first and separates the prompt with --', async () => {
+    await run(['fix it', '--', '--model', 'opus']);
+    expect(state.claudeArgs).toEqual(['--model', 'opus', '-p', '--', 'fix it']);
+  });
+
+  it('rejects an unquoted prompt instead of running its first word', async () => {
+    const errors: string[] = [];
+    const original = console.error;
+    console.error = (line: string) => errors.push(line);
+    try {
+      await run(['fix', 'the', 'tests']);
+    } finally {
+      console.error = original;
+    }
+    expect(state.exits).toEqual([1]);
+    expect(errors.join()).toContain("Unexpected argument 'the'");
+    expect(state.signals).toEqual([]);
+  });
+
+  it('refuses an interactive run without a terminal', async () => {
+    setTty(false);
+    await run([]);
+    expect(state.exits).toEqual([1]);
+    expect(state.signals).toEqual([]);
+  });
+
+  it('treats a passed-through -p as headless and keeps stdout clean', async () => {
+    setTty(false);
+    await run(['--', '-p', 'hi']);
+    expect(state.exits).toEqual([0]);
+    expect(console.log).toBe(console.error);
+  });
 });

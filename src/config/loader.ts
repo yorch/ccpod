@@ -120,6 +120,27 @@ export function findProjectConfig(startDir: string): string | null {
   }
 }
 
+/**
+ * The project that `cwd` belongs to: the directory holding the `.ccpod.yml`
+ * that applies to it, else `cwd` itself. Never the home directory: a
+ * `~/.ccpod.yml` sets defaults, it does not ask to mount all of $HOME.
+ */
+export function findProjectRoot(cwd: string): string {
+  const configPath = findProjectConfig(cwd);
+  if (!configPath) {
+    return cwd;
+  }
+  const root = dirname(configPath);
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  return root === real(cwd) || root === real(homedir()) ? cwd : root;
+}
+
 export function loadProjectConfig(projectDir: string): ProjectConfig | null {
   const configPath = findProjectConfig(projectDir);
   if (!configPath) {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { confirm } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { loadProfileConfig } from '../../../config/loader.ts';
+import { findProjectRoot, loadProfileConfig } from '../../../config/loader.ts';
 import { computeProjectHash } from '../../../container/builder.ts';
 import { listCcpodContainers } from '../../../container/list.ts';
 import { getCcpodHome, getProfileDir } from '../../../profile/manager.ts';
@@ -76,7 +76,9 @@ export default defineCommand({
     const profile = loadProfileConfig(getProfileDir(profileName));
     const perProject = profile.stateIsolation === 'per-project';
     const projectHash =
-      perProject && !args.all ? computeProjectHash(process.cwd()) : undefined;
+      perProject && !args.all
+        ? computeProjectHash(findProjectRoot(process.cwd()))
+        : undefined;
     const filter = {
       all: true,
       profile: profileName,

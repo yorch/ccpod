@@ -1,4 +1,3 @@
-import { networkInterfaces } from 'node:os';
 import chalk from 'chalk';
 import { AuthProxy, generateSentinelApiKey } from '../auth/proxy.ts';
 import type { ProxyInjection } from '../container/builder.ts';
@@ -6,10 +5,8 @@ import { dockerExec } from '../runtime/docker.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 
 // On native Linux the container reaches the host via `host-gateway`, which is
-// the default bridge's gateway IP — not loopback. Bind the proxy to exactly
-// that address so it isn't exposed on every host interface (LAN). Returns
-// undefined on macOS (loopback is enough) or when it can't be determined, in
-// which case AuthProxy falls back to 0.0.0.0 (still gated by the sentinel key).
+// the default bridge's gateway IP — not loopback. Returns undefined on macOS
+// (loopback is enough) or when it can't be determined.
 async function bridgeGatewayIp(): Promise<string | undefined> {
   if (process.platform === 'darwin') {
     return undefined;
@@ -25,20 +22,42 @@ async function bridgeGatewayIp(): Promise<string | undefined> {
     if (exitCode !== 0) {
       return undefined;
     }
-    const local = new Set(
-      Object.values(networkInterfaces())
-        .flat()
-        .map((i) => i?.address),
-    );
-    // Only usable if it is an address of *this* host: under VM-backed
-    // runtimes (Colima, Docker Desktop for Linux, rootless) the bridge
-    // gateway lives inside the VM and binding it would fail.
     return stdout
       .trim()
       .split(/\s+/)
-      .find((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && local.has(ip));
+      .find((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip));
   } catch {
     return undefined;
+  }
+}
+
+async function startProxy(
+  sentinelKey: string,
+  hostname?: string,
+): Promise<AuthProxy> {
+  const authProxy = new AuthProxy({
+    sentinelKey,
+    ...(hostname ? { hostname } : {}),
+  });
+  try {
+    await authProxy.start();
+    return authProxy;
+  } catch (error) {
+    // start() cleans up after itself; stop() is idempotent and covers any
+    // partially acquired state.
+    await authProxy.stop().catch(() => {});
+    // Under VM-backed runtimes (Colima, Docker Desktop for Linux, rootless) the
+    // bridge gateway lives inside the VM, so it is no address of this host. Ask
+    // the kernel rather than networkInterfaces(), which leaves out docker0
+    // while no container is running. The fallback listens on all interfaces,
+    // still gated by the sentinel key.
+    if (
+      hostname &&
+      (error as NodeJS.ErrnoException | null)?.code === 'EADDRNOTAVAIL'
+    ) {
+      return startProxy(sentinelKey);
+    }
+    throw error;
   }
 }
 
@@ -59,19 +78,7 @@ export async function withAuthProxy<T>(
   }
   console.log(chalk.dim('Starting auth proxy...'));
   const sentinelKey = generateSentinelApiKey();
-  const hostname = await bridgeGatewayIp();
-  const authProxy = new AuthProxy({
-    sentinelKey,
-    ...(hostname ? { hostname } : {}),
-  });
-  try {
-    await authProxy.start();
-  } catch (error) {
-    // start() cleans up after itself; stop() is idempotent and covers any
-    // partially acquired state.
-    await authProxy.stop().catch(() => {});
-    throw error;
-  }
+  const authProxy = await startProxy(sentinelKey, await bridgeGatewayIp());
   try {
     console.log(chalk.dim(`  Auth proxy listening on ${authProxy.address}`));
     // host.docker.internal (not the proxy's bind address) so the container

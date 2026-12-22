@@ -1,25 +1,10 @@
 import chalk from 'chalk';
+import { findProjectRoot } from '../config/loader.ts';
 import { buildContainerSpec } from '../container/builder.ts';
 import { findRunningShellTarget, shellContainer } from '../container/runner.ts';
 import { withAuthProxy } from './auth-proxy.ts';
 import { setupContainer } from './commands/_setup.ts';
-
-function installProxySessionSignals(): {
-  detach: () => void;
-  signal: AbortSignal;
-} {
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  process.on('SIGINT', abort);
-  process.on('SIGTERM', abort);
-  return {
-    detach: () => {
-      process.off('SIGINT', abort);
-      process.off('SIGTERM', abort);
-    },
-    signal: controller.signal,
-  };
-}
+import { installSignalForwarding } from './signals.ts';
 
 export interface SessionArgs {
   env?: string[];
@@ -40,6 +25,7 @@ export async function runSession(
   tty = true,
 ): Promise<number> {
   const cwd = process.cwd();
+  const projectDir = findProjectRoot(cwd);
   console.log(chalk.dim('Loading config...'));
 
   const { config, networkName } = await setupContainer(
@@ -50,16 +36,27 @@ export async function runSession(
       profile: args.profile,
       rebuild: args.rebuild,
     },
-    cwd,
+    projectDir,
   );
 
-  const specOpts = { mode: 'shell' as const, ...(cmd ? { cmd } : {}) };
-  const baseSpec = buildContainerSpec(config, cwd, tty, networkName, specOpts);
+  const specOpts = {
+    cwd,
+    mode: 'shell' as const,
+    stdin: true,
+    ...(cmd ? { cmd } : {}),
+  };
+  const baseSpec = buildContainerSpec(
+    config,
+    projectDir,
+    tty,
+    networkName,
+    specOpts,
+  );
   // Install before target inspection so cancellation cannot slip through the
   // inspect/create gap. Reused containers discard this signal and are never
   // stopped by a shell/exec caller.
   let forwarding =
-    config.auth.type === 'proxy' ? installProxySessionSignals() : undefined;
+    config.auth.type === 'proxy' ? installSignalForwarding(true) : undefined;
   let reuse: string | null;
   try {
     reuse = await findRunningShellTarget(baseSpec);
@@ -90,7 +87,7 @@ export async function runSession(
   try {
     return await withAuthProxy(config, !reuse, async (proxy) => {
       const spec = proxy
-        ? buildContainerSpec(config, cwd, tty, networkName, {
+        ? buildContainerSpec(config, projectDir, tty, networkName, {
             ...specOpts,
             proxy,
           })

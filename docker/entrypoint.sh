@@ -52,15 +52,42 @@ fi
 #   .claude.json      — account state, migration flags (fixed at $HOME, not in CLAUDE_CONFIG_DIR)
 # Proxy mode (CCPOD_PROXY_AUTH=1) skips this — the container uses a sentinel
 # API key + ANTHROPIC_BASE_URL, no credential file is needed.
+# SEED_DIR keeps what each file looked like at start, so the exit path can tell
+# whether this session changed it. Root-only: node must not be able to edit it.
+SEED_DIR="$(mktemp -d)"
 if [ -z "${CCPOD_PROXY_AUTH}" ]; then
   # /ccpod/credentials is writable by node (on Linux node is remapped to the
   # host uid), so never follow a symlink planted there.
   if [ -f /ccpod/credentials/.credentials.json ] && [ ! -L /ccpod/credentials/.credentials.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.credentials.json "${CLAUDE_DIR}/.credentials.json"
+    cp -P -f /ccpod/credentials/.credentials.json "${SEED_DIR}/.credentials.json"
   fi
   if [ -f /ccpod/credentials/.claude.json ] && [ ! -L /ccpod/credentials/.claude.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.claude.json "${NODE_HOME}/.claude.json"
+    # Claude files folder trust, allowed tools and MCP approvals under the path,
+    # which is /workspace for every project. Drop them when the file was last
+    # saved by another project, or trusting one repo would trust them all.
+    if command -v jq >/dev/null 2>&1; then
+      jq --arg p "${CCPOD_PROJECT_HASH}" \
+        'if .ccpodProject == $p and $p != "" then . else del(.projects) end' \
+        "${NODE_HOME}/.claude.json" > "${SEED_DIR}/filtered" 2>/dev/null && \
+        cat "${SEED_DIR}/filtered" > "${NODE_HOME}/.claude.json"
+      rm -f "${SEED_DIR}/filtered"
+    else
+      echo "ccpod: warning: jq not found; folder trust is shared between projects" >&2
+    fi
+    cp -P -f "${NODE_HOME}/.claude.json" "${SEED_DIR}/.claude.json"
   fi
+elif [ -n "${ANTHROPIC_API_KEY}" ] && command -v jq >/dev/null 2>&1; then
+  # Nothing is persisted in proxy mode, so without this every start would repeat
+  # the onboarding (theme, welcome) and ask whether to use the per-run sentinel
+  # key. Claude identifies an approved key by its last 20 characters. The file
+  # exists already: Claude's installer creates it in the image.
+  [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
+  jq --arg k "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)" \
+    '{theme: "dark"} + . + {hasCompletedOnboarding: true, customApiKeyResponses: {approved: [$k], rejected: []}}' \
+    "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
+    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json"
 fi
 
 # 3. Plugins — symlink named volume so installs persist across runs
@@ -69,8 +96,8 @@ rm -rf "${CLAUDE_DIR}/plugins"
 ln -sf /ccpod/plugins "${CLAUDE_DIR}/plugins"
 
 # 4. State — symlink named volume or tmpfs mount
-mkdir -p /ccpod/state/projects /ccpod/state/todos /ccpod/state/statsig
-for dir in projects todos statsig; do
+for dir in projects todos statsig file-history plans tasks; do
+  mkdir -p "/ccpod/state/${dir}"
   rm -rf "${CLAUDE_DIR}/${dir}"
   ln -sf "/ccpod/state/${dir}" "${CLAUDE_DIR}/${dir}"
 done
@@ -83,17 +110,30 @@ done
 chown -R node:node "${CLAUDE_DIR}" "${NODE_HOME}" /ccpod/plugins /ccpod/state 2>/dev/null || true
 
 # 5. Run user-defined init commands (as node user, in /workspace)
+# Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
-  echo "ccpod: running init commands..."
-  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node sh -c 'cd /workspace && sh /ccpod/config/post-init.sh'
+  echo "ccpod: running init commands..." >&2
+  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node \
+    sh -c 'cd /workspace && sh "$1"' sh "${CLAUDE_DIR}/post-init.sh" >&2 || {
+    STATUS=$?
+    echo "ccpod: an init command failed (exit ${STATUS}); not starting." >&2
+    exit "${STATUS}"
+  }
 fi
 
 # 6. Delta-install missing plugins (comma-separated list from env)
 if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
   for plugin in $(printf '%s' "${CCPOD_PLUGINS_TO_INSTALL}" | tr ',' '\n'); do
-    if [ -n "${plugin}" ] && [ ! -d "${CLAUDE_DIR}/plugins/${plugin}" ]; then
-      echo "ccpod: installing plugin: ${plugin}"
-      HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node claude plugin install "${plugin}" 2>/dev/null || true
+    # Installed plugins are the keys of this file: "name@marketplace".
+    case "${plugin}" in
+      *@*) _key="\"${plugin}\"" ;;
+      *) _key="\"${plugin}@" ;;
+    esac
+    if [ -n "${plugin}" ] && \
+       ! grep -qF "${_key}" "${CLAUDE_DIR}/plugins/installed_plugins.json" 2>/dev/null; then
+      echo "ccpod: installing plugin: ${plugin}" >&2
+      HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node claude plugin install "${plugin}" >&2 </dev/null || \
+        echo "ccpod: warning: could not install plugin ${plugin}" >&2
     fi
   done
 fi
@@ -135,6 +175,12 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     _ipt=$(ipt_bin "$1"); [ -n "$_ipt" ] || return 0
     "$_ipt" -A OUTPUT -d "$1" -j ACCEPT 2>/dev/null || true
   }
+  # Every IPv4 and IPv6 address of a name. Not `getent hosts`: it returns only
+  # the IPv6 ones when a host has both.
+  resolve_host() {
+    { getent ahostsv4 "$1"; getent ahostsv6 "$1"; } 2>/dev/null | \
+      awk '$1 !~ /^::ffff:/ {print $1}' | sort -u
+  }
   allow_dns() {
     _ipt=$(ipt_bin "$1"); [ -n "$_ipt" ] || return 0
     "$_ipt" -A OUTPUT -p udp -d "$1" --dport 53 -j ACCEPT 2>/dev/null || true
@@ -171,7 +217,7 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     case "${_proxy_port}" in
       ''|*[!0-9]*) fail_closed "cannot determine auth proxy port from ANTHROPIC_BASE_URL" ;;
     esac
-    for ip in $(getent hosts "${_proxy_host}" 2>/dev/null | awk '{print $1}'); do
+    for ip in $(resolve_host "${_proxy_host}"); do
       _ipt=$(ipt_bin "$ip"); [ -n "$_ipt" ] || continue
       "$_ipt" -A OUTPUT -p tcp -d "$ip" --dport "${_proxy_port}" -j ACCEPT || \
         fail_closed "auth proxy rule"
@@ -188,8 +234,10 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
         allow_dst "$host"
         ;;
       *[!0-9.]*)
-        # Hostname — resolve to IPs (may return both A and AAAA)
-        for ip in $(getent hosts "$host" 2>/dev/null | awk '{print $1}'); do
+        _ips=$(resolve_host "$host")
+        [ -n "$_ips" ] || \
+          echo "ccpod: warning: cannot resolve allowed host '$host'; it stays blocked" >&2
+        for ip in $_ips; do
           allow_dst "$ip"
         done
         ;;
@@ -207,13 +255,55 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     ip6tables -A OUTPUT -j DROP || fail_closed "IPv6 default-deny rule"
   fi
 
-  echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})"
+  echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
 fi
 
-# Drop to node user. In shell mode exec directly so bash gets TTY process group
-# control (backgrounding prevents tcsetpgrp and causes immediate exit).
+# Save both auth files for the next container. Only what this session changed is
+# written, so a long-lived container cannot put back a refresh token that a
+# newer one has already replaced.
+expires_at() {
+  # The Claude login's own expiry; the file can hold MCP server tokens too.
+  tr -d '\n' < "$1" 2>/dev/null | grep -o '"claudeAiOauth"[^}]*' | \
+    grep -o '"expiresAt"[^,}]*' | head -n 1 | tr -dc 0-9
+}
+save_auth() {
+  [ -z "${CCPOD_PROXY_AUTH}" ] || return 0
+  _src="$1"; _name="$2"; _dst="/ccpod/credentials/$2"
+  # Only copy regular files (node controls the sources), and replace rather than
+  # follow any symlink planted at the destination.
+  if [ ! -f "$_src" ] || [ -L "$_src" ]; then
+    return 0
+  fi
+  if cmp -s "$_src" "${SEED_DIR}/${_name}"; then
+    return 0
+  fi
+  if [ "${_name}" = ".credentials.json" ] && [ -f "$_dst" ] && [ ! -L "$_dst" ]; then
+    _new=$(expires_at "$_src"); _old=$(expires_at "$_dst")
+    if [ "${_old:-0}" -gt "${_new:-0}" ]; then
+      return 0
+    fi
+  fi
+  if [ "${_name}" = ".claude.json" ] && command -v jq >/dev/null 2>&1; then
+    # Remember whose trust decisions these are (see the restore step).
+    jq --arg p "${CCPOD_PROJECT_HASH}" '.ccpodProject = $p' "$_src" \
+      > "${SEED_DIR}/tagged" 2>/dev/null && _src="${SEED_DIR}/tagged"
+  fi
+  (umask 077; cp -P -f --remove-destination "$_src" "$_dst" 2>/dev/null) || return 0
+  # Written by root: give it to whoever owns the directory on the host.
+  chown -h --reference=/ccpod/credentials "$_dst" 2>/dev/null || true
+}
+save_all_auth() {
+  save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
+  save_auth "${NODE_HOME}/.claude.json" .claude.json
+}
+
+# Drop to node user. In shell mode run in the foreground so bash gets TTY process
+# group control (backgrounding prevents tcsetpgrp and causes immediate exit).
 if [ "${CCPOD_SHELL_MODE}" = "1" ]; then
-  exec env HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@"
+  STATUS=0
+  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
+  save_all_auth
+  exit $STATUS
 fi
 
 # A backgrounded child gets stdin=/dev/null in a non-interactive sh; keep the
@@ -231,19 +321,5 @@ while :; do
   kill -0 "$CHILD_PID" 2>/dev/null || break
 done
 
-# Write both auth files back so they persist across container restarts
-# (root can read node-owned files, so no permission issue here).
-# Proxy mode skips this — no credential file exists in the container.
-if [ -z "${CCPOD_PROXY_AUTH}" ]; then
-  # Only copy regular files (node controls the sources), and replace rather than
-  # follow any symlink planted at the destination.
-  for _f in "${CLAUDE_DIR}/.credentials.json:/ccpod/credentials/.credentials.json" \
-            "${NODE_HOME}/.claude.json:/ccpod/credentials/.claude.json"; do
-    _src="${_f%%:*}"; _dst="${_f#*:}"
-    if [ -f "$_src" ] && [ ! -L "$_src" ]; then
-      cp -P -f --remove-destination "$_src" "$_dst" 2>/dev/null || true
-    fi
-  done
-fi
-
+save_all_auth
 exit $STATUS

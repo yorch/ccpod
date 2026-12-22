@@ -34,6 +34,7 @@ export async function buildImage(
   tag: string,
   contextDir: string,
   deps: ImageDeps = defaultDeps,
+  fresh = false,
 ): Promise<void> {
   const dockerfilePath = isAbsolute(dockerfile)
     ? dockerfile
@@ -48,6 +49,9 @@ export async function buildImage(
     dockerfilePath,
     '-t',
     tag,
+    // Otherwise every layer comes from the cache and a "rebuild" picks up
+    // neither a newer base image nor a newer Claude Code.
+    ...(fresh ? ['--pull', '--no-cache'] : []),
     contextDir,
   ]);
   if (exitCode !== 0) {
@@ -68,7 +72,7 @@ export async function ensureLocalImage(
       return;
     }
   }
-  await buildImage(dockerfile, tag, contextDir, deps);
+  await buildImage(dockerfile, tag, contextDir, deps, force);
 }
 
 async function pullImage(image: string, deps: ImageDeps): Promise<void> {

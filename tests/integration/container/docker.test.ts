@@ -1,4 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { listCcpodContainers } from '../../../src/container/list.ts';
+import {
+  removeSidecarNetwork,
+  sidecarNetworkName,
+  startSidecars,
+} from '../../../src/container/sidecars.ts';
 import {
   listVolumeEntries,
   removeVolume,
@@ -123,4 +129,64 @@ describe('volume lifecycle', () => {
     await removeVolume(TEST_VOLUME);
     expect(await volumeExists(TEST_VOLUME)).toBe(false);
   });
+});
+
+describe('sidecars', () => {
+  const profile = `ittest-${Date.now()}`;
+  const project = '0123456789abcdef';
+  const network = sidecarNetworkName(profile, project);
+
+  afterAll(async () => {
+    for (const c of await listCcpodContainers({ all: true, profile })) {
+      await dockerExec(['rm', '-f', c.id]);
+    }
+    await removeSidecarNetwork(network);
+  }, RUN_TIMEOUT_MS);
+
+  // A mock cannot catch either bug this covers: Docker's template errors for
+  // images without a healthcheck, and names that do not resolve.
+  it(
+    'are reused on the next run and reachable by service name',
+    async () => {
+      // Services take no command, so make an image that stays up by itself.
+      const image = `${profile}:sleep`;
+      const services = { db: { image } };
+      const built = await dockerExec([
+        'create',
+        '--name',
+        `${profile}-seed`,
+        'alpine',
+        'sleep',
+        '300',
+      ]);
+      expect(built.exitCode).toBe(0);
+      await dockerExec(['commit', `${profile}-seed`, image]);
+      await dockerExec(['rm', '-f', `${profile}-seed`]);
+      try {
+        await startSidecars(services, network, profile, project);
+        const [first] = await listCcpodContainers({ profile });
+        await startSidecars(services, network, profile, project);
+        const after = await listCcpodContainers({ profile });
+        expect(after.map((c) => c.id)).toEqual([first?.id ?? '']);
+
+        const lookup = await dockerExec([
+          'run',
+          '--rm',
+          '--network',
+          network,
+          'alpine',
+          'getent',
+          'hosts',
+          'db',
+        ]);
+        expect(lookup.exitCode).toBe(0);
+      } finally {
+        for (const c of await listCcpodContainers({ all: true, profile })) {
+          await dockerExec(['rm', '-f', c.id]);
+        }
+        await dockerExec(['rmi', image]);
+      }
+    },
+    RUN_TIMEOUT_MS,
+  );
 });

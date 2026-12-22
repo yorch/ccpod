@@ -62,14 +62,14 @@ export async function syncGitConfig(
     // The destination may have been populated by another process. Validate
     // both freshly cloned and race-lost destinations before recording/reusing.
     await verifyGitCheckout(configDir, repo);
-    writeSyncLock(profileDir);
+    writeSyncLock(profileDir, ref);
     return;
   }
 
   // Validate every reused checkout, even when pin/daily means no fetch. Those
   // strategies control freshness only; they are not an ownership boundary.
   await verifyGitCheckout(configDir, repo);
-  if (!shouldSync(profileDir, strategy)) {
+  if (!shouldSync(profileDir, strategy, ref)) {
     return;
   }
 
@@ -102,7 +102,7 @@ export async function syncGitConfig(
   await verifyGitCheckout(configDir, repo);
   await assertUntrackedResetSafe(configDir);
   await git.reset(['--hard', 'FETCH_HEAD']);
-  writeSyncLock(profileDir);
+  writeSyncLock(profileDir, ref);
 }
 
 function pathExists(path: string): boolean {

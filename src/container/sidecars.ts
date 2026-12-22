@@ -1,22 +1,33 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { dockerExec } from '../runtime/docker.ts';
+import {
+  DOCKER_ID_RE,
+  isGoneOrGoing,
+  isNoSuchContainer,
+} from '../runtime/docker-errors.ts';
 import type { ServiceConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
 import {
   LABEL_PROFILE,
   LABEL_PROJECT,
+  LABEL_SPEC,
   LABEL_TYPE,
   LABEL_VERSION,
 } from './builder.ts';
 
 const SIDECAR_ROLLBACK_TIMEOUT_MS = 5000;
 
-export function sidecarNetworkName(projectHash: string): string {
-  return `ccpod-net-${projectHash}`;
+// Scoped to the profile as well: services are reachable by name, so two
+// profiles that both declare `db` must not share a network.
+export function sidecarNetworkName(
+  profileName: string,
+  projectHash: string,
+): string {
+  return `ccpod-net-${profileName}-${projectHash}`;
 }
 
 function sidecarContainerName(
@@ -124,7 +135,7 @@ export async function startSidecars(
 
 export async function removeSidecarNetwork(networkName: string): Promise<void> {
   const { exitCode, stderr } = await dockerExec(['network', 'rm', networkName]);
-  if (exitCode !== 0 && !/no such network/i.test(stderr)) {
+  if (exitCode !== 0 && !/no such network|network .* not found/i.test(stderr)) {
     console.warn(`Warning: failed to remove network ${networkName}: ${stderr}`);
   }
 }
@@ -153,6 +164,7 @@ type ContainerStatus = {
   health: string;
   healthcheck: boolean;
   id: string;
+  spec: string;
   state: string;
 };
 
@@ -160,24 +172,34 @@ async function inspectSidecar(
   containerRef: string,
   timeoutMs?: number,
 ): Promise<ContainerStatus | undefined> {
-  const { exitCode, stdout } = await dockerExec(
+  const { exitCode, stderr, stdout } = await dockerExec(
     [
       'inspect',
       '--format',
-      '{{.Id}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{if .Config.Healthcheck}}yes{{end}}',
+      // `.ID`, not `.Id`: Docker falls back to the raw JSON for unknown fields
+      // and there a missing Health is an error, not an empty value.
+      '{{.ID}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{if .Config.Healthcheck}}yes{{end}}|{{index .Config.Labels "ccpod.spec"}}',
       containerRef,
     ],
     undefined,
     timeoutMs === undefined ? {} : { timeoutMs },
   );
   if (exitCode !== 0) {
-    return undefined;
+    if (isNoSuchContainer(stderr)) {
+      return undefined;
+    }
+    throw new Error(
+      `Could not inspect sidecar container '${containerRef}': ${stderr || `exit ${exitCode}`}`,
+    );
   }
-  const [id, state, health = '', healthcheck = ''] = stdout.trim().split('|');
+  const [id, state, health = '', healthcheck = '', spec = ''] = stdout
+    .trim()
+    .split('|');
   return {
     health,
     healthcheck: healthcheck === 'yes',
     id: id ?? '',
+    spec,
     state: state ?? '',
   };
 }
@@ -193,6 +215,10 @@ async function startSidecar(
 ): Promise<string | undefined> {
   const timeoutSeconds = svc.ready?.timeoutSeconds ?? 60;
   const readinessDeadline = Date.now() + timeoutSeconds * 1000;
+  const spec = createHash('sha256')
+    .update(JSON.stringify([svc.image, svc.env, svc.volumes, svc.ports]))
+    .digest('hex')
+    .slice(0, 16);
   const existing = await inspectSidecar(
     containerName,
     svc.ready
@@ -201,6 +227,12 @@ async function startSidecar(
   );
   if (existing?.state === 'running') {
     console.log(`  Sidecar already running: ${chalk.cyan(serviceName)}`);
+    // Not recreated behind the user's back: another session may be using it.
+    if (existing.spec !== '' && existing.spec !== spec) {
+      console.warn(
+        `Warning: the config of sidecar '${serviceName}' changed since it was started. Run 'ccpod down' first to apply it.`,
+      );
+    }
     if (svc.ready) {
       await waitUntilReady(
         existing.id,
@@ -212,7 +244,7 @@ async function startSidecar(
     return undefined;
   }
   if (existing) {
-    await dockerExec(
+    const removed = await dockerExec(
       ['rm', '-f', existing.id || containerName],
       undefined,
       svc.ready
@@ -225,6 +257,11 @@ async function startSidecar(
           }
         : {},
     );
+    if (removed.exitCode !== 0 && !isGoneOrGoing(removed.stderr)) {
+      throw new Error(
+        `Failed to remove the old sidecar '${serviceName}': ${removed.stderr}`,
+      );
+    }
   }
 
   const args = [
@@ -233,6 +270,10 @@ async function startSidecar(
     containerName,
     '--network',
     networkName,
+    '--network-alias',
+    serviceName,
+    '--label',
+    `${LABEL_SPEC}=${spec}`,
     '--label',
     `${LABEL_PROFILE}=${profileName}`,
     '--label',
@@ -382,8 +423,6 @@ function remainingTimeout(
   }
   return Math.max(1, Math.ceil(remaining));
 }
-
-const DOCKER_ID_RE = /^[a-f\d]{12,64}$/i;
 
 function readContainerId(path: string): string | undefined {
   try {

@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock, spyOn } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import type { ContainerSpec } from '../../../src/container/builder.ts';
 import type { RunnerDeps } from '../../../src/container/runner.ts';
@@ -297,7 +297,7 @@ describe('runContainer', () => {
 
     expect(
       await runContainer(
-        makeSpec({ proxyAuth: false, tty: false }),
+        makeSpec({ openStdin: false, proxyAuth: false, tty: false }),
         deps,
         signal,
       ),
@@ -677,7 +677,7 @@ describe('runContainer', () => {
 
   it('passes --name, -w, and image to docker run args', async () => {
     const { deps, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: '', stdout: '' },
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
     ]);
 
     await runContainer(
@@ -695,7 +695,7 @@ describe('runContainer', () => {
 
   it('appends /bin/bash cmd when spec.cmd overridden for shell', async () => {
     const { deps, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: '', stdout: '' },
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
     ]);
 
     await runContainer(makeSpec({ cmd: ['/bin/bash'] }), deps);
@@ -707,7 +707,7 @@ describe('runContainer', () => {
 
   it('passes secrets via bare -e flags and docker env, not the cmdline', async () => {
     const { deps, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: '', stdout: '' },
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
     ]);
 
     await runContainer(
@@ -879,6 +879,8 @@ describe('shellContainer', () => {
       'node',
       '-e',
       'HOME=/home/node',
+      '-w',
+      '/workspace',
       'ccpod-default-abc123',
       '/bin/bash',
     ]);
@@ -1023,7 +1025,7 @@ describe('forceRemoveOwnedContainers', () => {
 describe('runContainer (continued)', () => {
   it('appends cmd to run args when spec.cmd is set', async () => {
     const { deps, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: '', stdout: '' },
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
     ]);
 
     await runContainer(
@@ -1061,5 +1063,63 @@ describe('security options', () => {
 
   it('omits --security-opt when the spec has none', async () => {
     expect(await runArgs(makeSpec())).not.toContain('--security-opt');
+  });
+});
+
+describe('docker answers', () => {
+  it('fails when docker cannot be asked, instead of assuming no container', async () => {
+    const { deps, spawnMock } = makeDeps([
+      { exitCode: 1, stderr: 'Cannot connect to the daemon', stdout: '' },
+    ]);
+    await expect(runContainer(makeSpec(), deps)).rejects.toThrow(
+      /Cannot connect to the daemon/,
+    );
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts docker inspect's own wording for a missing container", async () => {
+    const { deps, spawnMock } = makeDeps([
+      { exitCode: 1, stderr: 'error: no such object: x', stdout: '' },
+    ]);
+    await runContainer(makeSpec(), deps);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stdin and reattach', () => {
+  it('passes -i without a TTY when stdin is piped', async () => {
+    const { deps, spawnMock } = makeDeps([
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
+    ]);
+    await runContainer(makeSpec({ openStdin: true, tty: false }), deps);
+    const args = (spawnMock.mock.calls[0] as [string[]])[0];
+    expect(args).toContain('-i');
+    expect(args).not.toContain('-it');
+  });
+
+  async function warningsOnReattach(label: string): Promise<string[]> {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { deps } = makeDeps([
+        { exitCode: 0, stderr: '', stdout: 'running' },
+        { exitCode: 0, stderr: '', stdout: label },
+      ]);
+      await runContainer(makeSpec(), deps);
+      return warn.mock.calls.map(([m]) => String(m));
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it('warns only when the running container was started with other options', async () => {
+    const { deps, spawnMock } = makeDeps([
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
+    ]);
+    await runContainer(makeSpec(), deps);
+    const created = (spawnMock.mock.calls[0] as [string[]])[0];
+    const label = created.find((a) => a.startsWith('ccpod.spec=')) ?? '';
+    expect(await warningsOnReattach(label.split('=')[1] ?? '')).toEqual([]);
+    expect(await warningsOnReattach('')).toEqual([]);
+    expect((await warningsOnReattach('other'))[0]).toContain('ccpod down');
   });
 });

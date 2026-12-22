@@ -29,7 +29,10 @@ export function loadGlobalConfig(): GlobalConfig {
   }
   try {
     return GlobalConfigSchema.parse(yamlParse(readFileSync(path, 'utf8')));
-  } catch {
+  } catch (err) {
+    console.warn(
+      `Warning: ignoring invalid ${path}: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return GlobalConfigSchema.parse({});
   }
 }

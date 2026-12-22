@@ -631,6 +631,9 @@ async function writeProfile(
     services: {},
     ssh: opts.ssh,
     state: opts.state,
+    // Every project is mounted at /workspace, so with shared state `--continue`
+    // in one project would resume (and send) another project's conversation.
+    stateIsolation: 'per-project',
   };
 
   const profileYaml = buildAnnotatedProfileYaml(profile);

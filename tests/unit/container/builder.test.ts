@@ -263,6 +263,38 @@ describe('buildContainerSpec', () => {
       'claude-opus-4-5',
     ]);
   });
+
+  it('allows the hosts Claude needs under restricted, except in proxy mode', () => {
+    const allowed = (type: ResolvedConfig['auth']['type']) =>
+      buildContainerSpec(
+        makeConfig({
+          auth: { type },
+          network: { allow: ['example.com'], policy: 'restricted' },
+        }),
+        PROJECT_DIR,
+        true,
+      ).env.find((e) => e.startsWith('CCPOD_ALLOWED_HOSTS='));
+    expect(allowed('api-key')).toBe(
+      'CCPOD_ALLOWED_HOSTS=api.anthropic.com,example.com',
+    );
+    expect(allowed('oauth')).toContain('platform.claude.com');
+    expect(allowed('proxy')).toBe('CCPOD_ALLOWED_HOSTS=example.com');
+  });
+
+  it('starts in the subdirectory ccpod was run from', () => {
+    const project = mkdtempSync(join(tmpdir(), 'ccpod-sub-'));
+    try {
+      mkdirSync(join(project, 'a', 'b'), { recursive: true });
+      const workdir = (cwd: string) =>
+        buildContainerSpec(makeConfig(), project, true, undefined, { cwd })
+          .workingDir;
+      expect(workdir(join(project, 'a', 'b'))).toBe('/workspace/a/b');
+      expect(workdir(project)).toBe('/workspace');
+      expect(workdir(tmpdir())).toBe('/workspace');
+    } finally {
+      rmSync(project, { force: true, recursive: true });
+    }
+  });
 });
 
 describe('computeProjectHash', () => {

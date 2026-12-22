@@ -4,6 +4,7 @@ import { loadProfileConfig } from '../../../config/loader.ts';
 import { ensureImage } from '../../../image/manager.ts';
 import { getProfileDir } from '../../../profile/manager.ts';
 import { rejectExtraPositionals } from '../../args.ts';
+import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
 
 export default defineCommand({
@@ -26,11 +27,12 @@ export default defineCommand({
     const profile = loadProfileConfig(getProfileDir(profileName));
     const image = profile.image.use;
 
-    if (image === 'build') {
-      console.error(
-        `Profile '${profileName}' uses a local build (image.use=build). Use 'ccpod image build' instead.`,
+    if (profile.image.dockerfile || image === 'build') {
+      exitWithError(
+        new Error(
+          `Profile '${profileName}' builds its image from a Dockerfile. Use 'ccpod image build' instead.`,
+        ),
       );
-      process.exit(1);
     }
 
     await ensureImage(image, args.force ?? false);

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { LABEL_PROFILE, LABEL_PROJECT } from '../../container/builder.ts';
-import { listCcpodContainers } from '../../container/list.ts';
+import { isActiveState, listCcpodContainers } from '../../container/list.ts';
 import { removeVolume } from '../../plugins/volume.ts';
 import {
   getCcpodHome,
@@ -11,6 +11,7 @@ import {
   profileExists,
 } from '../../profile/manager.ts';
 import { dockerExec } from '../../runtime/docker.ts';
+import { isGoneOrGoing } from '../../runtime/docker-errors.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { validateProfileArg } from '../validate.ts';
@@ -70,6 +71,7 @@ async function listOrphanedNetworks(): Promise<string[]> {
 }
 
 async function listOrphanedVolumes(
+  ignored: Set<string>,
   profile?: string,
 ): Promise<{ name: string; profile: string }[]> {
   const { exitCode, stdout, stderr } = await dockerExec([
@@ -115,7 +117,7 @@ async function listOrphanedVolumes(
       );
       continue;
     }
-    if (refs.trim() !== '') {
+    if (refs.split(/\s+/).some((id) => id !== '' && !ignored.has(id))) {
       continue;
     }
     // Only a volume whose profile is gone from disk is orphaned. Not even
@@ -147,7 +149,10 @@ interface StateScan {
 // longer exists on disk. Container existence is NOT evidence either way:
 // containers are not run with --rm, `ccpod down` and prune step 1 remove them,
 // and none of that means the user is done with the project's history.
-async function scanStateDirs(profile?: string): Promise<StateScan> {
+async function scanStateDirs(
+  ignored: Set<string>,
+  profile?: string,
+): Promise<StateScan> {
   const stateBase = join(getCcpodHome(), 'state');
   const result: StateScan = { orphaned: [], unknown: 0 };
   if (!existsSync(stateBase)) {
@@ -160,7 +165,9 @@ async function scanStateDirs(profile?: string): Promise<StateScan> {
     ...(profile ? { profile } : {}),
   });
   const activeKeys = new Set(
-    containers.map((c) => `${c.profile}/${c.project}`),
+    containers
+      .filter((c) => !ignored.has(c.id))
+      .map((c) => `${c.profile}/${c.project}`),
   );
 
   const profileDirs = profile
@@ -254,12 +261,10 @@ export default defineCommand({
       // can't get one, stop rather than guess.
       exitWithError(err);
     }
-    const staleContainers = containers.filter(
-      (c) =>
-        c.state !== 'running' &&
-        c.state !== 'paused' &&
-        c.state !== 'restarting',
-    );
+    const staleContainers = containers.filter((c) => !isActiveState(c.state));
+    // A dry run leaves them in place, but must report what a real run would
+    // find once they are gone.
+    const ignored = new Set(dryRun ? staleContainers.map((c) => c.id) : []);
 
     if (staleContainers.length > 0) {
       console.log(
@@ -273,9 +278,10 @@ export default defineCommand({
           process.stdout.write(`  Removing ${chalk.cyan(displayName)}... `);
           const rmResult = await dockerExec(['rm', c.id]);
           if (rmResult.exitCode !== 0) {
-            if (/no such container/i.test(rmResult.stderr)) {
+            if (isGoneOrGoing(rmResult.stderr)) {
               console.log(chalk.dim('already gone'));
             } else {
+              process.exitCode = 1;
               console.log(chalk.red('failed'));
               console.error(`  ${rmResult.stderr}`);
             }
@@ -307,9 +313,10 @@ export default defineCommand({
           process.stdout.write(`  Removing ${chalk.cyan(name)}... `);
           const rmResult = await dockerExec(['network', 'rm', name]);
           if (rmResult.exitCode !== 0) {
-            if (/no such network/i.test(rmResult.stderr)) {
+            if (/no such network|network .* not found/i.test(rmResult.stderr)) {
               console.log(chalk.dim('already gone'));
             } else {
+              process.exitCode = 1;
               console.log(chalk.red('failed'));
               console.error(`  ${rmResult.stderr}`);
             }
@@ -323,7 +330,7 @@ export default defineCommand({
     }
 
     // --- Unreferenced plugin volumes ---
-    const volumes = await listOrphanedVolumes(args.profile);
+    const volumes = await listOrphanedVolumes(ignored, args.profile);
     let volumeConfirmed = true;
     if (volumes.length > 0) {
       console.log(
@@ -350,6 +357,7 @@ export default defineCommand({
             console.log(chalk.green('done'));
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            process.exitCode = 1;
             console.log(chalk.red('failed'));
             console.error(`  ${msg}`);
           }
@@ -362,7 +370,7 @@ export default defineCommand({
     // --- Orphaned per-project state dirs ---
     let stateScan: StateScan;
     try {
-      stateScan = await scanStateDirs(args.profile);
+      stateScan = await scanStateDirs(ignored, args.profile);
     } catch (err) {
       exitWithError(err);
     }
@@ -420,6 +428,7 @@ export default defineCommand({
             console.log(chalk.green('done'));
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            process.exitCode = 1;
             console.log(chalk.red('failed'));
             console.error(`  ${msg}`);
           }
