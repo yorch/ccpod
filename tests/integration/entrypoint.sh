@@ -184,26 +184,30 @@ out="$(docker run --rm -i -e CCPOD_SHELL_MODE=1 "$IMAGE" sh -c 'cat; exit 0' <<<
 
 # Without a TTY the command must see a stop request, or it outlives ccpod.
 name="ccpod-check-$$"
-# signalled <command> <docker args to signal it>: prints the exit code
+# signalled <command> <docker args to signal it>: prints the exit code. The
+# command says when it is ready: a signal during the start ends the entrypoint.
 signalled() {
   local cmd="$1" rc
   shift
   docker run -d --name "$name" -e CCPOD_SHELL_MODE=1 -v "$CREDS:$AT" "$IMAGE" sh -c "$cmd" >/dev/null
-  sleep 2
+  for _ in $(seq 150); do
+    if docker logs "$name" 2>/dev/null | grep -qx ready; then break; fi
+    sleep 0.2
+  done
   docker "$@" "$name" >/dev/null
   rc="$(timeout 10 docker wait "$name" || true)"
   docker logs "$name" >&2
   docker rm -f "$name" >/dev/null
   echo "${rc:-timeout}"
 }
-rc="$(signalled 'trap "exit 4" TERM; while :; do sleep 0.1; done' stop -t 10 2>/dev/null)"
+rc="$(signalled 'trap "exit 4" TERM; echo ready; while :; do sleep 0.1; done' stop -t 10 2>/dev/null)"
 [ "$rc" = 4 ] || fail "a stop request did not reach the command (rc $rc)"
 # Ctrl-C arrives as SIGINT, and the login is saved after it.
-rc="$(signalled "trap 'echo \"\$LOGIN\" > ~/.claude/.credentials.json; exit 5' INT; LOGIN='$(login INT 2000000000009)'; while :; do sleep 0.1; done" kill -s INT 2>/dev/null)"
+rc="$(signalled "trap 'echo \"\$LOGIN\" > ~/.claude/.credentials.json; exit 5' INT; LOGIN='$(login INT 2000000000009)'; echo ready; while :; do sleep 0.1; done" kill -s INT 2>/dev/null)"
 [ "$rc" = 5 ] || fail "Ctrl-C did not reach the command as SIGINT (rc $rc)"
 grep -q INT "$CREDS/.credentials.json" || fail "login was not saved after Ctrl-C"
 # ... and at what the command started, which does not ignore it.
-rc="$(signalled 'sleep 60; exit 6' kill -s INT 2>/dev/null)"
+rc="$(signalled '(sleep 0.5; echo ready) & sleep 60; exit 6' kill -s INT 2>/dev/null)"
 [ "$rc" = 130 ] || fail "Ctrl-C did not end a child process (rc $rc)"
 
 rc=0
