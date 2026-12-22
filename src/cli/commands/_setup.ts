@@ -27,7 +27,11 @@ import {
   validateServiceDependencies,
 } from '../../container/sidecars.ts';
 import { computeLocalImageTag } from '../../image/hash.ts';
-import { ensureImage, ensureLocalImage } from '../../image/manager.ts';
+import {
+  assertHostnameFilterSupport,
+  ensureImage,
+  ensureLocalImage,
+} from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
 import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
@@ -205,6 +209,9 @@ export async function setupContainer(
 
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
+  if (partial.network.filter === 'hostname') {
+    await assertHostnameFilterSupport(image);
+  }
 
   const gitMount = resolveGitMount(
     cwd,

@@ -176,7 +176,7 @@ ccpod image pull [--profile <name>]    # pull (or update) the profile's image
 
 ### `ccpod image init`
 
-Downloads the official ccpod Dockerfile to `~/.ccpod/profiles/<profile>/Dockerfile` and sets `image.dockerfile` in `profile.yml`.
+Downloads the official ccpod Dockerfile and the scripts it copies in (`entrypoint.sh`, `egress-proxy.mjs`) to `~/.ccpod/profiles/<profile>/` and sets `image.dockerfile` in `profile.yml`.
 
 **Flags:**
 - `--from <url>` — download from a custom URL instead of the official Dockerfile
@@ -193,7 +193,7 @@ Build a local Docker image from the profile's Dockerfile. A relative `image.dock
 - `--tag <tag>` — custom image tag (overrides auto-generated `ccpod-local-<profile>-<hash>:latest`)
 - `--profile <name>` — target profile (defaults to current project's profile or `default`)
 
-The auto-generated tag hashes the Dockerfile, any `entrypoint.sh` next to it or in the build context, and the ccpod version, so profiles that build from a Dockerfile rebuild once after each ccpod upgrade (old `ccpod-local-*` tags are not pruned automatically). If `image.dockerfile` is set, `image.use` is ignored at run time and the tag is recomputed from the Dockerfile; `--apply` warns about this.
+The auto-generated tag hashes the Dockerfile, any `entrypoint.sh` and `egress-proxy.mjs` next to it or in the build context, and the ccpod version, so profiles that build from a Dockerfile rebuild once after each ccpod upgrade (old `ccpod-local-*` tags are not pruned automatically). If `image.dockerfile` is set, `image.use` is ignored at run time and the tag is recomputed from the Dockerfile; `--apply` warns about this.
 
 After editing the Dockerfile, run `ccpod image build --apply` to build and activate it.
 

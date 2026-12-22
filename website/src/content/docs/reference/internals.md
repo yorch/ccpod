@@ -30,6 +30,7 @@ export type PermissionsPreset = 'conservative' | 'moderate' | 'permissive';
 type MergeStrategy = 'deep' | 'override';
 type StateMode = 'ephemeral' | 'persistent';
 type NetworkPolicy = 'full' | 'restricted';
+type NetworkFilter = 'address' | 'hostname';
 type AuthType = 'api-key' | 'oauth' | 'oauth-token' | 'proxy';
 type ClaudeMdMerge = 'append' | 'override';
 
@@ -86,6 +87,7 @@ export interface ProfileConfig {
   };
   isolation: boolean;
   network: {
+    filter: NetworkFilter;
     policy: NetworkPolicy;
     allow: string[];
   };
@@ -170,6 +172,7 @@ $PWD                 ──rw──►   /workspace/
 6. **Init commands.** If `/ccpod/config/post-init.sh` exists (generated only from trust-gated `init:` commands) it runs as `node` in `/workspace`, with its output on stderr. A failing command stops the start with a message and its exit code.
 7. **Delta plugin install** from `CCPOD_PLUGINS_TO_INSTALL`, skipping plugins listed in `installed_plugins.json`. Failures are printed and do not stop the start.
 8. **Network restriction** (`CCPOD_NETWORK_POLICY=restricted`, needs `NET_ADMIN`, applied after steps 6–7; ccpod also starts the container with `--security-opt no-new-privileges` so setuid binaries cannot undo the firewall boundary). Fails closed: loopback/established/default-deny rules for IPv4 and (when the kernel has IPv6) `ip6tables`; DNS only to the `/etc/resolv.conf` nameservers; declared hosts resolved to IPv4 and IPv6 addresses, with a warning for those that do not resolve; in proxy mode, only the auth proxy's single port on the host gateway (parsed from `ANTHROPIC_BASE_URL`).
+   With `CCPOD_NETWORK_FILTER=hostname`, the hosts come in `CCPOD_ALLOWED_HOSTNAMES` (`CCPOD_ALLOWED_HOSTS` has only the allowed sidecars, which are added to `/etc/hosts`). The script starts `/usr/local/lib/ccpod/egress-proxy.mjs` with Node.js and a clean environment under a uid of its own, on the port in `HTTP_PROXY`. Only that uid and root get DNS and only that uid gets outbound TCP (iptables `owner` match). Docker's embedded resolver, `127.0.0.11`, is blocked by address for `node`, because it is on loopback and its port is rewritten in the `nat` table. The script waits until the proxy listens, and aborts if it does not. The image label `ccpod.network-filters` tells the CLI that an image supports this; without it `ccpod run` and `ccpod shell` stop.
 9. **Launch.** Shell mode (`CCPOD_SHELL_MODE=1`) with a TTY runs the command in the foreground so bash gets TTY job control, then saves the auth files like normal mode. Normal mode runs the command as a background job with signal forwarding, then copies the auth files back to `/ccpod/credentials` before exiting with the command's status. The entrypoint waits for Claude to exit before copying credentials back and keeps stdin attached.
 
 **Credential persistence:** two auth files survive container removal via the bind-mounted credentials dir:
@@ -238,7 +241,7 @@ A repo's `.ccpod.yml` ships with the codebase being run inside the sandbox, so i
 - Service names (profile and project) must match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`, enforced by the config schema.
 - top-level `ports.list` (main container) and auto-detected `.mcp.json` ports from project are published on `127.0.0.1` only. `parsePorts` tags project-sourced mappings with `hostIp: '127.0.0.1'`, which the runner renders as `-p 127.0.0.1:<host>:<container>`; profile-sourced ports carry no `hostIp` and keep Docker's default `0.0.0.0` bind.
 - `env` from project may not use `${VAR}` interpolation (see above) or set a `PROJECT_ENV_DENYLIST` key (see above). `CCPOD_*` and `DOCKER_*` prefix keys are also blocked (see above).
-- `network:` (`policy` / `allow`) is profile-owned. Project `network` keys are ignored with a warning regardless of `merge` strategy, so a repo cannot downgrade a `restricted` profile to `full` or extend its allow-list.
+- `network:` (`policy` / `allow` / `filter`) is profile-owned. Project `network` keys are ignored with a warning regardless of `merge` strategy, so a repo cannot downgrade a `restricted` profile to `full` or extend its allow-list.
 - `init:` from project is dropped (with a one-line `console.warn`).
 - The project's `.claude/` is never copied into `/ccpod/config`. Claude Code applies user-level settings (`env`, hooks) before it asks whether to trust the folder, so promoting them would let a repo redirect API traffic without a prompt. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt. `claude -p` never asks, so headless runs apply project settings at once unless the profile sets `isolation: true`, which adds `--setting-sources user`.
 - Project `CLAUDE.md` is read only when it is a regular file, or a symlink whose realpath is a regular file inside the project directory. Escaping symlinks, broken symlinks and non-regular files are ignored with a warning. The same check applies to `CLAUDE.md` and `settings.json` of a git-sourced profile, against its checkout. `.mcp.json` and `.ccpod.yml` symlinks are still rejected. `post-init.sh` is never copied from any config directory — it is generated only from trust-gated `init` commands.
@@ -323,7 +326,7 @@ ccpod run [-- claude-args]
 │
 ├─ 4. Ensure image
 │     if dockerfile: {{profile_dir}} placeholder expanded to ~/.ccpod/profiles/<profile>/
-│                   tag = ccpod-local-<profile>-<hash(dockerfile + entrypoint.sh + ccpod version)>
+│                   tag = ccpod-local-<profile>-<hash(dockerfile + its scripts + ccpod version)>
 │                   context = dirname(resolved dockerfile); relative paths anchor at the profile dir
 │                   build if tag absent (or --rebuild)
 │     else: check locally; pull if absent

@@ -7,13 +7,15 @@ export function computeDockerfileHash(dockerfile: string, cwd: string): string {
   const abs = isAbsolute(dockerfile) ? dockerfile : join(cwd, dockerfile);
   const data = existsSync(abs) ? readFileSync(abs) : Buffer.from(abs);
   const hash = createHash('sha256').update(data);
-  // The image also bakes in docker/entrypoint.sh (COPY from the build
-  // context), so editing it must produce a new tag. Include it when present
+  // The image also bakes in the scripts of docker/ (COPY from the build
+  // context), so editing one must produce a new tag. Include them when present
   // next to the Dockerfile or in the context dir, plus the ccpod version.
   for (const dir of new Set([cwd, dirname(abs)])) {
-    const entry = join(dir, 'entrypoint.sh');
-    if (existsSync(entry)) {
-      hash.update('\0entrypoint.sh\0').update(readFileSync(entry));
+    for (const name of ['entrypoint.sh', 'egress-proxy.mjs']) {
+      const entry = join(dir, name);
+      if (existsSync(entry)) {
+        hash.update(`\0${name}\0`).update(readFileSync(entry));
+      }
     }
   }
   hash.update(`\0VERSION\0${VERSION}`);

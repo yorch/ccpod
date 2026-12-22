@@ -7,9 +7,6 @@ real Docker.
 
 ## Needs a design decision
 
-- **`network: restricted` filters addresses, not names.** Allowing a host behind
-  a CDN allows its neighbours, and DNS queries remain a way out. A filtering
-  HTTP proxy with a hostname allow-list would close both.
 - **One session per project and profile.** A second `ccpod run` attaches to the
   first. Parallel sessions need their own container names and credentials.
 
@@ -21,6 +18,10 @@ real Docker.
 - Two concurrent `ccpod exec` without a running container share the first one's
   `-shell` container, which ends with the first command.
 - A Ctrl-C during a headless run reaches Claude as SIGTERM, not SIGINT.
+- `network: restricted` with the default filter, sidecars and custom DNS servers
+  (`--dns` in the Docker daemon config): lookups fail once the firewall is up,
+  because Docker's resolver forwards them from inside the container. Harmless
+  for security. `filter: hostname` allows them.
 - A failed first sidecar start leaves the network behind until `ccpod prune`.
 - SSH agent forwarding on macOS follows the documentation of Docker Desktop,
   OrbStack and Lima (Colima) but is unverified on real hardware.

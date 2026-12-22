@@ -7,7 +7,13 @@ CREDS="$(mktemp -d)"
 CONFIG="$(mktemp -d)"
 REPOS="$(mktemp -d)"
 STATE=
-trap 'rm -rf "$CREDS" "$CONFIG" "$REPOS" ${STATE:+"$STATE"}' EXIT
+NET="ccpod-check-$$"
+cleanup() {
+  rm -rf "$CREDS" "$CONFIG" "$REPOS" ${STATE:+"$STATE"}
+  docker rm -f "$NET-web" "$NET-db" "$NET-box" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 OWNER="$(stat -c %u "$CREDS")"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -150,5 +156,97 @@ out="$(in_git -w /workspace -e CCPOD_GIT_USER_NAME=n -e CCPOD_GIT_USER_EMAIL=e@e
 # gc in an ordinary checkout, whose other worktrees are not in the container.
 in_git -w /workspace -v "$REPOS/main:/workspace" "$IMAGE" git gc -q
 [ -d "$REPOS/main/.git/worktrees/idle" ] || fail "gc dropped a worktree it cannot see"
+
+# Hostname filter. One server, on an address that ccpod counts as public,
+# answers for both allowed.test and other.test; another is the sidecar db.
+docker network create --subnet 198.51.100.0/24 "$NET" >/dev/null
+cat > "$CONFIG/server.js" <<'SERVER'
+const { readFileSync } = require('fs');
+const answer = (req, res) => res.end(req.headers.host);
+require('http').createServer(answer).listen(80);
+require('https')
+  .createServer({ key: readFileSync('/tmp/key'), cert: readFileSync('/tmp/cert') }, answer)
+  .listen(443, () => console.log('up'));
+SERVER
+cat > "$CONFIG/checks.sh" <<'CHECKS'
+fail() { echo "FAIL (hostname filter): $*" >&2; cat /run/ccpod/egress.log >&2; exit 1; }
+get() { curl -ksS -m 5 "$@" 2>&1; }
+server=198.51.100.10
+[ "$(get https://allowed.test/)" = allowed.test ] || fail "allowed host over HTTPS"
+[ "$(get -H 'Host: other.test' http://allowed.test/)" = allowed.test ] || fail "the Host header was not the URL's"
+get https://other.test/ | grep -q 403 || fail "other host over HTTPS"
+get http://other.test/ | grep -q 'not in network.allow' || fail "other host over HTTP"
+get --connect-to other.test:443:allowed.test:443 https://other.test/ >/dev/null && fail "other TLS name on an allowed host"
+get "https://$server/" >/dev/null && fail "CONNECT to an address"
+get http://rebind.test/ | grep -q 'non-public address' || fail "allowed name with a private address"
+get --noproxy '*' --resolve "allowed.test:80:$server" http://allowed.test/ >/dev/null && fail "around the proxy"
+timeout 3 bash -c '</dev/tcp/1.1.1.1/443' 2>/dev/null && fail "around the proxy, outside"
+getent hosts other.test >/dev/null && fail "DNS lookup"
+# Docker's resolver, on port 53 and on the one it really listens on.
+node -e '
+  const ports = require("fs").readFileSync("/proc/net/udp", "latin1").matchAll(/ 0B00007F:(\w{4}) /g);
+  // Header, "other.test", type A, class IN.
+  const query = Buffer.from("01010100000100000000000005" + "6f74686572" + "04" + "74657374" + "0000010001", "hex");
+  for (const port of [53, ...[...ports].map((m) => parseInt(m[1], 16))]) {
+    const socket = require("dgram").createSocket("udp4");
+    socket.on("message", () => process.exit(1));
+    socket.on("error", () => {});
+    socket.send(query, port, "127.0.0.11", () => {});
+  }
+  setTimeout(() => process.exit(0), 1500);
+' || fail "query to the embedded resolver"
+[ "$(get http://db/)" = db ] || fail "allowed sidecar by name"
+proxy="$(pgrep -f egress-proxy.mjs)" || fail "no proxy process"
+[ "$(stat -c %u "/proc/$proxy")" != "$(id -u)" ] || fail "the proxy runs as node"
+kill "$proxy" 2>/dev/null && fail "node can stop the proxy"
+[ ! -w /usr/local/lib/ccpod ] && [ ! -w /usr/local/lib/ccpod/egress-proxy.mjs ] || fail "node can change the proxy"
+echo ok
+CHECKS
+chmod a+r "$CONFIG"/*
+# server <name> <address> <docker args...>
+server() {
+  docker run -d --name "$NET-$1" --network "$NET" --ip "$2" "${@:3}" \
+    -v "$CONFIG/server.js:/server.js:ro" --entrypoint sh "$IMAGE" -c '
+      openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=allowed.test \
+        -keyout /tmp/key -out /tmp/cert 2>/dev/null
+      exec node /server.js' >/dev/null
+}
+server web 198.51.100.10 --network-alias allowed.test --network-alias other.test
+server db 198.51.100.20 --network-alias db
+# wait_for <container> <log text>
+wait_for() {
+  for _ in $(seq 100); do
+    if docker logs "$1" 2>&1 | grep -q "$2"; then return; fi
+    sleep 0.2
+  done
+  fail "$1 did not start: $(docker logs "$1" 2>&1)"
+}
+wait_for "$NET-web" up
+wait_for "$NET-db" up
+# hostname_filter <docker args, image and command>
+hostname_filter() {
+  docker run --cap-add NET_ADMIN --security-opt no-new-privileges --network "$NET" \
+    -e CCPOD_NETWORK_POLICY=restricted -e CCPOD_NETWORK_FILTER=hostname \
+    -e CCPOD_ALLOWED_HOSTNAMES=allowed.test,rebind.test --add-host rebind.test:169.254.169.254 \
+    -e HTTP_PROXY=http://127.0.0.1:3118 -e NO_PROXY=db "$@"
+}
+# Also with node on the uid that the proxy would get.
+for uid in 1000 64901; do
+  out="$(hostname_filter --rm -e CCPOD_ALLOWED_HOSTS=db -e "CCPOD_HOST_UID=$uid" -e "CCPOD_HOST_GID=$uid" \
+    -v "$CONFIG/checks.sh:/checks.sh:ro" "$IMAGE" bash /checks.sh)" || exit 1
+  [ "$out" = ok ] || fail "hostname filter checks did not finish: $out"
+done
+
+# Without its proxy, everything stays blocked.
+hostname_filter -d --name "$NET-box" "$IMAGE" sleep 60 >/dev/null
+wait_for "$NET-box" 'network active'
+docker exec "$NET-box" pkill -f egress-proxy.mjs
+docker exec -u node "$NET-box" sh -c '! curl -s -m 5 -x http://127.0.0.1:3118 http://allowed.test/ && ! curl -s -m 5 --noproxy "*" http://198.51.100.10/' ||
+  fail "the network opened when the proxy stopped"
+
+# Refuse to start when the proxy cannot, or when the filter is unknown.
+hostname_filter --rm -v /dev/null:/usr/local/lib/ccpod/egress-proxy.mjs "$IMAGE" true 2>/dev/null && fail "started without the egress proxy"
+hostname_filter --rm -e CCPOD_NETWORK_FILTER=other "$IMAGE" true 2>/dev/null && fail "started with an unknown filter"
+hostname_filter --rm -e CCPOD_NETWORK_POLICY=full "$IMAGE" true 2>/dev/null && fail "ignored the filter without a restricted policy"
 
 echo "entrypoint checks passed"

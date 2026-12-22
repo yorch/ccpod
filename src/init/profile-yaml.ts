@@ -144,8 +144,15 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push(
     "# policy: restricted — iptables allow-list; add permitted hosts/CIDRs to 'allow'",
   );
+  s.push(
+    '# filter: address (default) | hostname — hostname sends all traffic through a filtering',
+  );
+  s.push(
+    '#   proxy and closes DNS as a way out; HTTP(S) only (needs policy: restricted)',
+  );
   s.push('network:');
   s.push(`  policy: ${profile.network?.policy ?? 'full'}`);
+  s.push(`  filter: ${profile.network?.filter ?? 'address'}`);
   s.push(`  allow: []`);
   s.push('');
 

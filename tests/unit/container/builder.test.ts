@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -294,6 +294,61 @@ describe('buildContainerSpec', () => {
     expect(spec.env).toContain('CCPOD_TOKEN_AUTH=1');
     expect(spec.env.join()).not.toContain('SECRET');
     expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe('SECRET');
+  });
+
+  describe('network.filter: hostname', () => {
+    const envOf = (overrides: Partial<ResolvedConfig> = {}) => {
+      const spec = buildContainerSpec(
+        makeConfig({
+          network: {
+            allow: ['*.example.com', 'db'],
+            filter: 'hostname',
+            policy: 'restricted',
+          },
+          services: { cache: { image: 'redis' }, db: { image: 'postgres' } },
+          ...overrides,
+        }),
+        PROJECT_DIR,
+        true,
+      );
+      return { env: spec.env, secretEnv: spec.secretEnv };
+    };
+
+    it('passes host names apart from the sidecars allowed by address', () => {
+      const { env } = envOf();
+      expect(env).toContain('CCPOD_NETWORK_POLICY=restricted');
+      expect(env).toContain('CCPOD_NETWORK_FILTER=hostname');
+      expect(env).toContain(
+        'CCPOD_ALLOWED_HOSTNAMES=api.anthropic.com,*.example.com',
+      );
+      // An image that ignores the filter must not allow the rest by address.
+      expect(env).toContain('CCPOD_ALLOWED_HOSTS=db');
+    });
+
+    it('points clients at the proxy, except for local names', () => {
+      const { env } = envOf({ auth: { type: 'proxy' } });
+      for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
+        expect(env).toContain(`${name}=http://127.0.0.1:3118`);
+        expect(env).toContain(`${name.toLowerCase()}=http://127.0.0.1:3118`);
+      }
+      const noProxy = 'localhost,127.0.0.1,::1,cache,db,host.docker.internal';
+      expect(env).toContain(`NO_PROXY=${noProxy}`);
+      expect(env).toContain(`no_proxy=${noProxy}`);
+      expect(env).toContain('NODE_USE_ENV_PROXY=1');
+    });
+
+    it('drops proxy settings from the profile env, with a warning', () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const { secretEnv } = envOf({
+          env: { https_proxy: 'http://corp:1', KEEP: 'x', NO_PROXY: '*' },
+        });
+        expect(secretEnv).toEqual({ KEEP: 'x' });
+        expect(warn.mock.calls[0]?.[0]).toContain('https_proxy, NO_PROXY');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('starts in the subdirectory ccpod was run from', () => {

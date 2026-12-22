@@ -147,6 +147,54 @@ export function stripControlEnv(
   );
 }
 
+// The entrypoint starts the egress proxy on this port. Set here as well so that
+// `docker exec` sessions get the variables.
+const EGRESS_PROXY_URL = 'http://127.0.0.1:3118';
+
+function hostnameFilterEnv(
+  config: ResolvedConfig,
+  allowed: string[],
+  secretEnv: Record<string, string>,
+): string[] {
+  // Sidecars are on the container's own network, and rarely speak HTTP: they
+  // are allowed by address. CCPOD_ALLOWED_HOSTS has only them, so an image that
+  // knows nothing of this filter blocks the other hosts.
+  const services = Object.keys(config.services);
+  const direct = allowed.filter((host) => services.includes(host));
+  const names = allowed.filter((host) => !services.includes(host));
+  const noProxy = ['localhost', '127.0.0.1', '::1', ...services];
+  if (config.auth.type === 'proxy') {
+    noProxy.push('host.docker.internal');
+  }
+  const proxyEnv: Record<string, string> = {
+    HTTP_PROXY: EGRESS_PROXY_URL,
+    HTTPS_PROXY: EGRESS_PROXY_URL,
+    NO_PROXY: noProxy.join(','),
+  };
+  const overridden = Object.keys(secretEnv).filter(
+    (key) => key.toUpperCase() in proxyEnv,
+  );
+  for (const key of overridden) {
+    delete secretEnv[key];
+  }
+  if (overridden.length > 0) {
+    console.warn(
+      `Warning: network.filter: hostname sets its own proxy; ignoring ${overridden.join(', ')}.`,
+    );
+  }
+  return [
+    'CCPOD_NETWORK_FILTER=hostname',
+    `CCPOD_ALLOWED_HOSTNAMES=${names.join(',')}`,
+    ...(direct.length > 0 ? [`CCPOD_ALLOWED_HOSTS=${direct.join(',')}`] : []),
+    ...Object.entries(proxyEnv).flatMap(([key, value]) => [
+      `${key}=${value}`,
+      `${key.toLowerCase()}=${value}`,
+    ]),
+    // Node.js itself (fetch, http) needs to be told to use them.
+    ...('NODE_USE_ENV_PROXY' in secretEnv ? [] : ['NODE_USE_ENV_PROXY=1']),
+  ];
+}
+
 export function buildContainerSpec(
   config: ResolvedConfig,
   projectDir: string,
@@ -276,7 +324,9 @@ export function buildContainerSpec(
         ...config.network.allow,
       ]),
     ];
-    if (allowed.length > 0) {
+    if (config.network.filter === 'hostname') {
+      env.push(...hostnameFilterEnv(config, allowed, secretEnv));
+    } else if (allowed.length > 0) {
       env.push(`CCPOD_ALLOWED_HOSTS=${allowed.join(',')}`);
     }
   }

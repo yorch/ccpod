@@ -41,6 +41,7 @@ git:
 network:
   policy: full                  # "full" | "restricted"
   allow: []                     # domains/IPs allowed in restricted mode
+  filter: address               # "address" | "hostname" (HTTP(S) only, stricter)
 
 ports:
   list:
@@ -87,7 +88,7 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `use` | string | Image reference (e.g. `ghcr.io/yorch/ccpod:latest`) or the literal `build`. |
 | `dockerfile` | string | Optional. Setting it selects a build, whatever `use` says. With `use: build` and no `dockerfile`, defaults to `Dockerfile` in the profile directory. Absolute path, path relative to the **profile directory** (never the project — a cloned repo's own Dockerfile is not built), or `{{profile_dir}}/Dockerfile`. |
 
-When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `ccpod-local-<profile>-<hash>:latest` (hash derived from the Dockerfile contents, any `entrypoint.sh` beside it or in the build context, and the ccpod version, so upgrading ccpod rebuilds once). Running `ccpod image build` pre-builds the image so `ccpod run` reuses it without rebuilding. Override the tag with `--tag`. Force a rebuild with `ccpod run --rebuild`.
+When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `ccpod-local-<profile>-<hash>:latest` (hash derived from the Dockerfile contents, any `entrypoint.sh` and `egress-proxy.mjs` beside it or in the build context, and the ccpod version, so upgrading ccpod rebuilds once). Running `ccpod image build` pre-builds the image so `ccpod run` reuses it without rebuilding. Override the tag with `--tag`. Force a rebuild with `ccpod run --rebuild`.
 
 ### `auth` *(required)*
 
@@ -164,7 +165,8 @@ Things to know in such a session:
 | Field | Notes |
 |---|---|
 | `policy` | `full` (bridge with internet) or `restricted` (allow-list only). |
-| `allow` | Hostnames/IPs to allow in restricted mode. Resolved at container start. |
+| `allow` | Hostnames/IPs to allow in restricted mode. |
+| `filter` | `address` (default) resolves `allow` at container start and filters by IP address. `hostname` sends HTTP(S) through a filtering proxy and blocks everything else, DNS included. It needs `policy: restricted` and also takes `*.example.com` and `host:port` entries. |
 
 See [Network Policy](../../features/network/).
 

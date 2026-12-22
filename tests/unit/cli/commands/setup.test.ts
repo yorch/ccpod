@@ -32,7 +32,9 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 
 // Mock image manager to avoid real docker calls.
 const ensureImageMock = mock(async () => {});
+const assertHostnameFilterSupportMock = mock(async (_image: string) => {});
 mock.module('../../../../src/image/manager.ts', () => ({
+  assertHostnameFilterSupport: assertHostnameFilterSupportMock,
   buildImage: mock(async () => {}),
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
@@ -121,6 +123,36 @@ describe('setupContainer error handling (M7)', () => {
         configurable: true,
         value: prev,
       });
+    }
+  });
+
+  it('does not start on an image that cannot filter by host name', async () => {
+    const run = async (name: string, network: object) => {
+      const dir = join(tmpDir, 'profiles', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'profile.yml'),
+        yamlStringify({
+          config: { path: '/tmp', source: 'local' },
+          image: { use: 'some-image' },
+          name,
+          network,
+          services: { db: { image: 'db' } },
+        }),
+      );
+      return setupContainer({ profile: name }, tmpDir);
+    };
+    assertHostnameFilterSupportMock.mockImplementation(async (image) => {
+      throw new Error(`no support in ${image}`);
+    });
+    try {
+      await expect(
+        run('by-name', { filter: 'hostname', policy: 'restricted' }),
+      ).rejects.toThrow('no support in some-image');
+      expect(startSidecarsMock).not.toHaveBeenCalled();
+      await run('by-address', { policy: 'restricted' });
+    } finally {
+      assertHostnameFilterSupportMock.mockImplementation(async () => {});
     }
   });
 

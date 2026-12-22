@@ -203,6 +203,25 @@ elif [ -n "${SSH_AUTH_SOCK}" ] && [ "$(stat -c %u "${SSH_AUTH_SOCK}")" != "$(id 
   fi
 fi
 
+# What to filter by under a restricted network. Anything unexpected means that
+# ccpod asked for something this image does not know: do not run with less.
+HOSTNAME_FILTER=0
+case "${CCPOD_NETWORK_POLICY}:${CCPOD_NETWORK_FILTER:-address}" in
+  restricted:hostname) HOSTNAME_FILTER=1 ;;
+  *:address) ;;
+  *)
+    echo "ccpod: FATAL: unsupported network filter '${CCPOD_NETWORK_FILTER}' (policy '${CCPOD_NETWORK_POLICY}')." >&2
+    exit 1
+    ;;
+esac
+# The egress proxy only starts in step 8. Until then the network is open, as it
+# is for init commands and plugin installs under any policy.
+if [ "${HOSTNAME_FILTER}" = "1" ]; then
+  EGRESS_URL="${HTTP_PROXY}"
+  EGRESS_NO_PROXY="${NO_PROXY}"
+  unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy
+fi
+
 # 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
@@ -297,23 +316,65 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     "$_ipt" -A OUTPUT -p tcp -d "$1" --dport 53 -j ACCEPT 2>/dev/null || true
   }
 
-  # Allow loopback and established connections (both families).
-  iptables -A OUTPUT -o lo -j ACCEPT || fail_closed "loopback rule"
-  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
-    iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
-    fail_closed "established/related rule"
-  if [ "$HAVE_IP6" = "1" ]; then
-    ip6tables -A OUTPUT -o lo -j ACCEPT || fail_closed "IPv6 loopback rule"
-    ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
-      ip6tables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
-      fail_closed "IPv6 established/related rule"
-  fi
+  # Append a rule to both families.
+  both() {
+    iptables -A OUTPUT "$@" || return 1
+    [ "$HAVE_IP6" = "0" ] || ip6tables -A OUTPUT "$@"
+  }
 
-  # Allow DNS only to the container's configured resolvers, not to any host —
-  # an open :53 to the world is a ready-made exfiltration channel.
-  for ns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
-    allow_dns "$ns"
-  done
+  if [ "$HOSTNAME_FILTER" = "1" ]; then
+    # Only the egress proxy gets out, told apart by a uid nothing else has.
+    EGRESS_UID=64901
+    [ "$(id -u node)" != "$EGRESS_UID" ] || EGRESS_UID=64902
+    # DNS for the proxy, and for root: that is this script, and Docker's own
+    # resolver, which forwards queries from inside the container.
+    for uid in 0 "$EGRESS_UID"; do
+      both -p udp --dport 53 -m owner --uid-owner "$uid" -j ACCEPT && \
+        both -p tcp --dport 53 -m owner --uid-owner "$uid" -j ACCEPT && \
+        iptables -A OUTPUT -d 127.0.0.11 -m owner --uid-owner "$uid" -j ACCEPT || \
+        fail_closed "DNS rule"
+    done
+    # Resolvers on loopback, such as Docker's on user-defined networks, would
+    # pass the next rule. Block the address, for node: Docker rewrites the port
+    # before this table sees it.
+    for ns in 127.0.0.11 $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
+      case "$ns" in 127.*|::1) ;; *) continue ;; esac
+      _ipt=$(ipt_bin "$ns"); [ -n "$_ipt" ] || continue
+      "$_ipt" -A OUTPUT -d "$ns" -j REJECT 2>/dev/null || \
+        "$_ipt" -A OUTPUT -d "$ns" -j DROP || fail_closed "resolver rule"
+    done
+    both -o lo -j ACCEPT || fail_closed "loopback rule"
+    # Answers only: connections opened before the firewall end here.
+    both -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT || \
+      fail_closed "established/related rule"
+    both -p tcp -m owner --uid-owner "$EGRESS_UID" -j ACCEPT || fail_closed "egress proxy rule"
+    # The kernel finishes closed connections (last data, FIN) without an owner.
+    both -p tcp -m owner ! --socket-exists -m conntrack --ctstate ESTABLISHED -j ACCEPT || \
+      fail_closed "closing connections rule"
+    if [ "$HAVE_IP6" = "1" ]; then
+      for _type in neighbour-solicitation neighbour-advertisement; do
+        ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type "$_type" -j ACCEPT 2>/dev/null || true
+      done
+    fi
+  else
+    # Allow loopback and established connections (both families).
+    iptables -A OUTPUT -o lo -j ACCEPT || fail_closed "loopback rule"
+    iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
+      fail_closed "established/related rule"
+    if [ "$HAVE_IP6" = "1" ]; then
+      ip6tables -A OUTPUT -o lo -j ACCEPT || fail_closed "IPv6 loopback rule"
+      ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+        ip6tables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
+        fail_closed "IPv6 established/related rule"
+    fi
+
+    # Allow DNS only to the container's configured resolvers, not to any host —
+    # an open :53 to the world is a ready-made exfiltration channel.
+    for ns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
+      allow_dns "$ns"
+    done
+  fi
 
   # Proxy auth mode: allow the host-side auth proxy on its single port only,
   # not the whole host gateway (every host service listening on 0.0.0.0 would
@@ -335,7 +396,9 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   fi
 
   # Allow declared hosts (resolve domains to IPs at startup), dispatching each
-  # resolved address to the matching IPv4/IPv6 table.
+  # resolved address to the matching IPv4/IPv6 table. With hostname filtering
+  # these are only the allowed sidecars; the proxy handles the rest.
+  set -f # `*.example.com` must not match files in the project
   for host in $(printf '%s' "${CCPOD_ALLOWED_HOSTS:-}" | tr ',' '\n'); do
     [ -z "$host" ] && continue
     case "$host" in
@@ -349,6 +412,8 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
           echo "ccpod: warning: cannot resolve allowed host '$host'; it stays blocked" >&2
         for ip in $_ips; do
           allow_dst "$ip"
+          # node has no DNS then.
+          [ "$HOSTNAME_FILTER" = "0" ] || printf '%s %s\n' "$ip" "$host" >> /etc/hosts
         done
         ;;
       *)
@@ -357,6 +422,10 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
         ;;
     esac
   done
+  set +f
+
+  # Fail fast rather than time out in tools that ignore the proxy settings.
+  [ "$HOSTNAME_FILTER" = "0" ] || both -j REJECT 2>/dev/null || true
 
   # Drop all other outbound — the load-bearing rules; if they do not install,
   # we are not actually restricted.
@@ -365,7 +434,39 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     ip6tables -A OUTPUT -j DROP || fail_closed "IPv6 default-deny rule"
   fi
 
-  echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
+  if [ "$HOSTNAME_FILTER" = "1" ]; then
+    EGRESS_LOG=/run/ccpod/egress.log
+    EGRESS_PORT="${EGRESS_URL##*:}"
+    EGRESS_SCRIPT=/usr/local/lib/ccpod/egress-proxy.mjs
+    case "${EGRESS_PORT}" in
+      ''|*[!0-9]*) fail_closed "cannot determine the egress proxy port from HTTP_PROXY" ;;
+    esac
+    [ -f "$EGRESS_SCRIPT" ] || fail_closed "the image has no egress proxy"
+    NODE_BIN="$(command -v node)" || fail_closed "the image has no Node.js for the egress proxy"
+    mkdir -p "${EGRESS_LOG%/*}" && : > "$EGRESS_LOG" && \
+      chmod 755 "${EGRESS_LOG%/*}" && chmod 644 "$EGRESS_LOG" || fail_closed "egress proxy log"
+    # A clean environment, and its own session so Ctrl-C does not reach it.
+    (cd / && exec setsid env -i CCPOD_EGRESS_PORT="$EGRESS_PORT" UV_THREADPOOL_SIZE=16 \
+      CCPOD_ALLOWED_HOSTNAMES="${CCPOD_ALLOWED_HOSTNAMES}" \
+      "$GOSU" "${EGRESS_UID}:${EGRESS_UID}" "$NODE_BIN" "$EGRESS_SCRIPT" \
+      </dev/null >>"$EGRESS_LOG" 2>&1) &
+    EGRESS_PID=$!
+    _tries=0
+    until grep -qx ready "$EGRESS_LOG"; do
+      _tries=$((_tries + 1))
+      if [ "$_tries" -gt 150 ] || ! kill -0 "$EGRESS_PID" 2>/dev/null; then
+        cat "$EGRESS_LOG" >&2
+        fail_closed "the egress proxy did not start"
+      fi
+      sleep 0.1
+    done
+    export HTTP_PROXY="$EGRESS_URL" http_proxy="$EGRESS_URL" \
+      HTTPS_PROXY="$EGRESS_URL" https_proxy="$EGRESS_URL" \
+      NO_PROXY="$EGRESS_NO_PROXY" no_proxy="$EGRESS_NO_PROXY"
+    echo "ccpod: restricted network active, filtering by host name (allowed: ${CCPOD_ALLOWED_HOSTNAMES:-none}${CCPOD_ALLOWED_HOSTS:+; sidecars: ${CCPOD_ALLOWED_HOSTS}}; refusals: ${EGRESS_LOG})" >&2
+  else
+    echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
+  fi
 fi
 
 # Save both auth files for the next container. Only what this session changed is

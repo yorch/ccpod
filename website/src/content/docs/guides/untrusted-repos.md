@@ -38,6 +38,7 @@ ssh:
 
 network:
   policy: restricted
+  filter: hostname
   allow:
     - api.anthropic.com
 ```
@@ -48,19 +49,20 @@ Each section below explains one of these choices.
 
 ## 2. Restrict the network
 
-With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback, DNS to the nameservers in the container's `/etc/resolv.conf`, and the hosts in `allow`. Sidecars are not reachable unless their service names are listed in `allow`. If the rules cannot be installed, the container exits instead of running open.
+With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars are not reachable unless their service names are listed in `allow`. If the rules cannot be installed, the container exits instead of running open.
 
 Start with only `api.anthropic.com` and add hosts as Claude needs them, for example a package registry:
 
 ```yaml
 network:
   policy: restricted
+  filter: hostname
   allow:
     - api.anthropic.com
     - registry.npmjs.org
 ```
 
-Hostnames are resolved once at startup, so if a host's IPs change mid-session, restart the container. See [Network Policy](../../features/network/) for the details.
+When something fails, `ccpod exec -- cat /run/ccpod/egress.log` shows which hosts were refused. See [Network Policy](../../features/network/#filter-by-host-name) for the details and the tools that do not work this way.
 
 ## 3. Give it no SSH access
 

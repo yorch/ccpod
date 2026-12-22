@@ -34,22 +34,31 @@ async function fetchWithFallback(
 export async function downloadOfficialDockerfile(
   destDir: string,
 ): Promise<void> {
-  const [dockerfileContent, entrypointContent] = await Promise.all([
-    fetchWithFallback(
-      OFFICIAL_DOCKERFILE_URL,
-      `${DOCKER_FALLBACK_BASE_URL}/Dockerfile`,
-      'Dockerfile',
-    ),
-    fetchWithFallback(
-      OFFICIAL_ENTRYPOINT_URL,
-      `${DOCKER_FALLBACK_BASE_URL}/entrypoint.sh`,
-      'entrypoint.sh',
-    ),
-  ]);
+  const [dockerfileContent, entrypointContent, proxyContent] =
+    await Promise.all([
+      fetchWithFallback(
+        OFFICIAL_DOCKERFILE_URL,
+        `${DOCKER_FALLBACK_BASE_URL}/Dockerfile`,
+        'Dockerfile',
+      ),
+      fetchWithFallback(
+        OFFICIAL_ENTRYPOINT_URL,
+        `${DOCKER_FALLBACK_BASE_URL}/entrypoint.sh`,
+        'entrypoint.sh',
+      ),
+      fetchWithFallback(
+        `${DOCKER_BASE_URL}/egress-proxy.mjs`,
+        `${DOCKER_FALLBACK_BASE_URL}/egress-proxy.mjs`,
+        'egress-proxy.mjs',
+      ),
+    ]);
   writeFileSync(join(destDir, 'Dockerfile'), dockerfileContent, {
     mode: 0o644,
   });
   writeFileSync(join(destDir, 'entrypoint.sh'), entrypointContent, {
     mode: 0o755,
+  });
+  writeFileSync(join(destDir, 'egress-proxy.mjs'), proxyContent, {
+    mode: 0o644,
   });
 }

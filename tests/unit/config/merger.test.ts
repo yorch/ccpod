@@ -58,13 +58,18 @@ describe('mergeConfigs', () => {
 
   it('network is profile-owned: project network.allow is ignored (deep)', () => {
     const profile = makeProfile({
-      network: { allow: ['github.com'], policy: 'restricted' },
+      network: {
+        allow: ['github.com'],
+        filter: 'hostname',
+        policy: 'restricted',
+      },
     });
     const result = mergeConfigs(profile, {
       merge: 'deep',
-      network: { allow: ['npmjs.com'] },
+      network: { allow: ['npmjs.com'], filter: 'address' },
     });
     expect(result.network.allow).toEqual(['github.com']);
+    expect(result.network.filter).toBe('hostname');
     expect(result.network.allow).not.toContain('npmjs.com');
     expect(result.network.policy).toBe('restricted');
   });

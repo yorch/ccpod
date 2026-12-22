@@ -29,6 +29,29 @@ export async function ensureImage(
   await pullImage(image, deps);
 }
 
+/** An older image would silently filter by address instead. */
+export async function assertHostnameFilterSupport(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+): Promise<void> {
+  const { exitCode, stderr, stdout } = await deps.dockerExec([
+    'image',
+    'inspect',
+    '--format',
+    '{{index .Config.Labels "ccpod.network-filters"}}',
+    image,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`Could not inspect image '${image}': ${stderr}`);
+  }
+  if (!stdout.trim().split(',').includes('hostname')) {
+    throw new Error(
+      `Image '${image}' does not support network.filter: hostname. Update it with 'ccpod run --rebuild'. ` +
+        "If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes).",
+    );
+  }
+}
+
 /**
  * Pull the images a Dockerfile starts from. Not `docker build --pull`, which
  * fails for a base image that only exists locally, or when offline.

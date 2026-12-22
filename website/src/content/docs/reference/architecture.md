@@ -91,7 +91,7 @@ The base image (`ghcr.io/yorch/ccpod`) ships an entrypoint that assembles `~/.cl
 
 Then it delta-installs any plugins listed in `CCPOD_PLUGINS_TO_INSTALL` (the full declared `plugins:` list from the profile — the entrypoint skips those recorded in `installed_plugins.json` and prints the ones that fail) and `exec`s the Claude binary.
 
-If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rules (ACCEPT loopback/established, DNS to the `/etc/resolv.conf` nameservers only, the auth proxy port, and resolved allowed hosts, DROP all else) before launching Claude. The container must have `--cap-add NET_ADMIN` for this — ccpod adds it automatically when `network.policy: restricted`, together with `--security-opt no-new-privileges`.
+If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rules (by default: ACCEPT loopback/established, DNS to the `/etc/resolv.conf` nameservers only, the auth proxy port, and resolved allowed hosts, DROP all else) before launching Claude. With `network.filter: hostname` it starts a filtering proxy instead and lets only that reach DNS and the outside; see [Network Policy](../../features/network/#filter-by-host-name). The container must have `--cap-add NET_ADMIN` for this — ccpod adds it automatically when `network.policy: restricted`, together with `--security-opt no-new-privileges`.
 
 ## Module map
 

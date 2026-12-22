@@ -22,7 +22,29 @@ describe('profileConfigSchema', () => {
     expect(result.stateIsolation).toBe('per-profile');
     expect(result.ssh.agentForward).toBe(true);
     expect(result.network.policy).toBe('full');
+    expect(result.network.filter).toBe('address');
     expect(result.ports.autoDetectMcp).toBe(true);
+  });
+
+  it('checks network.filter: hostname', () => {
+    const issues = (network: object) =>
+      profileConfigSchema
+        .safeParse({ config: { source: 'local' }, name: 'test', network })
+        .error?.issues.map((i) => i.path.join('.')) ?? [];
+    const allow = ['*.example.com', 'example.com:8443', '10.0.0.0/8'];
+    expect(issues({ allow, filter: 'hostname', policy: 'restricted' })).toEqual(
+      [],
+    );
+    expect(issues({ filter: 'hostname' })).toEqual(['network.filter']);
+    expect(
+      issues({
+        allow: ['ok.com', 'https://example.com'],
+        filter: 'hostname',
+        policy: 'restricted',
+      }),
+    ).toEqual(['network.allow.1']);
+    // Not checked for the default filter, which existing profiles use.
+    expect(issues({ allow: ['a b'], policy: 'restricted' })).toEqual([]);
   });
 
   it('accepts stateIsolation: per-project', () => {

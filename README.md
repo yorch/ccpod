@@ -75,6 +75,7 @@ ssh:
 network:
   policy: full               # "full" (default) | "restricted"
   allow: []                  # domains/IPs to allow in restricted mode
+  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only)
 
 ports:
   list:

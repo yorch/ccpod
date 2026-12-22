@@ -65,4 +65,4 @@ env:
 
 ## Combining with restricted network
 
-If you set `network.policy: restricted`, remember to add `github.com` (or your git host) to `network.allow` — SSH still needs to reach the host.
+If you set `network.policy: restricted`, remember to add `github.com` (or your git host) to `network.allow` — SSH still needs to reach the host. This only works with the default `network.filter: address`; with `hostname`, use git over HTTPS.

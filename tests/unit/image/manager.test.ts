@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ImageDeps } from '../../../src/image/manager.ts';
 import {
+  assertHostnameFilterSupport,
   buildImage,
   ensureImage,
   ensureLocalImage,
@@ -212,5 +213,33 @@ describe('rebuild', () => {
     ]);
     expect(calls).toHaveLength(3);
     expect(calls[2]).toContain('--no-cache');
+  });
+});
+
+describe('assertHostnameFilterSupport', () => {
+  const check = (stdout: string, exitCode = 0) =>
+    assertHostnameFilterSupport(
+      'img',
+      makeDeps({ exitCode, stderr: 'gone', stdout }).deps,
+    );
+
+  it('accepts an image labelled for it', async () => {
+    await check('address,hostname\n');
+  });
+
+  it('refuses images without the label or with only the old filter', async () => {
+    for (const label of ['', '<no value>', 'address', 'xhostname']) {
+      await expect(check(label)).rejects.toThrow('does not support');
+    }
+    await expect(check('', 1)).rejects.toThrow('gone');
+  });
+
+  it('is what the official Dockerfile sets', async () => {
+    const dockerfile = await Bun.file(
+      join(import.meta.dir, '../../../docker/Dockerfile'),
+    ).text();
+    expect(dockerfile).toContain(
+      'LABEL ccpod.network-filters="address,hostname"',
+    );
   });
 });
