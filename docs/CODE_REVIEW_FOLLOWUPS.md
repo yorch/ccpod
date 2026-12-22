@@ -28,6 +28,9 @@ real Docker.
 
 ## Behaviour
 
+- With the `podman` CLI (auto-detected Podman, no `DOCKER_HOST`), `ps`, `down`,
+  `state clear` and `prune` fail on Podman 4.9: its `ps --format` has no
+  `.Label`. Setting `DOCKER_HOST` to the Podman socket (Docker CLI) works.
 - `claude` reads the project `CLAUDE.md` twice: merged into the user-level file
   by ccpod, and natively from `/workspace`.
 - `history.jsonl` (prompt history) is not kept with the rest of the state.
@@ -48,8 +51,6 @@ real Docker.
 
 ## Test coverage gaps
 
-- `src/cli/commands/ps.ts`, `state/clear.ts` and `src/plugins/*` have no unit
-  tests.
-- `src/update/updater.ts`: rename failure paths.
-- macOS (Keychain, Docker Desktop, OrbStack) and Podman are only covered by
-  mocks.
+- macOS (Keychain, Docker Desktop, OrbStack) is only covered by mocks.
+- The `podman` CLI is only covered by mocks; CI runs Podman through its
+  Docker-compatible API.

@@ -164,7 +164,7 @@ Always run tests with `--isolate` (each test file gets a fresh global/module reg
 
 The Docker image is only published from `main`, so PRs that touch `docker/` run `.github/workflows/docker-check.yml` (build for amd64, no push, smoke-test `claude`/`bun`/`uv`, entrypoint checks). `uv` (the `FROM` tag) and `bun` (`ARG BUN_VERSION`) are pinned in `docker/Dockerfile`; `claude` is deliberately unpinned because it auto-updates.
 
-Tests live in `tests/unit/` and `tests/integration/`. Unit tests use `bun:test`; `mock.module()` is used for Docker subprocess isolation in container tests.
+Tests live in `tests/unit/` and `tests/integration/`. Unit tests use `bun:test`; `mock.module()` is used for Docker subprocess isolation in container tests. CI runs `tests/integration/container` twice: against Docker, and against Podman through its Docker-compatible API (`DOCKER_HOST`).
 
 ## Workflow
 
