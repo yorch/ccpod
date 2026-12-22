@@ -12,8 +12,11 @@ import { join } from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
 import {
   findProjectConfig,
+  findProjectRoot,
+  getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
+  resolveConfigPath,
 } from '../../../src/config/loader.ts';
 
 let tmpDir: string;
@@ -66,10 +69,15 @@ describe('loadProfileConfig', () => {
     expect(loadProfileConfig(dir).config.path).toBe(homedir());
   });
 
-  it('leaves absolute, relative, and ~user config.path values unchanged', () => {
-    for (const path of ['/tmp/cfg', 'rel/cfg', '~other/cfg']) {
+  it('leaves absolute config.path values unchanged', () => {
+    const dir = writeNamedProfile('p', { path: '/tmp/cfg' });
+    expect(loadProfileConfig(dir).config.path).toBe('/tmp/cfg');
+  });
+
+  it('resolves relative config.path values against the profile dir, never cwd', () => {
+    for (const path of ['rel/cfg', '~other/cfg']) {
       const dir = writeNamedProfile('p', { path });
-      expect(loadProfileConfig(dir).config.path).toBe(path);
+      expect(loadProfileConfig(dir).config.path).toBe(join(dir, path));
     }
   });
 
@@ -188,5 +196,100 @@ describe('empty yaml files', () => {
     mkdirSync(dir);
     writeFileSync(join(dir, '.ccpod.yml'), '# nothing\n');
     expect(() => loadProjectConfig(dir)).not.toThrow();
+  });
+});
+
+describe('getConfigSourceDir', () => {
+  it('uses config/ for git and for local profiles that have one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ccpod-src-'));
+    try {
+      const local = { config: { source: 'local' as const } };
+      const git = { config: { source: 'git' as const } };
+      expect(getConfigSourceDir(local, dir)).toBe(dir);
+      expect(getConfigSourceDir(git, dir)).toBe(join(dir, 'config'));
+      mkdirSync(join(dir, 'config'));
+      expect(getConfigSourceDir(local, dir)).toBe(join(dir, 'config'));
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it('expands {{profile_dir}}', () => {
+    expect(resolveConfigPath('{{profile_dir}}/config', '/p/x')).toBe(
+      '/p/x/config',
+    );
+  });
+});
+
+describe('findProjectRoot', () => {
+  it('is the directory of the .ccpod.yml that applies, else cwd', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-root-')));
+    const sub = join(root, 'packages', 'a');
+    mkdirSync(sub, { recursive: true });
+    try {
+      expect(findProjectRoot(sub)).toBe(sub);
+      writeFileSync(join(root, '.ccpod.yml'), '');
+      expect(findProjectRoot(sub)).toBe(root);
+      expect(findProjectRoot(root)).toBe(root);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it('does not go above a git repository nested in a workspace', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-ws-')));
+    const repo = join(root, 'thirdparty');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    mkdirSync(join(repo, 'src'));
+    writeFileSync(join(root, '.ccpod.yml'), '');
+    try {
+      expect(findProjectRoot(repo)).toBe(repo);
+      expect(findProjectRoot(join(repo, 'src'))).toBe(repo);
+      expect(findProjectConfig(repo)).toBe(join(root, '.ccpod.yml'));
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it('never mounts the home directory because of a ~/.ccpod.yml', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-home-')));
+    const project = join(home, 'code', 'app');
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(home, '.ccpod.yml'), '');
+    const script = `import { findProjectRoot } from ${JSON.stringify(
+      join(import.meta.dir, '../../../src/config/loader.ts'),
+    )}; console.log(findProjectRoot(${JSON.stringify(project)}));`;
+    try {
+      const result = Bun.spawnSync([process.execPath, '-e', script], {
+        env: { ...process.env, HOME: home },
+      });
+      expect(result.stdout.toString().trim()).toBe(project);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
+});
+
+describe('getConfigSourceDir without config.path', () => {
+  it('uses legacy files beside profile.yml until config/ has content', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ccpod-legacy-'));
+    const source = () =>
+      getConfigSourceDir({ config: { source: 'local' } } as never, dir);
+    const original = console.warn;
+    const warnings: string[] = [];
+    console.warn = (line: string) => warnings.push(line);
+    try {
+      mkdirSync(join(dir, 'config'));
+      expect(source()).toBe(join(dir, 'config'));
+      writeFileSync(join(dir, 'settings.json'), '{}');
+      expect(source()).toBe(dir);
+      expect(warnings).toEqual([]);
+      writeFileSync(join(dir, 'config', 'CLAUDE.md'), 'x');
+      expect(source()).toBe(join(dir, 'config'));
+      expect(warnings.join()).toContain('ignoring settings.json');
+    } finally {
+      console.warn = original;
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 });

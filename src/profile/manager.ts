@@ -4,6 +4,8 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -116,6 +118,25 @@ export function getStateDir(
     }
   }
   return dir;
+}
+
+/**
+ * Clear a profile's `config/` before the profile is overwritten. It is moved
+ * aside, never deleted: even a git checkout may be the user's own repository
+ * with unpushed work. Returns the backup path, if one was made.
+ */
+export function retireConfigDir(profileDir: string): string | undefined {
+  const configDir = join(profileDir, 'config');
+  if (!existsSync(configDir)) {
+    return undefined;
+  }
+  if (readdirSync(configDir).length === 0) {
+    rmdirSync(configDir);
+    return undefined;
+  }
+  const backup = `${configDir}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  renameSync(configDir, backup);
+  return backup;
 }
 
 export function listProfiles(): string[] {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getLastSync,
+  recordSyncedRef,
   shouldSync,
   writeSyncLock,
 } from '../../../src/profile/lock.ts';
@@ -37,6 +38,15 @@ describe('shouldSync', () => {
     writeFileSync(join(tmpDir, '.ccpod-sync-lock'), String(yesterday));
     expect(shouldSync(tmpDir, 'daily')).toBe(true);
   });
+
+  it('syncs when the configured ref is not the one last synced', () => {
+    writeSyncLock(tmpDir, 'v1');
+    for (const strategy of ['daily', 'pin'] as const) {
+      expect(shouldSync(tmpDir, strategy, 'v1')).toBe(false);
+      expect(shouldSync(tmpDir, strategy, 'v2')).toBe(true);
+    }
+    expect(getLastSync(tmpDir)).toBeInstanceOf(Date);
+  });
 });
 
 describe('getLastSync', () => {
@@ -48,5 +58,17 @@ describe('getLastSync', () => {
     writeSyncLock(tmpDir);
     const result = getLastSync(tmpDir);
     expect(result).toBeInstanceOf(Date);
+  });
+});
+
+describe('recordSyncedRef', () => {
+  it('adds the ref to a lock from an older version and keeps its time', () => {
+    writeFileSync(join(tmpDir, '.ccpod-sync-lock'), '1700000000000');
+    expect(shouldSync(tmpDir, 'pin', 'v2')).toBe(false);
+    recordSyncedRef(tmpDir, 'v1');
+    recordSyncedRef(tmpDir, 'v2');
+    expect(getLastSync(tmpDir)?.getTime()).toBe(1700000000000);
+    expect(shouldSync(tmpDir, 'pin', 'v1')).toBe(false);
+    expect(shouldSync(tmpDir, 'pin', 'v2')).toBe(true);
   });
 });

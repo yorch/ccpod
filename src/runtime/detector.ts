@@ -1,6 +1,9 @@
 import { existsSync } from 'node:fs';
 import type { DetectedRuntime } from '../types/index.ts';
 
+// Runs before every docker call; say it once.
+let warnedStaleHost = false;
+
 export function detectRuntime(): DetectedRuntime {
   const home = process.env.HOME ?? '';
   const xdgRuntimeDir = process.env.XDG_RUNTIME_DIR ?? '';
@@ -17,6 +20,12 @@ export function detectRuntime(): DetectedRuntime {
     const path = envHost.slice('unix://'.length);
     if (existsSync(path)) {
       return { dockerHost: envHost, name: 'docker', socketPath: path };
+    }
+    if (!warnedStaleHost) {
+      warnedStaleHost = true;
+      console.warn(
+        `Warning: DOCKER_HOST points at ${path}, which does not exist; auto-detecting a container runtime instead.`,
+      );
     }
   }
 

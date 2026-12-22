@@ -55,12 +55,9 @@ A **profile** is the core abstraction — it defines the full Claude environment
 
 | Asset | Strategy |
 |---|---|
-| `settings.json` | Deep-merge; project wins on conflicts |
+| `settings.json`, `skills/`, `hooks/` | Not merged: the profile's become user-level config; Claude Code reads the project's `.claude/` itself |
 | `CLAUDE.md` | Configurable via `claudeMd: append` (default — profile content first, project appended below) or `claudeMd: override` (project content replaces profile entirely) |
-| `skills/` | Union; symlinked skills skipped (not portable) |
-| `plugins/enabledPlugins` | Union by default; project can enable additional plugins but cannot disable profile-declared ones unless `.ccpod.yml` sets `merge: override` (which replaces the entire plugin set) |
-| `hooks/` | Merge arrays per event type |
-| `extraKnownMarketplaces` | Union |
+| `plugins` | Profile only |
 
 ### Runtime State
 
@@ -70,7 +67,7 @@ The `~/.claude/` directory has three distinct categories requiring different per
 |---|---|---|
 | **Config** (read-only) | `settings.json`, `CLAUDE.md`, `skills/`, `hooks/` | Temp dir seeded from profile config source; bind-mounted read-only |
 | **Credentials** (read-write) | OAuth tokens, session auth, API key cache | `~/.ccpod/credentials/<profile>/` on host; bind-mounted read-write |
-| **State** (configurable) | `projects/`, `todos/`, `statsig/` | `~/.ccpod/state/<profile>/` bind mount (`persistent`) or tmpfs (`ephemeral`) |
+| **State** (configurable) | `projects/`, `todos/`, `tasks/`, `plans/`, `file-history/`, `statsig/` | `~/.ccpod/state/<profile>/` bind mount (`persistent`) or tmpfs (`ephemeral`) |
 
 | ID | Requirement |
 |---|---|
@@ -104,9 +101,9 @@ The `~/.claude/` directory has three distinct categories requiring different per
 | ID | Requirement |
 |---|---|
 | F-40 | Official base image: `ghcr.io/yorch/ccpod` with Claude Code pre-installed |
-| F-41 | Override with `image: my-registry/my-image:tag` in profile |
+| F-41 | Override with `image.use: my-registry/my-image:tag` in the profile |
 | F-42 | `dockerfile:` path: if absolute, context dir = `dirname(dockerfile)`; if relative, it resolves against the **profile directory** (never the project checkout). Context dir = `dirname` of the resolved path. |
-| F-42a | When `dockerfile:` is set, ccpod auto-builds on first run using tag `ccpod-local-<profile>-<sha256-of-dockerfile-contents>` (falls back to path hash if file not found); subsequent runs reuse that tag unless `--rebuild` is passed |
+| F-42a | When `dockerfile:` is set, ccpod auto-builds on first run using tag `ccpod-local-<profile>-<hash-of-dockerfile-entrypoint-and-version>` (falls back to path hash if file not found); subsequent runs reuse that tag unless `--rebuild` is passed |
 | F-43 | `ccpod image build [--profile <name>]` — explicit local build |
 | F-44 | `ccpod image pull [--profile <name>]` — pull latest base or declared image |
 | F-45 | `ccpod image init [--profile <name>]` — download a Dockerfile into the profile directory for local customization; defaults to the official ccpod Dockerfile; `--from <url>` accepts any raw URL; updates `image.dockerfile` in profile.yml |
@@ -158,7 +155,7 @@ The `~/.claude/` directory has three distinct categories requiring different per
 | F-81 | Sidecars started before Claude container; shared network |
 | F-82 | `ccpod down` tears down Claude container + all sidecars; idempotent (silent if nothing running) |
 | F-83 | `ccpod ps` lists all running ccpod-managed containers (main + sidecars) with profile name and project dir |
-| F-84 | All ccpod-managed containers are labelled with `ccpod.profile`, `ccpod.project` (sha256 of `$PWD`), and `ccpod.type` (`main` or sidecar service name) |
+| F-84 | All ccpod-managed containers are labelled with `ccpod.profile`, `ccpod.project` (first 16 hex characters of the SHA-256 of the project's real path), and `ccpod.type` (`main` or sidecar service name) |
 
 ### First-Run Experience
 
@@ -286,7 +283,7 @@ ccpod down --profile <name>         Limit teardown to a specific profile
 ccpod ps                            Show running ccpod containers
 ccpod ps --all                      Include stopped containers
 
-ccpod state clear [--profile <name>]         Delete state volume (reset history/memory)
+ccpod state clear [--profile <name>]         Delete the state directory (reset history/memory)
 
 ccpod config show                   Resolved merged config (--json for machine output)
 ccpod config validate               Validate .ccpod.yml, the profile and their merge

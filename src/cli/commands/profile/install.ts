@@ -1,9 +1,10 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { confirm, input, select } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { parseDocument, parse as parseYaml } from 'yaml';
+import { getConfigSourceDir } from '../../../config/loader.ts';
 import { profileConfigSchema } from '../../../config/schema.ts';
 import {
   describeSource,
@@ -15,9 +16,23 @@ import {
   ensureCcpodDirs,
   getProfileDir,
   profileExists,
+  retireConfigDir,
 } from '../../../profile/manager.ts';
+import { exitWithError } from '../../errors.ts';
 
 const NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+// Without a TTY a prompt never resolves and the process exits 0, having
+// installed nothing.
+function assertCanPrompt(): void {
+  if (!process.stdin.isTTY) {
+    exitWithError(
+      new Error(
+        'This profile needs confirmation, which requires a terminal. Review it, then pass --yes.',
+      ),
+    );
+  }
+}
 
 export default defineCommand({
   args: {
@@ -40,18 +55,14 @@ export default defineCommand({
   },
   async run({ args }) {
     if (!args.source) {
-      console.error('Source required.');
-      process.exit(1);
+      exitWithError(new Error('Source required.'));
     }
 
     let source: ReturnType<typeof detectSource>;
     try {
       source = detectSource(args.source);
     } catch (err) {
-      console.error(
-        `${chalk.red('error:')} ${err instanceof Error ? err.message : String(err)}`,
-      );
-      process.exit(1);
+      exitWithError(err);
     }
 
     if (!args.yes && (source.type === 'git' || source.type === 'url')) {
@@ -66,6 +77,7 @@ export default defineCommand({
       console.log(
         chalk.yellow('  Only install profiles from sources you trust.'),
       );
+      assertCanPrompt();
       const ok = await confirm({ default: false, message: 'Continue?' });
       if (!ok) {
         console.log('Aborted.');
@@ -79,30 +91,23 @@ export default defineCommand({
     try {
       yaml = await fetchProfileYaml(source);
     } catch (err) {
-      console.error(
-        chalk.red(
+      exitWithError(
+        new Error(
           `Failed to fetch profile: ${err instanceof Error ? err.message : err}`,
         ),
       );
-      process.exit(1);
     }
 
     let parsed: unknown;
     try {
       parsed = parseYaml(yaml);
     } catch {
-      console.error(chalk.red('Invalid YAML in profile source.'));
-      process.exit(1);
+      exitWithError(new Error('Invalid YAML in profile source.'));
     }
 
     const result = profileConfigSchema.safeParse(parsed);
     if (!result.success) {
-      console.error(chalk.red('Profile validation failed:'));
-      for (const issue of result.error.issues) {
-        const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
-        console.error(`  ${path}${issue.message}`);
-      }
-      process.exit(1);
+      exitWithError(result.error);
     }
 
     // Show what the profile can do before it is written — for every source
@@ -116,6 +121,7 @@ export default defineCommand({
         );
       }
       if (!args.yes) {
+        assertCanPrompt();
         const ok = await confirm({
           default: false,
           message: 'Install this profile?',
@@ -129,6 +135,14 @@ export default defineCommand({
 
     let profileName = result.data.name;
     let overwriting = false;
+
+    if (profileExists(profileName) && !process.stdin.isTTY) {
+      exitWithError(
+        new Error(
+          `Profile '${profileName}' already exists. Run 'ccpod profile delete ${profileName}' first, or install from a terminal to overwrite or rename it.`,
+        ),
+      );
+    }
 
     if (profileExists(profileName)) {
       const action = (await select({
@@ -179,7 +193,15 @@ export default defineCommand({
 
     if (overwriting) {
       // Clear stale config/ so git-sync doesn't keep pulling from the old remote
-      rmSync(join(profileDir, 'config'), { force: true, recursive: true });
+      // (a local profile keeps using whatever is already in there).
+      const backup =
+        result.data.config.source === 'git' ||
+        existsSync(join(profileDir, 'config', '.git'))
+          ? retireConfigDir(profileDir)
+          : undefined;
+      if (backup) {
+        console.log(chalk.dim(`  Previous local config kept at ${backup}`));
+      }
     }
 
     const profileYmlPath = join(profileDir, 'profile.yml');
@@ -187,15 +209,17 @@ export default defineCommand({
     // mode option only applies on file creation; chmod explicitly to handle overwrites
     chmodSync(profileYmlPath, 0o600);
 
-    if (result.data.config?.source === 'local' && source.type === 'git') {
+    if (result.data.config?.source === 'local') {
+      mkdirSync(join(profileDir, 'config'), { mode: 0o700, recursive: true });
+      const configDir = getConfigSourceDir(result.data, profileDir);
       console.warn(
         chalk.yellow(
-          '  Warning: this profile uses a local config directory which was not copied from the git repo.',
+          '  Warning: this profile uses a local config directory which is not part of the installed profile.',
         ),
       );
       console.warn(
         chalk.yellow(
-          `  Manually populate ${join(profileDir, 'config')} or change the profile's config.source to "git".`,
+          `  Manually populate ${configDir} or change the profile's config.source to "git".`,
         ),
       );
     }

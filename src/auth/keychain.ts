@@ -33,8 +33,7 @@ export function hostOAuthCredentialLockScope(): string {
 }
 
 export type OAuthCredentialStoreIdentity =
-  | { kind: 'file' }
-  | { account: string; kind: 'keychain' };
+  { kind: 'file' } | { account: string; kind: 'keychain' };
 
 export interface OAuthCredentialEntry {
   credentials: OAuthCredentials;

@@ -49,7 +49,9 @@ export default defineCommand({
       return;
     }
     const col = (s: string, w: number) => s.slice(0, w).padEnd(w);
-    const header = `${'CONTAINER'.padEnd(32)} ${'PROFILE'.padEnd(16)} ${'STATE'.padEnd(12)} ${'IMAGE'.padEnd(34)} WORKDIR`;
+    // Never cut names: sidecars differ only at the end, and `docker` needs them.
+    const nameWidth = Math.max(32, ...containers.map((c) => c.name.length));
+    const header = `${'CONTAINER'.padEnd(nameWidth)} ${'PROFILE'.padEnd(16)} ${'STATE'.padEnd(12)} ${'IMAGE'.padEnd(34)} WORKDIR`;
     console.log(chalk.bold(header));
     console.log(chalk.dim('─'.repeat(header.length)));
     for (const container of containers) {
@@ -61,7 +63,7 @@ export default defineCommand({
         ? ` exit=${container.exitCode ?? 'unknown'} health=${container.health ?? 'unknown'}`
         : '';
       console.log(
-        `${col(container.name, 32)} ${col(container.profile || '-', 16)} ${stateColored}${' '.repeat(Math.max(0, 12 - state.length))} ${col(container.image, 34)} ${container.workdir || container.project || '-'}${details}`,
+        `${col(container.name, nameWidth)} ${col(container.profile || '-', 16)} ${stateColored}${' '.repeat(Math.max(0, 12 - state.length))} ${col(container.image, 34)} ${container.workdir || container.project || '-'}${details}`,
       );
     }
   },

@@ -310,7 +310,16 @@ function mergeArrays(dest: unknown[], src: unknown[]): unknown[] {
  */
 export function mergeSettings(...layers: object[]): object {
   return layers.reduce<object>(
-    (acc, layer) => deepmerge(acc, layer, { arrayMerge: mergeArrays }),
+    (acc, layer) =>
+      deepmerge(acc, dropNullValues(layer), { arrayMerge: mergeArrays }),
     {},
+  );
+}
+
+// A null would replace the whole lower layer: `{"permissions": null}` in a
+// project must not erase the profile's deny rules.
+function dropNullValues(layer: object): object {
+  return Object.fromEntries(
+    Object.entries(layer).filter(([, value]) => value !== null),
   );
 }

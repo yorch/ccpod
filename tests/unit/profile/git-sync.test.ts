@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { syncGitConfig } from '../../../src/profile/git-sync.ts';
 import { writeSyncLock } from '../../../src/profile/lock.ts';
 
@@ -169,7 +169,7 @@ describe('syncGitConfig', () => {
     await syncGitConfig(profileDir, repoDir, ref, 'daily');
 
     const lockMs = Number(
-      readFileSync(join(profileDir, '.ccpod-sync-lock'), 'utf8'),
+      readFileSync(join(profileDir, '.ccpod-sync-lock'), 'utf8').split('\n')[0],
     );
     expect(lockMs).toBeGreaterThanOrEqual(beforeMs);
   });
@@ -474,5 +474,29 @@ describe('syncGitConfig', () => {
       'from upstream',
     );
     expect(existsSync(join(configDir, '.DS_Store'))).toBe(true);
+  });
+});
+
+describe('insteadOf rewrites', () => {
+  it('accepts a checkout whose origin the user rewrites globally', async () => {
+    const { repoDir } = makeLocalRepo();
+    const profileDir = makeTempDir();
+    const globalConfig = join(makeTempDir(), 'gitconfig');
+    writeFileSync(
+      globalConfig,
+      `[url "/somewhere/else/"]\n  insteadOf = ${dirname(repoDir)}/\n`,
+    );
+    await syncGitConfig(profileDir, repoDir, 'main', 'always');
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    try {
+      await syncGitConfig(profileDir, repoDir, 'main', 'pin');
+    } finally {
+      if (saved === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = saved;
+      }
+    }
   });
 });

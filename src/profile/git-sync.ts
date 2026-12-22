@@ -6,9 +6,9 @@ import {
   rmSync,
 } from 'node:fs';
 import chalk from 'chalk';
-import simpleGit from 'simple-git';
 import type { SyncStrategy } from '../types/index.ts';
-import { shouldSync, writeSyncLock } from './lock.ts';
+import { createGit } from './git.ts';
+import { recordSyncedRef, shouldSync, writeSyncLock } from './lock.ts';
 
 export async function syncGitConfig(
   profileDir: string,
@@ -29,7 +29,7 @@ export async function syncGitConfig(
     const tmpDir = `${configDir}.tmp-${process.pid}`;
     const rmTmp = () => rmSync(tmpDir, { force: true, recursive: true });
     rmTmp();
-    const git = simpleGit();
+    const git = createGit();
     try {
       try {
         await git.clone(repo, tmpDir, ['--depth', '1', '--branch', ref]);
@@ -62,19 +62,20 @@ export async function syncGitConfig(
     // The destination may have been populated by another process. Validate
     // both freshly cloned and race-lost destinations before recording/reusing.
     await verifyGitCheckout(configDir, repo);
-    writeSyncLock(profileDir);
+    writeSyncLock(profileDir, ref);
     return;
   }
 
   // Validate every reused checkout, even when pin/daily means no fetch. Those
   // strategies control freshness only; they are not an ownership boundary.
   await verifyGitCheckout(configDir, repo);
-  if (!shouldSync(profileDir, strategy)) {
+  if (!shouldSync(profileDir, strategy, ref)) {
+    recordSyncedRef(profileDir, ref);
     return;
   }
 
   console.log(chalk.dim('Syncing profile config...'));
-  const git = simpleGit(realpathSync(configDir));
+  const git = createGit(realpathSync(configDir));
   // Reset to FETCH_HEAD rather than `origin/<ref>`: a shallow single-branch
   // clone only tracks its clone branch, so a tag or a since-changed ref has no
   // `origin/<ref>` remote-tracking ref and `reset --hard origin/<ref>` fails
@@ -102,7 +103,7 @@ export async function syncGitConfig(
   await verifyGitCheckout(configDir, repo);
   await assertUntrackedResetSafe(configDir);
   await git.reset(['--hard', 'FETCH_HEAD']);
-  writeSyncLock(profileDir);
+  writeSyncLock(profileDir, ref);
 }
 
 function pathExists(path: string): boolean {
@@ -136,7 +137,7 @@ async function verifyGitCheckout(
     }
     if (!reason) {
       const canonicalDir = realpathSync(configDir);
-      const git = simpleGit(canonicalDir);
+      const git = createGit(canonicalDir);
       let worktreeRoot: string | undefined;
       try {
         // Fails on a directory that is not a git checkout, so this replaces a
@@ -153,7 +154,11 @@ async function verifyGitCheckout(
       if (!reason) {
         let origin: string | undefined;
         try {
-          origin = (await git.raw(['remote', 'get-url', 'origin'])).trim();
+          // Not `remote get-url`: it applies the user's `url.*.insteadOf`
+          // rewrites, so it would never match config.repo for them.
+          origin = (
+            await git.raw(['config', '--get', 'remote.origin.url'])
+          ).trim();
         } catch {
           reason = 'could not verify checkout origin';
         }
@@ -229,7 +234,7 @@ function normalizeRepoUrl(repo: string): string {
  * only destructive step.
  */
 async function assertUntrackedResetSafe(configDir: string): Promise<void> {
-  const git = simpleGit(realpathSync(configDir));
+  const git = createGit(realpathSync(configDir));
   let untracked: string[];
   let incomingFiles: Set<string>;
   try {
@@ -308,7 +313,7 @@ async function cloneAtRef(
   ref: string,
 ): Promise<void> {
   mkdirSync(dir, { recursive: true });
-  const git = simpleGit(dir);
+  const git = createGit(dir);
   await git.init();
   await git.addRemote('origin', repo);
   await git.fetch('origin', ref, { '--depth': '1' });

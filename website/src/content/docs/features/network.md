@@ -22,8 +22,9 @@ network:
   allow:
     - api.github.com
     - registry.npmjs.org
-    - api.anthropic.com
 ```
+
+The hosts Claude Code itself needs are always allowed, so do not list them: `api.anthropic.com`, plus `claude.ai` and `platform.claude.com` for `auth.type: oauth`. With `auth.type: proxy` only the proxy's port on the host is allowed.
 
 What happens:
 
@@ -31,7 +32,7 @@ What happens:
 2. At container start, the entrypoint applies these OUTPUT rules **before** launching Claude:
    - `ACCEPT` loopback and established/related connections
    - `ACCEPT` DNS (UDP + TCP port 53) to the nameservers listed in `/etc/resolv.conf` only, not to any host
-   - For each entry in `allow`: resolve hostname → IPs via `getent hosts`, then `ACCEPT` each IP. IPs and CIDRs are used directly.
+   - For each entry in `allow`: resolve hostname → IPv4 and IPv6 addresses, then `ACCEPT` each. IPs and CIDRs are used directly. A host that does not resolve is reported and stays blocked.
    - `DROP` all other outbound
 3. The resolution happens once at startup — if a domain's IPs rotate during your session, reconnection to new IPs will be blocked until you restart the container.
 
@@ -44,7 +45,7 @@ The network policy and allow-list are owned by the profile. If a project's `.ccp
 ## Caveats
 
 - Resolution is done **once at container start**. IPs resolved at startup remain allowed even if DNS changes; new IPs for the same hostname are blocked until container restart.
-- `getent hosts` returns both IPv4 and IPv6 addresses — both are allowed when present.
+- The filter works on IP addresses, not names. Allowing a host behind a CDN also allows other sites on the same addresses. DNS queries to the container's resolver are allowed, so data can still leak through DNS lookups.
 - Loopback (`lo`) is always allowed, so MCP servers running inside the container remain reachable.
 - Sidecar containers are reached over their Docker bridge IP, not loopback. Under `restricted`, they are blocked unless you list their service names in `allow`. The name is resolved once at startup, like any other host.
 - Restricted mode is a defense-in-depth tool, not a sandbox. Combine with ephemeral state and no SSH agent forwarding for sensitive work.

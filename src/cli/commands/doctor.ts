@@ -12,6 +12,7 @@ import {
   getCcpodHome,
   getProfileDir,
   profileExists,
+  resolveProfileDockerfile,
 } from '../../profile/manager.ts';
 import { detectRuntime } from '../../runtime/detector.ts';
 import { dockerExec } from '../../runtime/docker.ts';
@@ -195,7 +196,17 @@ export async function collectChecks(
   }
 
   if (profile.image.dockerfile) {
-    add('image', 'ok', 'configured for local build');
+    const dockerfile = resolveProfileDockerfile(
+      profile.image.dockerfile,
+      profileName,
+    );
+    add(
+      'image',
+      existsSync(dockerfile) ? 'ok' : 'fail',
+      existsSync(dockerfile)
+        ? 'configured for local build'
+        : `Dockerfile not found: ${dockerfile}`,
+    );
   } else {
     add(
       'image',

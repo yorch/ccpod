@@ -48,22 +48,20 @@ describe('state clear safety recheck', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'paused',
-    'restarting',
-    'created',
-    'running',
-  ])('refuses a pre-existing %s container', async (state) => {
-    const remove = mock(() => {});
-    await expect(
-      clearStateSafely('p', 'this profile', filter, true, {
-        confirmRemoval: async () => true,
-        list: async () => [container(state)],
-        remove,
-      }),
-    ).rejects.toThrow(new RegExp(state));
-    expect(remove).not.toHaveBeenCalled();
-  });
+  it.each(['paused', 'restarting', 'created', 'running'])(
+    'refuses a pre-existing %s container',
+    async (state) => {
+      const remove = mock(() => {});
+      await expect(
+        clearStateSafely('p', 'this profile', filter, true, {
+          confirmRemoval: async () => true,
+          list: async () => [container(state)],
+          remove,
+        }),
+      ).rejects.toThrow(new RegExp(state));
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
 
   it('ignores running sidecars, which never mount the profile state', async () => {
     const remove = mock(() => {});

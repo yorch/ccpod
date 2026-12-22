@@ -327,7 +327,7 @@ export function prepareDockerArgs(
     );
   }
 
-  const prepared = [command];
+  const prepared: string[] = [command];
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) {

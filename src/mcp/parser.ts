@@ -66,6 +66,11 @@ export function parseMcpJson(projectDir: string): McpConfig | null {
   return result.data;
 }
 
+// Only a loopback URL can mean "a server inside this container". Anything else
+// (a remote host, host.docker.internal) is reached outbound, and publishing its
+// port would just occupy an unrelated port on the host.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]']);
+
 export function extractHttpMcpPorts(config: McpConfig): number[] {
   const ports: number[] = [];
   for (const [name, server] of Object.entries(config.mcpServers ?? {})) {
@@ -76,7 +81,7 @@ export function extractHttpMcpPorts(config: McpConfig): number[] {
       } catch {
         continue;
       }
-      if (!parsed.port) {
+      if (!parsed.port || !LOOPBACK_HOSTS.has(parsed.hostname)) {
         continue;
       }
       const port = Number(parsed.port);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,7 +7,12 @@ import {
   dockerSpawn,
   removeContainerSync,
 } from '../runtime/docker.ts';
-import type { ContainerSpec } from './builder.ts';
+import {
+  DOCKER_ID_RE,
+  isGoneOrGoing,
+  isNoSuchContainer,
+} from '../runtime/docker-errors.ts';
+import { type ContainerSpec, LABEL_SPEC } from './builder.ts';
 
 type DockerExecFn = typeof dockerExec;
 type DockerSpawnFn = typeof dockerSpawn;
@@ -50,13 +56,11 @@ export function forceRemoveOwnedContainers(
 // in src/runtime/env-file.ts.
 export const OWNED_CID_DIR_PREFIX = 'ccpod-owned-cid-';
 
-const CONTAINER_ID_RE = /^[a-f\d]{12,64}$/i;
-
 /** Read a `--cidfile` docker wrote, if it is already there and well-formed. */
 function readContainerIdSync(cidfile: string): string | undefined {
   try {
     const id = readFileSync(cidfile, 'utf8').trim();
-    return CONTAINER_ID_RE.test(id) ? id : undefined;
+    return DOCKER_ID_RE.test(id) ? id : undefined;
   } catch {
     return undefined;
   }
@@ -104,6 +108,7 @@ export async function runContainer(
       );
     }
     console.log(`Reattaching to running container: ${spec.name}`);
+    await warnIfSpecChanged(spec, deps);
     return deps.dockerSpawn(['attach', spec.name]);
   }
 
@@ -160,6 +165,8 @@ export async function shellContainer(
       'node',
       '-e',
       'HOME=/home/node',
+      '-w',
+      spec.workingDir,
       target,
       ...cmd,
     ]);
@@ -220,7 +227,7 @@ async function runOwnedContainer(
     );
   }
   const containerId = created.stdout.trim();
-  if (!CONTAINER_ID_RE.test(containerId)) {
+  if (!DOCKER_ID_RE.test(containerId)) {
     throw new Error(
       `Docker returned an invalid container ID for '${spec.name}'`,
     );
@@ -260,7 +267,7 @@ async function runOwnedContainer(
     const startArgs = [
       'start',
       '--attach',
-      ...(spec.tty ? ['--interactive'] : []),
+      ...(spec.openStdin ? ['--interactive'] : []),
       containerId,
     ];
     const startPromise = deps.dockerSpawn(startArgs);
@@ -412,7 +419,7 @@ async function removeOwnedContainer(
   deps: RunnerDeps,
 ): Promise<void> {
   const removed = await deps.dockerExec(['rm', '-f', containerId]);
-  if (removed.exitCode !== 0 && !/no such container/i.test(removed.stderr)) {
+  if (removed.exitCode !== 0 && !isGoneOrGoing(removed.stderr)) {
     throw new Error(
       `Failed to remove owned container '${containerId}': ${removed.stderr}`,
     );
@@ -430,7 +437,7 @@ async function inspectOwnedContainerState(
     name,
   ]);
   if (result.exitCode !== 0) {
-    if (/no such container/i.test(result.stderr)) {
+    if (isNoSuchContainer(result.stderr)) {
       return 'not_found';
     }
     throw new Error(
@@ -467,14 +474,20 @@ async function containerState(
   name: string,
   dockerExecFn: DockerExecFn,
 ): Promise<ContainerLifecycle> {
-  const { exitCode, stdout } = await dockerExecFn([
+  const { exitCode, stderr, stdout } = await dockerExecFn([
     'inspect',
     '--format',
     '{{.State.Status}}',
     name,
   ]);
   if (exitCode !== 0) {
-    return 'not_found';
+    if (isNoSuchContainer(stderr)) {
+      return 'not_found';
+    }
+    // "Daemon unreachable" must not look like "no container".
+    throw new Error(
+      `Could not inspect container '${name}': ${stderr || `exit ${exitCode}`}`,
+    );
   }
   const status = stdout.trim();
   return CONTAINER_LIFECYCLES.find((l) => l === status) ?? 'not_found';
@@ -495,20 +508,51 @@ async function removeForFreshRun(
     return;
   }
   const { exitCode, stderr } = await deps.dockerExec(['rm', '-f', name]);
-  if (
-    exitCode !== 0 &&
-    !/no such container/i.test(stderr) &&
-    !/removal .* already in progress/i.test(stderr)
-  ) {
+  if (exitCode !== 0 && !isGoneOrGoing(stderr)) {
     throw new Error(`Failed to remove container '${name}': ${stderr}`);
   }
 }
 
+/** Identifies the options a container is created with, secrets included. */
+function specHash(spec: ContainerSpec): string {
+  return createHash('sha256')
+    .update(JSON.stringify([buildBaseArgs(spec), spec.secretEnv]))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+async function warnIfSpecChanged(
+  spec: ContainerSpec,
+  deps: RunnerDeps,
+): Promise<void> {
+  const { exitCode, stdout } = await deps.dockerExec([
+    'inspect',
+    '--format',
+    `{{index .Config.Labels "${LABEL_SPEC}"}}`,
+    spec.name,
+  ]);
+  const running = stdout.trim();
+  // Containers from an older ccpod have no such label.
+  if (exitCode === 0 && running !== '' && running !== specHash(spec)) {
+    console.warn(
+      "Warning: the running container was started with different options or config; this run's changes are not applied. Run 'ccpod down' first to apply them.",
+    );
+  }
+}
+
 function buildRunArgs(spec: ContainerSpec): string[] {
+  const args = buildBaseArgs(spec);
+  args.splice(1, 0, '--label', `${LABEL_SPEC}=${specHash(spec)}`);
+  return args;
+}
+
+function buildBaseArgs(spec: ContainerSpec): string[] {
   const args: string[] = ['run'];
 
   if (spec.tty) {
     args.push('-it');
+  } else if (spec.openStdin) {
+    args.push('-i');
   }
 
   args.push('--name', spec.name, '-w', spec.workingDir);

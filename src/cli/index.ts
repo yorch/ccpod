@@ -1,18 +1,14 @@
 import chalk from 'chalk';
-import { defineCommand, runMain } from 'citty';
+import { defineCommand } from 'citty';
 import { loadGlobalConfig } from '../global/config.ts';
 import { checkForUpdate } from '../update/checker.ts';
 import { VERSION } from '../version.ts';
 import { isDoctorCommandIntent } from './command-intent.ts';
-import { formatCliError } from './errors.ts';
+import { dispatch } from './dispatch.ts';
+import { exitWithError } from './errors.ts';
 
-function handleFatalError(err: unknown): never {
-  process.stderr.write(`${chalk.red('error:')} ${formatCliError(err)}\n`);
-  process.exit(1);
-}
-
-process.on('unhandledRejection', handleFatalError);
-process.on('uncaughtException', handleFatalError);
+process.on('unhandledRejection', exitWithError);
+process.on('uncaughtException', exitWithError);
 
 const globalConfig = loadGlobalConfig();
 // `doctor` is explicitly passive by default; don't let the global update check
@@ -57,4 +53,4 @@ const main = defineCommand({
   },
 });
 
-runMain(main);
+await dispatch(main, process.argv.slice(2));

@@ -1,5 +1,6 @@
 import { defineCommand } from 'citty';
 import { runWizard } from '../../../init/wizard.ts';
+import { exitWithError } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
@@ -13,8 +14,7 @@ export default defineCommand({
   meta: { description: 'Create a new profile', name: 'create' },
   async run({ args }) {
     if (!args.name) {
-      console.error('Profile name required');
-      process.exit(1);
+      exitWithError(new Error('Profile name required.'));
     }
     validateProfileArg(args.name);
     await runWizard(args.name);

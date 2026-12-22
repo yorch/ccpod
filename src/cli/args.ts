@@ -56,24 +56,30 @@ export function splitPassthrough(rawArgs: string[]): {
 }
 
 /**
- * The first real positional among `before` (args preceding `--`), skipping
- * flags and the values of the given value-taking flags. citty's own
- * positional also swallows the first token AFTER `--` (so `run -- --verbose`
- * looked like a headless prompt "--verbose"); this only ever looks before it.
+ * The real positionals among `before` (args preceding `--`), skipping flags and
+ * the values of the given value-taking flags. citty's own positional also
+ * swallows the first token AFTER `--` (so `run -- --verbose` looked like a
+ * headless prompt "--verbose"); this only ever looks before it.
  */
+export function leadingPositionals(
+  before: string[],
+  valueFlags: string[],
+): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i] ?? '';
+    if (!a.startsWith('-')) {
+      out.push(a);
+    } else if (valueFlags.includes(a)) {
+      i++; // skip the flag's value
+    }
+  }
+  return out;
+}
+
 export function leadingPositional(
   before: string[],
   valueFlags: string[],
 ): string | undefined {
-  for (let i = 0; i < before.length; i++) {
-    const a = before[i] ?? '';
-    if (a.startsWith('-')) {
-      if (valueFlags.includes(a)) {
-        i++; // skip the flag's value
-      }
-      continue;
-    }
-    return a;
-  }
-  return undefined;
+  return leadingPositionals(before, valueFlags)[0];
 }

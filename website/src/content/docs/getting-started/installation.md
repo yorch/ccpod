@@ -12,14 +12,14 @@ curl -fsSL https://ccpod.brnby.com/install.sh | sh
 ccpod --version
 ```
 
-Installs to `/usr/local/bin` by default. Override with env vars:
+Installs to `/usr/local/bin` by default. Override with env vars, set on `sh` (not on `curl`):
 
 ```sh
 # Custom install directory
-CCPOD_INSTALL_DIR=~/.local/bin curl -fsSL https://ccpod.brnby.com/install.sh | sh
+curl -fsSL https://ccpod.brnby.com/install.sh | CCPOD_INSTALL_DIR=~/.local/bin sh
 
 # Pin a specific version
-CCPOD_VERSION=v0.2.0 curl -fsSL https://ccpod.brnby.com/install.sh | sh
+curl -fsSL https://ccpod.brnby.com/install.sh | CCPOD_VERSION=v0.7.3 sh
 ```
 
 Pre-built binaries are published for Linux and macOS on x86_64 and arm64.

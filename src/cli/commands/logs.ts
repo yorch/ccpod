@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { findProjectRoot } from '../../config/loader.ts';
 import { computeProjectHash } from '../../container/builder.ts';
 import {
   type CcpodContainer,
@@ -113,7 +114,12 @@ export default defineCommand({
     let containers: CcpodContainer[];
     try {
       containers = await listCcpodContainers(
-        logsFilter(profile, process.cwd(), args.all, args.service),
+        logsFilter(
+          profile,
+          findProjectRoot(process.cwd()),
+          args.all,
+          args.service,
+        ),
       );
     } catch (err) {
       exitWithError(err);

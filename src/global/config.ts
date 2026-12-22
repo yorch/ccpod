@@ -28,8 +28,17 @@ export function loadGlobalConfig(): GlobalConfig {
     return GlobalConfigSchema.parse({});
   }
   try {
-    return GlobalConfigSchema.parse(yamlParse(readFileSync(path, 'utf8')));
-  } catch {
+    return GlobalConfigSchema.parse(
+      yamlParse(readFileSync(path, 'utf8')) ?? {},
+    );
+  } catch (err) {
+    const reason =
+      err instanceof z.ZodError
+        ? err.issues
+            .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+            .join('; ')
+        : String(err instanceof Error ? err.message : err).split('\n')[0];
+    console.warn(`Warning: ignoring invalid ${path}: ${reason}`);
     return GlobalConfigSchema.parse({});
   }
 }

@@ -67,7 +67,7 @@ const gitRepoSchema = z
     },
   );
 
-const keyFileSchema = z
+export const keyFileSchema = z
   .string()
   .min(1)
   .refine(

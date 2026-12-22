@@ -3,7 +3,7 @@ title: Project Config (.ccpod.yml)
 description: Add a .ccpod.yml to a repo to choose a profile and add ports, env vars, and CLAUDE.md content for that project. Project config is untrusted by default.
 ---
 
-A profile is global to your machine. A **project config** lives in a repo and overlays the profile for that project. ccpod walks up from `$PWD` to find a `.ccpod.yml`, so any subdirectory of the repo works.
+A profile is global to your machine. A **project config** lives in a repo and overlays the profile for that project. ccpod walks up from `$PWD` to find a `.ccpod.yml`, so any subdirectory of the repo works: the directory that holds the file is mounted at `/workspace`, and Claude starts in the subdirectory you ran ccpod from. A `.ccpod.yml` in your home directory applies to every project below it but never causes your home to be mounted. Likewise, a git repository below the file is mounted by itself, so a `.ccpod.yml` shared by a folder of clones does not expose them to each other.
 
 ## Why use one
 
@@ -23,7 +23,8 @@ A `.ccpod.yml` ships with the code you are about to run in a sandbox, so it is *
 - **`init:`** is ignored unless the profile sets `allowProjectInit: true`.
 - **`env:`** may not use `${VAR}` interpolation, may not set sensitive keys (credentials/endpoints, proxies, TLS trust, `PATH`/`LD_*`-style hijack vars, `CCPOD_*`, `DOCKER_*`), and bare names that forward a host variable are ignored unless the profile lists them in `allowProjectEnvForward`.
 - **`profile:`** needs your one-time approval the first time a project picks a profile (remembered in `~/.ccpod/trusted-projects.json`); `--profile` skips the prompt.
-- `CLAUDE.md` and `.claude/settings.json` are read only if they are regular files, or symlinks that resolve to a regular file inside the project; other symlinks are ignored with a warning. A symlinked `.claude/` directory is ignored, and a project's `post-init.sh` is never copied.
+- **`.claude/`** is not copied into the user-level config. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt.
+- **`CLAUDE.md`** is read only if it is a regular file, or a symlink that resolves to a regular file inside the project; other symlinks are ignored with a warning.
 
 ## Example
 
@@ -54,6 +55,8 @@ services:
 ```
 
 ## Schema
+
+Unknown keys are reported with a warning, and a suggestion when they look like a typo.
 
 | Field | Type | Notes |
 |---|---|---|

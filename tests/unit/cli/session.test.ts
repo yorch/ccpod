@@ -21,11 +21,15 @@ mock.module('../../../src/cli/commands/_setup.ts', () => ({
     networkName: 'test-network',
   }),
 }));
+const realBuilder = await import('../../../src/container/builder.ts');
 mock.module('../../../src/container/builder.ts', () => ({
+  ...realBuilder,
   buildContainerSpec: () =>
     ({ name: 'ccpod-session-test', proxyAuth: true }) as ContainerSpec,
 }));
+const realRunner = await import('../../../src/container/runner.ts');
 mock.module('../../../src/container/runner.ts', () => ({
+  ...realRunner,
   findRunningShellTarget: async () => state.target,
   shellContainer: async (
     _spec: ContainerSpec,

@@ -10,6 +10,8 @@ import {
   redactServiceEnv,
 } from '../../../config/explain.ts';
 import {
+  findProjectRoot,
+  getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
 } from '../../../config/loader.ts';
@@ -38,7 +40,7 @@ export default defineCommand({
   },
   run({ args }) {
     rejectExtraPositionals(args);
-    const cwd = process.cwd();
+    const cwd = findProjectRoot(process.cwd());
     const projectConfig = loadProjectConfig(cwd);
     const profileName = resolveProfileName(args.profile, cwd);
 
@@ -148,10 +150,10 @@ export default defineCommand({
     console.log(yamlStringify(display));
 
     // Show CLAUDE.md preview
-    const configSourceDir =
-      profile.config.source === 'local'
-        ? (profile.config.path ?? getProfileDir(profileName))
-        : join(getProfileDir(profileName), 'config');
+    const configSourceDir = getConfigSourceDir(
+      profile,
+      getProfileDir(profileName),
+    );
 
     const profileMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
     const projectMd = profile.isolation

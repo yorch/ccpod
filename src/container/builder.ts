@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { relative, sep } from 'node:path';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
 import { detectRuntime } from '../runtime/detector.ts';
 import type { ResolvedConfig } from '../types/index.ts';
@@ -11,19 +12,34 @@ export const LABEL_PROJECT = 'ccpod.project';
 export const LABEL_TYPE = 'ccpod.type';
 export const LABEL_VERSION = 'ccpod.version';
 export const LABEL_WORKDIR = 'ccpod.workdir';
+/** Hash of the options a container was created with. */
+export const LABEL_SPEC = 'ccpod.spec';
 
 export interface ProxyInjection {
   baseUrl: string;
   sentinelKey: string;
 }
 
+// Without these a restricted session cannot reach the API or sign in at all.
+// https://code.claude.com/docs/en/network-config
+const ANTHROPIC_HOSTS: Record<ResolvedConfig['auth']['type'], string[]> = {
+  'api-key': ['api.anthropic.com'],
+  oauth: ['api.anthropic.com', 'claude.ai', 'platform.claude.com'],
+  // The host-side proxy talks to the API; the container only needs the proxy.
+  proxy: [],
+};
+
 export type ContainerMode = 'claude' | 'shell';
 
 export interface BuildSpecOptions {
   // Shell mode only: command to run instead of an interactive /bin/bash.
   cmd?: string[];
+  /** Where to start inside the project (default: its root). */
+  cwd?: string;
   mode?: ContainerMode;
   proxy?: ProxyInjection;
+  /** Keep stdin open (default: only with a TTY). */
+  stdin?: boolean;
 }
 
 export interface ContainerSpec {
@@ -70,6 +86,42 @@ export function computeProjectHash(projectDir: string): string {
     normalized = normalized.toLowerCase();
   }
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+}
+
+function containerWorkdir(projectDir: string, cwd: string): string {
+  let rel: string;
+  try {
+    rel = relative(realpathSync(projectDir), realpathSync(cwd));
+  } catch {
+    rel = '';
+  }
+  return rel === '' || rel.split(sep)[0] === '..'
+    ? '/workspace'
+    : `/workspace/${rel}`;
+}
+
+// Root on the host is not remapped (claude refuses to run as root), so `node`
+// needs some other uid that can write to the project: its owner's.
+function hostIds(projectDir: string): { gid: number; uid: number } | null {
+  if (process.platform !== 'linux') {
+    return null;
+  }
+  const uid = process.getuid?.() ?? 0;
+  if (uid !== 0) {
+    return { gid: process.getgid?.() ?? uid, uid };
+  }
+  try {
+    const owner = statSync(projectDir);
+    if (owner.uid !== 0) {
+      return { gid: owner.gid, uid: owner.uid };
+    }
+    console.warn(
+      `Warning: running as root with a root-owned project. Claude Code runs as a non-root user in the container and cannot write to ${projectDir}. Run ccpod as a regular user, or chown the project to one.`,
+    );
+  } catch {
+    // The project is about to fail to mount anyway.
+  }
+  return null;
 }
 
 export function buildContainerSpec(
@@ -162,15 +214,14 @@ export function buildContainerSpec(
   // `node` user as the host uid/gid so the project, state and config files stay
   // yours (no chown of host dirs to a foreign uid). Docker Desktop / OrbStack on
   // macOS translate ownership themselves, so nothing is needed there.
-  if (
-    process.platform === 'linux' &&
-    typeof process.getuid === 'function' &&
-    typeof process.getgid === 'function' &&
-    process.getuid() !== 0
-  ) {
-    env.push(`CCPOD_HOST_UID=${process.getuid()}`);
-    env.push(`CCPOD_HOST_GID=${process.getgid()}`);
+  const ids = hostIds(projectDir);
+  if (ids) {
+    env.push(`CCPOD_HOST_UID=${ids.uid}`);
+    env.push(`CCPOD_HOST_GID=${ids.gid}`);
   }
+  // Every project is mounted at /workspace, so the entrypoint needs this to
+  // tell one project's Claude trust decisions from another's.
+  env.push(`CCPOD_PROJECT_HASH=${hash}`);
 
   if (isProxyAuth) {
     env.push('CCPOD_PROXY_AUTH=1');
@@ -191,8 +242,14 @@ export function buildContainerSpec(
     // Proxy mode also needs the host-side auth proxy, but only on its one
     // port — the entrypoint derives that from ANTHROPIC_BASE_URL (see
     // CCPOD_PROXY_AUTH) instead of whitelisting the whole host gateway here.
-    if (config.network.allow.length > 0) {
-      env.push(`CCPOD_ALLOWED_HOSTS=${config.network.allow.join(',')}`);
+    const allowed = [
+      ...new Set([
+        ...ANTHROPIC_HOSTS[config.auth.type],
+        ...config.network.allow,
+      ]),
+    ];
+    if (allowed.length > 0) {
+      env.push(`CCPOD_ALLOWED_HOSTS=${allowed.join(',')}`);
     }
   }
 
@@ -228,14 +285,14 @@ export function buildContainerSpec(
     ...(securityOpt.length > 0 ? { securityOpt } : {}),
     name: `ccpod-${config.profileName}-${hash}${mode === 'shell' ? '-shell' : ''}`,
     networkMode: networkName ?? 'bridge',
-    openStdin: tty,
+    openStdin: opts.stdin ?? tty,
     // A shell container must not publish the main container's ports, or it
     // would block a later `ccpod run` with "port is already allocated".
     portBindings: mode === 'shell' ? {} : portBindings,
     ...(isProxyAuth ? { proxyAuth: true } : {}),
     secretEnv,
     tty,
-    workingDir: '/workspace',
+    workingDir: containerWorkdir(projectDir, opts.cwd ?? projectDir),
     ...(Object.keys(tmpfs).length > 0 ? { tmpfs } : {}),
     ...(mode === 'shell'
       ? {

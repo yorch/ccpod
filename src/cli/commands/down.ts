@@ -1,12 +1,14 @@
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { computeProjectHash, LABEL_PROJECT } from '../../container/builder.ts';
+import { findProjectRoot } from '../../config/loader.ts';
+import { computeProjectHash } from '../../container/builder.ts';
 import { listCcpodContainers } from '../../container/list.ts';
 import {
   removeSidecarNetwork,
   sidecarNetworkName,
 } from '../../container/sidecars.ts';
 import { dockerExec } from '../../runtime/docker.ts';
+import { isGoneOrGoing } from '../../runtime/docker-errors.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { validateProfileArg } from '../validate.ts';
@@ -26,7 +28,9 @@ export default defineCommand({
   },
   async run({ args }) {
     rejectExtraPositionals(args);
-    const currentProjectHash = computeProjectHash(process.cwd());
+    const currentProjectHash = computeProjectHash(
+      findProjectRoot(process.cwd()),
+    );
 
     validateProfileArg(args.profile);
 
@@ -48,11 +52,14 @@ export default defineCommand({
       return;
     }
 
-    const touchedProjectHashes = new Set<string>();
+    const networks = new Map<string, { profile: string; project: string }>();
 
     for (const row of rows) {
-      if (row.project) {
-        touchedProjectHashes.add(row.project);
+      if (row.project && row.profile) {
+        networks.set(sidecarNetworkName(row.profile, row.project), {
+          profile: row.profile,
+          project: row.project,
+        });
       }
       const displayName = row.name || row.id.slice(0, 12);
       // `.State` is the machine-readable lifecycle field: running, paused,
@@ -68,7 +75,7 @@ export default defineCommand({
         process.stdout.write(`Stopping ${chalk.cyan(displayName)}... `);
         const stopResult = await dockerExec(['stop', '-t', '5', row.id]);
         if (stopResult.exitCode !== 0) {
-          if (/no such container/i.test(stopResult.stderr)) {
+          if (isGoneOrGoing(stopResult.stderr)) {
             console.log(chalk.dim('already gone'));
             continue;
           }
@@ -83,7 +90,7 @@ export default defineCommand({
       process.stdout.write(`Removing ${chalk.cyan(displayName)}... `);
       const rmResult = await dockerExec(['rm', row.id]);
       if (rmResult.exitCode !== 0) {
-        if (/no such container/i.test(rmResult.stderr)) {
+        if (isGoneOrGoing(rmResult.stderr)) {
           console.log(chalk.dim('already gone'));
         } else {
           console.log(chalk.red('failed'));
@@ -95,20 +102,18 @@ export default defineCommand({
       }
     }
 
-    // Only drop a project's shared sidecar network once nothing references
-    // its label — sibling profiles may still be using it.
-    for (const projectHash of touchedProjectHashes) {
-      const { stdout: remaining } = await dockerExec([
-        'ps',
-        '-a',
-        '-q',
-        '--filter',
-        `label=${LABEL_PROJECT}=${projectHash}`,
-      ]);
-      if (remaining.trim() === '') {
-        await removeSidecarNetwork(sidecarNetworkName(projectHash)).catch(
-          () => {},
-        );
+    // Drop a sidecar network once no container of its project and profile is
+    // left (one may have failed to stop, or just been started).
+    for (const [network, filter] of networks) {
+      let remaining: Awaited<ReturnType<typeof listCcpodContainers>>;
+      try {
+        remaining = await listCcpodContainers({ all: true, ...filter });
+      } catch {
+        // Unknown is not "none": leave it for `ccpod prune`.
+        continue;
+      }
+      if (remaining.length === 0) {
+        await removeSidecarNetwork(network).catch(() => {});
       }
     }
   },

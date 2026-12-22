@@ -20,7 +20,7 @@ curl -fsSL https://ccpod.brnby.com/install.sh | sh
 bun run build   # outputs dist/ccpod
 ```
 
-The installer places `ccpod` in `/usr/local/bin` by default. Override with `CCPOD_INSTALL_DIR=~/.local/bin` or pin a version with `CCPOD_VERSION=v0.4.0`.
+The installer places `ccpod` in `/usr/local/bin` by default. Override with `CCPOD_INSTALL_DIR=~/.local/bin` or pin a version with `CCPOD_VERSION=v0.4.0`, set on `sh` (`curl … | CCPOD_VERSION=v0.4.0 sh`).
 
 ---
 
@@ -31,7 +31,7 @@ ccpod init          # first-run wizard: detect runtime, set up auth, create defa
 ccpod run           # interactive Claude session in the current directory
 ```
 
-The project directory is mounted at `/workspace` inside the container. Claude runs there.
+The project directory (the one with `.ccpod.yml`, else the current one) is mounted at `/workspace` inside the container. Claude runs there.
 
 ---
 
@@ -126,7 +126,7 @@ env:
 
 | Asset | Default behavior |
 |-------|-----------------|
-| `settings.json` | Deep merge; project wins on conflicts |
+| `settings.json`, skills, hooks | Not merged: the profile's become the user-level config, and Claude Code reads the project's `.claude/` itself |
 | `CLAUDE.md` | Profile content first, project appended (or `override` to replace) |
 | plugins | Profile-only (`plugins:` in `profile.yml`); projects cannot change the `plugins:` install list |
 | `services` | Merged by key — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |

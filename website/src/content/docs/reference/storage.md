@@ -36,7 +36,7 @@ In tests this can be redirected with `CCPOD_TEST_DIR`.
 |---|---|---|
 | `ccpod-plugins-<profile>` | Installed Claude plugins | Persists across runs; removed by `ccpod plugins update --reset`, `ccpod profile delete` and (when unreferenced) `ccpod prune` |
 
-Plus per-project networks for sidecars: `ccpod-net-<projectHash>`, where `<projectHash>` is the first 16 hex characters of the SHA-256 of the resolved (realpath) project path.
+Plus one network per profile and project for sidecars: `ccpod-net-<profile>-<projectHash>`, where `<projectHash>` is the first 16 hex characters of the SHA-256 of the resolved (realpath) project path.
 
 ## Host state directory
 

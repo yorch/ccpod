@@ -33,7 +33,16 @@ ASSET="${BINARY}-${OS}-${ARCH}"
 if [ -n "${CCPOD_VERSION:-}" ]; then
   TAG="$CCPOD_VERSION"
 else
-  TAG=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+  LATEST_URL="https://api.github.com/repos/${REPO}/releases/latest"
+  if command -v curl >/dev/null 2>&1; then
+    RELEASE_JSON=$(curl -fsSL "$LATEST_URL") || RELEASE_JSON=""
+  elif command -v wget >/dev/null 2>&1; then
+    RELEASE_JSON=$(wget -qO- "$LATEST_URL") || RELEASE_JSON=""
+  else
+    echo "error: curl or wget required" >&2
+    exit 1
+  fi
+  TAG=$(printf '%s\n' "$RELEASE_JSON" \
     | grep '"tag_name"' \
     | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')
   if [ -z "$TAG" ]; then

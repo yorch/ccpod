@@ -220,3 +220,26 @@ describe('collectChecks', () => {
     expect(find(checks, 'profile')?.status).toBe('fail');
   });
 });
+
+describe('image check', () => {
+  it('fails when the configured Dockerfile is missing', async () => {
+    writeProfile(
+      'default',
+      'name: default\nconfig:\n  source: local\nimage:\n  dockerfile: ./Dockerfile\n',
+    );
+    const before = find(
+      await collectChecks('default', join(root, 'proj')),
+      'image',
+    );
+    expect(before?.status).toBe('fail');
+    writeFileSync(
+      join(root, '.ccpod', 'profiles', 'default', 'Dockerfile'),
+      'FROM x',
+    );
+    const after = find(
+      await collectChecks('default', join(root, 'proj')),
+      'image',
+    );
+    expect(after?.status).toBe('ok');
+  });
+});
