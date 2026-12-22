@@ -33,11 +33,13 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 // Mock image manager to avoid real docker calls.
 const ensureImageMock = mock(async () => {});
 const ensureHostnameFilterSupportMock = mock(async (_image: string) => {});
+const supportsPrivateCredentialsMock = mock(async (_image: string) => true);
 mock.module('../../../../src/image/manager.ts', () => ({
   buildImage: mock(async () => {}),
   ensureHostnameFilterSupport: ensureHostnameFilterSupportMock,
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
+  supportsPrivateCredentials: supportsPrivateCredentialsMock,
   warnOutdatedImage: mock(async () => {}),
 }));
 
@@ -154,6 +156,30 @@ describe('setupContainer error handling (M7)', () => {
       await run('by-address', { policy: 'restricted' });
     } finally {
       ensureHostnameFilterSupportMock.mockImplementation(async () => {});
+    }
+  });
+
+  it('passes on whether the image protects the logins, if there are any', async () => {
+    for (const [type, calls] of [
+      ['oauth', 1],
+      ['proxy', 0],
+    ] as const) {
+      const name = `private-${type}`;
+      const dir = join(tmpDir, 'profiles', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'profile.yml'),
+        yamlStringify({
+          auth: { type },
+          config: { path: '/tmp', source: 'local' },
+          image: { use: 'some-image' },
+          name,
+        }),
+      );
+      supportsPrivateCredentialsMock.mockClear();
+      const { config } = await setupContainer({ profile: name }, tmpDir);
+      expect(config.privateCredentials).toBe(calls === 1);
+      expect(supportsPrivateCredentialsMock).toHaveBeenCalledTimes(calls);
     }
   });
 

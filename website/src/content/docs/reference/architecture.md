@@ -25,7 +25,7 @@ ccpod is a CLI built with [citty](https://github.com/unjs/citty) that orchestrat
         ┌────────▼─────────┐
         │ Claude container │  /workspace ◄── $PWD
         │                  │  /ccpod/config (ro) ◄── merged config dir
-        │ exec claude      │  /ccpod/credentials (rw) ◄── auth tokens
+        │ exec claude      │  /ccpod/private/credentials ◄── auth tokens (root only)
         │                  │  /ccpod/plugins (volume)
         │                  │  /ccpod/state (host bind or tmpfs)
         └──────────────────┘
@@ -83,7 +83,7 @@ The base image (`ghcr.io/yorch/ccpod`) ships an entrypoint that assembles `~/.cl
 
 ```
 /ccpod/config       → copied into ~/.claude (settings, CLAUDE.md, skills, hooks)
-/ccpod/credentials  → copied (overlays config defaults if same filename)
+/ccpod/private/credentials → this project's view of the logins, copied (only root can enter /ccpod/private)
 /ccpod/plugins      → symlinked as ~/.claude/plugins
 /ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/, history.jsonl)
                       only when state: persistent

@@ -64,7 +64,7 @@ Inside a Claude container:
 |---|---|---|
 | `/workspace` | `$PWD` on host | rw bind |
 | `/ccpod/config` | `${TMPDIR}/ccpod-u<uid>/ccpod-<hash>/` (merged config) | ro bind |
-| `/ccpod/credentials` | `~/.ccpod/credentials/<profile>/` | rw bind |
+| `/ccpod/private/credentials` | `~/.ccpod/credentials/<profile>/` | rw bind, only for root in the container (`/ccpod/credentials` with an [older image](../internals/#claude-assembly)) |
 | `/ccpod/plugins` | `ccpod-plugins-<profile>.<projectHash>` | volume |
 | `/ccpod/state` | `~/.ccpod/state/<profile>/` *or* tmpfs | rw bind / tmpfs |
 | `/ccpod/git/...` | the repository of a linked worktree or submodule, see [`git`](../../profiles/configuration/#git) | rw bind, other worktrees ro |

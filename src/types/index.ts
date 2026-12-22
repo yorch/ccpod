@@ -45,6 +45,8 @@ export interface ResolvedConfig {
   pluginIsolation: ProfileConfig['pluginIsolation'];
   plugins: string[];
   ports: PortMapping[];
+  /** The image can keep the saved logins out of reach of `node`. */
+  privateCredentials?: boolean;
   profileName: string;
   services: Record<string, ServiceConfig>;
   ssh: ProfileConfig['ssh'];

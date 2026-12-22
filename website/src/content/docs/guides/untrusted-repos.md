@@ -94,7 +94,7 @@ Installed plugins are separate for each project by default. Leave `pluginIsolati
 
 ## 5. Use a dedicated API key
 
-The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all.
+The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all. With `auth.type: oauth` it does: the projects of a profile are kept from each other's MCP servers and logins, but they share the Claude login, and a repo's code can copy it or replace it with one of its own, which your other projects would then use.
 
 ## 6. Ignore the repo's own config
 

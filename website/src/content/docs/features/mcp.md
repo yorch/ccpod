@@ -49,6 +49,10 @@ ports:
 - `npx`-based MCPs (`@modelcontextprotocol/server-*`, etc.) **just work** because the base image bundles Node.js.
 - Other runtimes (Python, Go, custom binaries) require a custom image. Set `image.use: build` in the profile and add the runtime to your `Dockerfile`.
 
+## Servers for every project
+
+`claude mcp add` inside a session, also with `-s user`, adds a server to the current project only. To give all projects of a profile a server, put it in the profile: see [Logins and MCP servers](../state/#logins-and-mcp-servers).
+
 ## Inspecting the result
 
 ```sh

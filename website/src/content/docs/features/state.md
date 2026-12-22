@@ -70,6 +70,42 @@ Each project gets its own state directory at `~/.ccpod/state/<profile>/<projectH
 
 Orphaned per-project state dirs — those whose project directory no longer exists — can be cleaned with `ccpod prune`. Each state dir records its project path in a `.ccpod-project` marker; dirs without one, or whose project sits on an unmounted volume, are always kept.
 
+## Logins and MCP servers
+
+Whatever `state` is, ccpod keeps the login between runs, in `~/.ccpod/credentials/<profile>/`. The projects of a profile share the Claude login, the account, the onboarding and a few preferences such as the theme. All else that Claude saves next to them belongs to the project it was saved in: folder trust, MCP servers and the logins to them. The project's code cannot reach what other projects saved.
+
+So `claude mcp add -s user` adds a server to the current project only. For a server in every project of a profile, put it in the profile. Create `mcp.json` in the profile's config directory:
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "type": "http",
+      "url": "https://mcp.example.com",
+      "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" }
+    }
+  }
+}
+```
+
+and load it in `profile.yml`:
+
+```yaml
+claudeArgs: ['--mcp-config', '/home/node/.claude/mcp.json']
+env:
+  - DOCS_TOKEN   # for ${DOCS_TOKEN} above
+```
+
+`claude mcp list` does not show servers loaded this way; `/mcp` in a session does. If a server needs a sign-in, each project asks for it once.
+
+Servers that were added with `-s user` before ccpod 0.11 still reach every project. They are in `mcpServers` in `~/.ccpod/credentials/<profile>/.claude.json`, which you can edit while no session is running; no session changes them any more. After an upgrade, look through that file once if you used the profile for code you do not trust, because an earlier session could have added servers or an `env` section to it:
+
+```sh
+jq '{mcpServers, env}' ~/.ccpod/credentials/<profile>/.claude.json
+```
+
+With `auth.type: oauth`, the login itself is in every project's container: its code can use it, copy it, or replace it with another one. For code you do not trust, use a profile of its own, or [`auth.type: proxy`](../../profiles/configuration/#auth).
+
 ## When to choose which
 
 - **Ephemeral** is the right default. Every session starts without earlier history.

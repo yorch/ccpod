@@ -18,6 +18,7 @@ import {
   ensureHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
+  supportsPrivateCredentials,
   updateImage,
   warnOutdatedImage,
 } from '../../../src/image/manager.ts';
@@ -285,6 +286,35 @@ describe('ensureHostnameFilterSupport', () => {
       log.mockRestore();
       warn.mockRestore();
     }
+  });
+});
+
+describe('supportsPrivateCredentials', () => {
+  it('depends on the label, and warns without it', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    const run = (stdout: string, image = 'img', exitCode = 0) =>
+      supportsPrivateCredentials(
+        image,
+        makeDeps({ exitCode, stderr: '', stdout }).deps,
+      );
+    try {
+      expect(await run('private\n')).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+      expect(await run('\n')).toBe(false);
+      expect(error.mock.calls[0]?.[0]).toContain('ccpod run --rebuild');
+      expect(await run('<no value>\n', OFFICIAL_IMAGE)).toBe(false);
+      expect(error.mock.calls[1]?.[0]).toContain('ccpod image pull');
+      expect(await run('', 'img', 1)).toBe(false);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('is what the official Dockerfile sets', async () => {
+    const dockerfile = await Bun.file(
+      join(import.meta.dir, '../../../docker/Dockerfile'),
+    ).text();
+    expect(dockerfile).toContain('LABEL ccpod.credentials="private"');
   });
 });
 

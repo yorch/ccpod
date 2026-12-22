@@ -7,7 +7,10 @@ export const OFFICIAL_IMAGE = `ghcr.io/${GITHUB_REPO}:latest`;
 // paths: change both together.
 export const CONTAINER_WORKSPACE = '/workspace';
 export const CONTAINER_CONFIG_DIR = '/ccpod/config';
-export const CONTAINER_CREDENTIALS_DIR = '/ccpod/credentials';
+// Below a directory that only root in the container can enter.
+export const CONTAINER_CREDENTIALS_DIR = '/ccpod/private/credentials';
+/** For images without the label `ccpod.credentials`. */
+export const CONTAINER_LEGACY_CREDENTIALS_DIR = '/ccpod/credentials';
 export const CONTAINER_PLUGINS_DIR = '/ccpod/plugins';
 export const CONTAINER_STATE_DIR = '/ccpod/state';
 export const CONTAINER_GIT_ROOT = '/ccpod/git';

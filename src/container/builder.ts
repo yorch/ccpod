@@ -4,6 +4,7 @@ import { relative, sep } from 'node:path';
 import {
   CONTAINER_CONFIG_DIR,
   CONTAINER_CREDENTIALS_DIR,
+  CONTAINER_LEGACY_CREDENTIALS_DIR,
   CONTAINER_PLUGINS_DIR,
   CONTAINER_STATE_DIR,
   CONTAINER_WORKSPACE,
@@ -239,7 +240,15 @@ export function buildContainerSpec(
   // ANTHROPIC_BASE_URL are injected as env vars. Skip the credentials mount
   // so no OAuth tokens enter the container.
   if (!isProxyAuth) {
-    binds.push(hostBind(credentialsDir, CONTAINER_CREDENTIALS_DIR, 'rw'));
+    binds.push(
+      hostBind(
+        credentialsDir,
+        config.privateCredentials
+          ? CONTAINER_CREDENTIALS_DIR
+          : CONTAINER_LEGACY_CREDENTIALS_DIR,
+        'rw',
+      ),
+    );
   }
 
   const ssh = sshAccess(config.ssh);

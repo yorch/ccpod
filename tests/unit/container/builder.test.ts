@@ -80,6 +80,19 @@ describe('buildContainerSpec', () => {
     );
   });
 
+  it('mounts the logins out of reach of node when the image can do that', () => {
+    const { binds } = buildContainerSpec(
+      makeConfig({ privateCredentials: true }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(
+      binds
+        .filter((b) => b.includes('credentials'))
+        .map((b) => b.split(':')[1]),
+    ).toEqual(['/ccpod/private/credentials']);
+  });
+
   it('gives each project its own plugins volume, labelled for prune', () => {
     const name = `ccpod-plugins-testprof.${PROJECT_HASH}`;
     for (const opts of [{}, { session: 'x' }, { mode: 'shell' as const }]) {
@@ -442,9 +455,7 @@ describe('buildContainerSpec — proxy auth mode', () => {
       PROJECT_DIR,
       true,
     );
-    expect(spec.binds.some((b) => b.includes(':/ccpod/credentials:rw'))).toBe(
-      false,
-    );
+    expect(spec.binds.some((b) => b.includes('credentials'))).toBe(false);
   });
 
   it('includes credentials mount in non-proxy modes', () => {

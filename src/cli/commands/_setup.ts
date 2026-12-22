@@ -32,6 +32,7 @@ import {
   ensureHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
+  supportsPrivateCredentials,
   warnOutdatedImage,
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
@@ -216,7 +217,11 @@ export async function setupContainer(
   if (partial.network.filter === 'hostname') {
     await ensureHostnameFilterSupport(image);
   }
-  if (image === OFFICIAL_IMAGE) {
+  // Proxy mode mounts no logins.
+  const privateCredentials =
+    profile.auth.type !== 'proxy' && (await supportsPrivateCredentials(image));
+  // One warning about the same image is enough.
+  if (image === OFFICIAL_IMAGE && profile.auth.type === 'proxy') {
     await warnOutdatedImage(image);
   }
   if (partial.network.policy === 'restricted') {
@@ -260,6 +265,7 @@ export async function setupContainer(
     image,
     mergedConfigDir,
     ports: dedupePorts([...partial.ports, ...mcpPorts]),
+    privateCredentials,
   };
 
   const hash = computeProjectHash(cwd);
