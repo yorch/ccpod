@@ -174,6 +174,22 @@ if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
         echo "ccpod: warning: could not install plugin ${plugin}" >&2
     fi
   done
+  # The install is kept in the volume, but `enabledPlugins` lives in this
+  # container's settings.json. Enable what the profile declares, unless its own
+  # settings say otherwise. As node: it owns the file and could have replaced it.
+  _filter='
+    (($want | split(",")) as $want | [$have[0].plugins // {} | keys[] | . as $key
+      | select($want | any(. == $key or . == ($key | sub("@[^@]*$"; ""))))
+      | {($key): true}] | add // {}) as $on
+    | .enabledPlugins = $on + (.enabledPlugins // {})'
+  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node sh -c '
+    cd "$1" || exit 1
+    [ -f plugins/installed_plugins.json ] || exit 0
+    [ -f settings.json ] || echo "{}" > settings.json
+    new=$(jq --arg want "$2" --slurpfile have plugins/installed_plugins.json "$3" settings.json) &&
+      printf "%s\n" "$new" > settings.json
+  ' sh "${CLAUDE_DIR}" "${CCPOD_PLUGINS_TO_INSTALL}" "${_filter}" || \
+    echo "ccpod: warning: could not enable the profile's plugins" >&2
 fi
 
 # 7. Network restriction — apply iptables rules before launching claude (requires root)

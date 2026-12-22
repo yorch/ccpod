@@ -44,6 +44,17 @@ in_container b '! grep -q trust ~/.claude.json && grep -q theme ~/.claude.json' 
 in_container b "echo '{\"theme\":\"light\",\"projects\":{\"/workspace\":{\"trust\":\"b\"}}}' > ~/.claude.json"
 in_container a 'jq -e ".projects[\"/workspace\"].trust == \"a\" and .theme == \"light\" and .ccpodProjects == null" ~/.claude.json' >/dev/null || fail "another project erased this one's entries"
 
+echo '{"enabledPlugins":{"off@m":false}}' > "$CONFIG/settings.json"
+chmod -R a+rX "$CONFIG"
+# A plugin installed by an earlier container is enabled, unless the profile's own
+# settings turn it off.
+enabled="$(docker run --rm -e CCPOD_PLUGINS_TO_INSTALL=a,b@m,off@m -v "$CONFIG:/ccpod/config:ro" --entrypoint sh "$IMAGE" -c '
+  mkdir -p /ccpod/plugins
+  echo "{\"plugins\":{\"a@m\":[],\"b@m\":[],\"off@m\":[],\"other@m\":[]}}" > /ccpod/plugins/installed_plugins.json
+  exec /usr/local/bin/entrypoint.sh sh -c "jq -c .enabledPlugins ~/.claude/settings.json"')"
+[ "$enabled" = '{"a@m":true,"b@m":true,"off@m":false}' ] || fail "declared plugins are not enabled: $enabled"
+rm "$CONFIG/settings.json"
+
 echo 'exit 3' > "$CONFIG/post-init.sh"
 chmod -R a+rX "$CONFIG"
 rc=0

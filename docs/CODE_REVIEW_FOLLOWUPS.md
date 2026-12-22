@@ -40,9 +40,6 @@ real Docker.
 - A failed first sidecar start leaves the network behind until `ccpod prune`.
 - SSH agent forwarding on macOS follows the documentation of Docker Desktop,
   OrbStack and Lima (Colima) but is unverified on real hardware.
-- Plugins installed by one container are disabled in the next one: the install
-  persists in the volume, but `enabledPlugins` is in the container's own
-  `settings.json`, and the entrypoint skips what is already installed.
 
 ## Test coverage gaps
 
