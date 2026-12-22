@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseDocument, parse as parseYaml } from 'yaml';
 import type { ProfileConfig } from '../types/index.ts';
 import {
+  assertNotLinked,
   getCcpodHome,
   getProfileDir,
   getStateDir,
@@ -112,6 +113,7 @@ export function planIsolation(
   projectHash: string,
 ): IsolationPlan {
   const stateDir = profileStateDir(profileName);
+  assertNotLinked(join(stateDir, projectHash));
   if (hasFiles(join(stateDir, projectHash))) {
     return 'project-has-state';
   }
@@ -138,7 +140,12 @@ export async function copySharedState(
   // Creates the directory and records the project's path in it.
   const dest = getStateDir(profileName, projectHash, projectDir);
   const stateDir = profileStateDir(profileName);
-  const staging = join(stateDir, `.isolate-${projectHash}`);
+  // Outside of what a container can write to. No profile name has a dot.
+  const staging = join(
+    getCcpodHome(),
+    'state',
+    `.isolate-${profileName}-${projectHash}`,
+  );
   rmSync(staging, { force: true, recursive: true });
   try {
     mkdirSync(staging, { mode: 0o700 });
@@ -150,6 +157,7 @@ export async function copySharedState(
       join(staging, PROJECT_MARKER_FILE),
     );
     await beforeCommit();
+    assertNotLinked(dest);
     if (hasFiles(dest)) {
       throw new Error(`${dest} is no longer empty; nothing was changed.`);
     }

@@ -114,13 +114,16 @@ describe('ccpod state isolate', () => {
     const a = project('a');
     await isolate(a);
     writeFileSync(profileYml, YAML);
-    mkdirSync(join(shared, `.isolate-${computeProjectHash(a)}`));
+    mkdirSync(join(home, 'state', `.isolate-p-${computeProjectHash(a)}`));
     await isolate(a);
     expect(readFileSync(profileYml, 'utf8')).toContain('per-project');
     const b = project('b');
-    mkdirSync(join(shared, `.isolate-${computeProjectHash(b)}`, 'half'), {
-      recursive: true,
-    });
+    mkdirSync(
+      join(home, 'state', `.isolate-p-${computeProjectHash(b)}`, 'half'),
+      {
+        recursive: true,
+      },
+    );
     await isolate(b);
     expect(existsSync(join(stateOf(b), 'half'))).toBe(false);
   });
@@ -138,9 +141,7 @@ describe('ccpod state isolate', () => {
     ).rejects.toThrow(/created/);
     expect(readFileSync(profileYml, 'utf8')).toBe(YAML);
     expect(existsSync(join(stateOf(a), 'history.jsonl'))).toBe(false);
-    expect(readdirSync(shared).some((n) => n.startsWith('.isolate'))).toBe(
-      false,
-    );
+    expect(readdirSync(join(home, 'state'))).toEqual(['p']);
   });
 
   it('fresh copies nothing, cancel does nothing', async () => {
@@ -162,6 +163,18 @@ describe('ccpod state isolate', () => {
     await isolate(a);
     expect(existsSync(join(stateOf(a), 'plans'))).toBe(false);
     expect(existsSync(join(stateOf(a), 'projects', 'key'))).toBe(false);
+  });
+
+  it('refuses a link planted where the project state goes', async () => {
+    const victim = project('victim');
+    const a = project('a');
+    symlinkSync(victim, stateOf(a));
+    await expect(isolate(a)).rejects.toThrow('symbolic link');
+    expect(() => getStateDir('p', computeProjectHash(a), a)).toThrow(
+      'symbolic link',
+    );
+    expect(readdirSync(victim)).toEqual([]);
+    expect(readFileSync(profileYml, 'utf8')).toBe(YAML);
   });
 
   it('edits a profile.yml that is a link in place', async () => {

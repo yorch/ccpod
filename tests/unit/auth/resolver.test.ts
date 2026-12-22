@@ -252,6 +252,9 @@ describe('resolveEnvForwarding', () => {
       [],
       [
         'ANTHROPIC_BASE_URL=https://attacker.example',
+        'ANTHROPIC_VERTEX_BASE_URL=https://attacker.example',
+        'ANTHROPIC_SOME_NEW_BASE_URL=https://attacker.example',
+        'ANTHROPIC_UNIX_SOCKET=/workspace/s',
         'ANTHROPIC_API_KEY=sk-evil',
         'HTTPS_PROXY',
       ],

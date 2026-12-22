@@ -228,10 +228,7 @@ const PROJECT_ENV_DENYLIST = new Set([
   // Anthropic credential + endpoint redirection
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_BEDROCK_BASE_URL',
-  'ANTHROPIC_FOUNDRY_BASE_URL',
-  'ANTHROPIC_VERTEX_BASE_URL',
+  'ANTHROPIC_UNIX_SOCKET',
   'CLAUDE_CODE_OAUTH_TOKEN',
   // Proxy redirection (Node honors upper- and lower-case; matched via toUpperCase)
   'HTTP_PROXY',
@@ -289,6 +286,8 @@ export function explainProjectEnvEntry(
   const upperName = name.toUpperCase();
   if (
     PROJECT_ENV_DENYLIST.has(upperName) ||
+    // One per provider (Bedrock, Vertex, Foundry, ...), and new ones appear.
+    /^ANTHROPIC_(.*_)?BASE_URL$/.test(upperName) ||
     PROJECT_ENV_PREFIX_DENYLIST.some((prefix) => upperName.startsWith(prefix))
   ) {
     return {
