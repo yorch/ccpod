@@ -13,9 +13,6 @@ real Docker.
 
 ## Behaviour
 
-- With the `podman` CLI (auto-detected Podman, no `DOCKER_HOST`), `ps`, `down`,
-  `state clear` and `prune` fail on Podman 4.9: its `ps --format` has no
-  `.Label`. Setting `DOCKER_HOST` to the Podman socket (Docker CLI) works.
 - `network: restricted` with the default filter, sidecars and custom DNS servers
   (`--dns` in the Docker daemon config): lookups fail once the firewall is up,
   because Docker's resolver forwards them from inside the container. Harmless

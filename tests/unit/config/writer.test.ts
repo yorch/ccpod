@@ -44,6 +44,12 @@ function run(
 }
 
 describe('writeMergedConfig', () => {
+  it('refuses a config directory that contains its own output', () => {
+    expect(() => writeMergedConfig(tmpdir(), '', {})).toThrow(
+      'contains the system temp directory',
+    );
+  });
+
   it('writes CLAUDE.md with correct content', () => {
     const out = run(makeTempDir(), '# Hello\nWorld', {});
     expect(readFileSync(join(out, 'CLAUDE.md'), 'utf8')).toBe('# Hello\nWorld');

@@ -44,18 +44,22 @@ export function isActiveState(state: string): boolean {
 // Tab can't appear in a container id/name/state/image or a ccpod label value,
 // unlike ',' or '|' (workdir paths may contain either).
 const SEP = '\t';
-const FORMAT = [
-  '{{.ID}}',
-  '{{.Names}}',
-  '{{.State}}',
-  '{{.Image}}',
-  '{{.Status}}',
-  `{{.Label "${LABEL_PROFILE}"}}`,
-  `{{.Label "${LABEL_PROJECT}"}}`,
-  `{{.Label "${LABEL_WORKDIR}"}}`,
-  `{{.Label "${LABEL_TYPE}"}}`,
-  `{{.Label "${LABEL_SESSION}"}}`,
-].join(SEP);
+const format = (label: (name: string) => string) =>
+  [
+    '{{.ID}}',
+    '{{.Names}}',
+    '{{.State}}',
+    '{{.Image}}',
+    '{{.Status}}',
+    label(LABEL_PROFILE),
+    label(LABEL_PROJECT),
+    label(LABEL_WORKDIR),
+    label(LABEL_TYPE),
+    label(LABEL_SESSION),
+  ].join(SEP);
+const FORMAT = format((name) => `{{.Label "${name}"}}`);
+// Podman's `ps` has a map of labels instead of `.Label`.
+const PODMAN_FORMAT = format((name) => `{{index .Labels "${name}"}}`);
 
 /**
  * List ccpod-labelled containers. Throws when docker itself fails — callers
@@ -83,9 +87,12 @@ export async function listCcpodContainers(
   if (filter.session) {
     args.push('--filter', `label=${LABEL_SESSION}=${filter.session}`);
   }
-  args.push('--format', FORMAT);
 
-  const { exitCode, stderr, stdout } = await exec(args);
+  let result = await exec([...args, '--format', FORMAT]);
+  if (result.exitCode !== 0 && result.stderr.includes('field Label in type')) {
+    result = await exec([...args, '--format', PODMAN_FORMAT]);
+  }
+  const { exitCode, stderr, stdout } = result;
   if (exitCode !== 0) {
     throw new Error(`docker ps failed: ${stderr || 'unknown error'}`);
   }

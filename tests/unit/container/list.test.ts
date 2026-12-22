@@ -39,6 +39,29 @@ describe('listCcpodContainers', () => {
     ]);
   });
 
+  it('asks again in the way of the podman CLI, which has no .Label', async () => {
+    const exec = mock(async (args: string[]) =>
+      args.at(-1)?.includes('{{.Label "')
+        ? {
+            exitCode: 125,
+            stderr:
+              'Error: template: ps:1:66: executing "ps" at <.Label>: can\'t evaluate field Label in type containers.psReporter',
+            stdout: '',
+          }
+        : {
+            exitCode: 0,
+            stderr: '',
+            stdout: 'abc\tccpod-work-1\trunning\timg\tUp\twork\t\t\tmain\t',
+          },
+    );
+    const rows = await listCcpodContainers({}, exec);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ profile: 'work', type: 'main' });
+    expect(exec.mock.calls[1]?.[0].at(-1)).toContain(
+      '{{index .Labels "ccpod.profile"}}',
+    );
+  });
+
   it('builds filters from the options', async () => {
     const exec = fakeExec('');
     await listCcpodContainers(

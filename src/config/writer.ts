@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -15,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isInsideDir } from './project-files.ts';
 
 // Parent directory for all merged-config output. On a shared host /tmp is
 // world-writable, so the deterministic `ccpod-<hash>` path could be pre-seeded
@@ -160,6 +162,15 @@ export function writeMergedConfig<T extends object>(
   mergedSettings: T,
   initCommands: string[] = [],
 ): string {
+  const parentDir = secureParentDir();
+  if (
+    existsSync(profileConfigDir) &&
+    isInsideDir(realpathSync(profileConfigDir), realpathSync(parentDir))
+  ) {
+    throw new Error(
+      `The profile's config directory ${profileConfigDir} contains the system temp directory; point config.path at a directory of its own.`,
+    );
+  }
   const content = JSON.stringify({
     cacheFormatVersion: CACHE_FORMAT_VERSION,
     claudeMd: mergedClaudeMd,
@@ -168,7 +179,6 @@ export function writeMergedConfig<T extends object>(
     settings: mergedSettings,
   });
   const hash = createHash('sha256').update(content).digest('hex').slice(0, 16);
-  const parentDir = secureParentDir();
   const outDir = join(parentDir, `ccpod-${hash}`);
 
   // The private per-uid parent already blocks cross-user pre-seeding; still
