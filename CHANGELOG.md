@@ -1,5 +1,58 @@
 # ccpod
 
+## 0.9.0
+
+### Minor Changes
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - Git works when the project is a linked worktree or a submodule: ccpod mounts the repository it belongs to, after checking that the repository really lists the project. Turn it off with `git.worktree: false`; profiles with `isolation: true` have it off unless they set it.
+  - Commits in the container use your global git `user.name` and `user.email`. The repo's own config and `init` commands still win. Turn it off with `git.identity: false`.
+  - `git gc` in the container no longer drops the host's other worktrees of the project.
+  - The identity and the `git gc` fix need the image of this release: run `ccpod image pull`.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - `network.filter: hostname` (with `policy: restricted`) filters outbound traffic by host name instead of IP address, and blocks DNS lookups as a way out. HTTP and HTTPS go through a small proxy inside the container; everything else is blocked, including SSH. `allow` also takes `*.example.com` and `host:port` there. The default stays `address`.
+  
+  This needs the new image: ccpod refuses to start on one without support, and `ccpod run --rebuild` updates it. Profiles with their own copy of the official Dockerfile need `ccpod image init --force` first.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - `ccpod run --session <name>` runs another session of the same project next to the default one, in its own container. `shell`, `exec`, `logs` and `down` take `--session` too, and `ccpod ps` shows the name. Ports another session already publishes are left out with a warning.
+  - Headless runs get a container of their own, removed when they end. They no longer fail while a session is open, and several can run at once. Use `--session <name>` to keep the container for `ccpod logs`.
+  - `ccpod shell` and `ccpod exec` without a running session no longer share a container, so one ending does not end the other.
+  - Ctrl-C during a headless run reaches Claude as SIGINT, and ccpod always exits with 130.
+  - Runs started at the same time no longer race to create the sidecars, and a failed first sidecar start no longer leaves its network behind.
+  - Sessions of one project that overlap no longer overwrite each other's folder trust, MCP servers and settings in `.claude.json`. This needs the image of this release: run `ccpod image pull`.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - `ccpod plugins update` now updates the installed plugins; `--reset` still removes them all.
+  - SSH agent forwarding also provides your `known_hosts` (read-only), so git over ssh no longer stops at an unknown host. It works when ccpod runs as root, and on macOS it uses the socket that Docker Desktop, OrbStack and Colima provide. A root host and Docker Desktop need the new image: run `ccpod image pull`.
+  - Projects whose path contains `:` can be mounted.
+  - `ccpod down --all` asks before stopping running containers of other projects when used in a terminal; `--force` skips the question.
+  - An existing `DOCKER_SOCKET_PATH` takes precedence over an installed OrbStack.
+  - A project service that replaces a profile service of the same name now warns which settings are lost.
+  - `.git` directories nested in a profile's config are no longer copied into the container.
+  - Downloads by `profile install` and `image init` time out instead of hanging, and the quick setup says that it forwards your SSH agent.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - New `auth.type: oauth-token`: use a long-lived token from `claude setup-token` (env var or `tokenFile`). It needs no refresh, which suits headless runs and several containers at once.
+  - New `ccpod state isolate`: switches an older profile whose projects share one history to `stateIsolation: per-project`, and copies the history to a project you choose. The original is kept. Affected profiles are mentioned once at start and in `ccpod doctor`.
+  - Prompt history (up arrow, `Ctrl+R`) is kept with the rest of the persistent state. This needs the image of this release: run `ccpod image pull`.
+  - The project `CLAUDE.md` no longer reaches Claude twice. With `claudeMd: override`, only the project's is used, as before. Relative `@imports` in it work, and it cannot import files from outside the project without Claude asking you.
+
+### Patch Changes
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - The merged-config cache follows file contents instead of modification times: a `git checkout` of your config no longer rebuilds it, and making a hook executable is picked up.
+  - `ccpod image init` errors carry the same `error:` prefix as every other command.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - `ccpod plugins list` and `plugins update --reset` now report an unreachable Docker instead of claiming there is no plugins volume, and `plugins list` exits non-zero when the volume cannot be read instead of showing it as empty.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - Plugins listed in a profile are enabled on every run. They were only active in the container that installed them, and silently off afterwards. This needs the image of this release: run `ccpod image pull`.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - `ps`, `logs`, `down`, `state clear` and `prune` work with the `podman` CLI, and a profile whose `config.path` contains the temp directory gets a clear error.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - `ccpod image pull` gets the newest image; it did nothing when a copy existed. `ccpod run` warns when the official image on this machine is older than ccpod.
+  - A session that leaves `.claude.json` empty or cut short no longer overwrites the saved one.
+  - `ccpod down` stops a container that starts while it runs.
+  - A FIFO or socket in a profile's config directory is skipped instead of hanging the run.
+
+- [#44](https://github.com/yorch/ccpod/pull/44) [`e7d9be3`](https://github.com/yorch/ccpod/commit/e7d9be369a02ed9f71f394f08a67c7bcdd16307e) Thanks [@yorch](https://github.com/yorch)! - - Security: ccpod refuses a per-project state directory that is a symbolic link. While projects shared one state directory, code in a container could plant one, and after a switch to `stateIsolation: per-project` the next run mounted its target read-write.
+  - A project's `.ccpod.yml` cannot set any `ANTHROPIC_*_BASE_URL`, also for providers added later, or `ANTHROPIC_UNIX_SOCKET`.
+
 ## 0.8.0
 
 ### Minor Changes
