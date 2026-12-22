@@ -1,6 +1,6 @@
 ---
 title: Merge Strategies for Profile and Project Config
-description: "How ccpod combines a profile, a project .ccpod.yml, and run-level flags: deep merge versus override, CLAUDE.md append, and settings.json merging."
+description: "How ccpod combines a profile, a project .ccpod.yml, and run-level flags: deep merge versus override, how CLAUDE.md combines, and what is not merged."
 ---
 
 ccpod merges configuration in layers. Each asset has a documented strategy so the result is predictable.

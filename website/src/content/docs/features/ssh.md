@@ -30,7 +30,7 @@ When the socket belongs to another user than the one Claude runs as (Docker Desk
 
 ### Podman limitation
 
-Agent forwarding is **not supported with Podman**. Podman on macOS runs inside a Linux VM, so the host's Unix socket is inaccessible from within the VM. ccpod skips the bind and prints a warning. Use `mountSshDir: true` instead.
+Agent forwarding is **not supported with Podman**. Podman on macOS runs inside a Linux VM, which cannot use a Unix socket of the host. ccpod skips forwarding with a warning whenever the runtime is Podman, also on Linux. Use `mountSshDir: true` instead.
 
 ## Mount `~/.ssh` read-only
 

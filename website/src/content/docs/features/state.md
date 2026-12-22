@@ -72,7 +72,7 @@ Orphaned per-project state dirs — those whose project directory no longer exis
 
 ## When to choose which
 
-- **Ephemeral** is the right default. Sessions are reproducible from the merged config alone.
+- **Ephemeral** is the right default. Every session starts without earlier history.
 - **Persistent** when you want long-running memory: continued sessions across days, accumulated todos, or session resume across restarts.
 - **Per-project isolation** when using the same profile across projects with different trust levels, to prevent cross-project state leakage.
 

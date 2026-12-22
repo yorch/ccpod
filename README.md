@@ -2,9 +2,11 @@
 
 Run Claude Code inside Docker containers with portable, composable configuration.
 
-**Why:** Your Claude environment (settings, plugins, skills, CLAUDE.md, MCPs) is usually locked to one machine. ccpod wraps it in a **profile** — a versioned config that travels with you, your team, or your open-source project. Every `ccpod run` drops you into a clean, reproducible Claude session.
+**Why:** Your Claude setup (settings, skills, hooks, CLAUDE.md, plugins) usually lives on one machine. ccpod puts it in a **profile**, which you can sync from git and use with every repo. Each session starts in a fresh container with that setup, your project, and any local services you declare.
 
-Works with Docker, Podman, OrbStack, and Colima — auto-detected.
+A container keeps Claude away from the rest of your files, but it shares the host's kernel and is not a virtual machine. See [what it protects](https://ccpod.brnby.com/#what-the-container-protects) and [ccpod and the alternatives](https://ccpod.brnby.com/guides/alternatives/).
+
+Works with Docker, OrbStack, Colima and Podman (without SSH agent forwarding), auto-detected.
 
 📖 **Docs:** https://ccpod.brnby.com
 
@@ -268,12 +270,12 @@ config:
   ref: main
 ```
 
-Everyone gets the same CLAUDE.md, settings, and plugins. Updates flow in daily (or on demand with `ccpod profile update team`).
+Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). The plugin list, image and other `profile.yml` settings are not in that repo; share them with `ccpod profile export` and `ccpod profile install`.
 
 ---
 
 ## Base image
 
-The official base image is `ghcr.io/yorch/ccpod` — built from `docker/Dockerfile` and published automatically on every push to `main` (`:main`, `:latest`) and on each release (`:1.2.3`, `:1.2`, `:latest`). The default `:latest` tag floats; set `image.use` to a version tag such as `ghcr.io/yorch/ccpod:1.2.3` for a reproducible image.
+The official base image is `ghcr.io/yorch/ccpod` — built from `docker/Dockerfile` and published automatically on every push to `main` (`:main`, `:latest`) and on each release (`:1.2.3`, `:1.2`, `:latest`). The default `:latest` tag floats; set `image.use` to a version tag such as `ghcr.io/yorch/ccpod:1.2.3` to fix the tools in it. Claude Code is not fixed by the tag: it updates itself in the container.
 
 To use a custom image, set `image.use` in your profile. To build locally from a Dockerfile, set `image.use: build` and `image.dockerfile: Dockerfile` (a relative path is resolved inside the profile directory, `~/.ccpod/profiles/<name>/`).

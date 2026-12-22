@@ -61,7 +61,7 @@ ccpod run --file prompt.txt
 git diff | ccpod run "review this diff"
 ```
 
-Useful in CI for "review this diff" or "summarize these docs" automations.
+Headless runs never ask whether to trust the folder: hooks and settings in the repo's `.claude/` apply at once. Before you run one on code you do not trust, for example a pull request in CI, set [`isolation: true`](../../profiles/configuration/#isolation) in the profile.
 
 ## What's next
 

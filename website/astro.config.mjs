@@ -12,7 +12,8 @@ export default defineConfig({
         Footer: './src/components/Footer.astro',
       },
       customCss: ['./src/styles/custom.css'],
-      description: 'Run Claude Code in Docker. Portable, composable profiles.',
+      description:
+        'Run Claude Code in Docker with one reusable setup for all your repos.',
       editLink: {
         baseUrl: 'https://github.com/yorch/ccpod/edit/main/website/',
       },
@@ -87,7 +88,7 @@ export default defineConfig({
               url: 'https://github.com/yorch',
             },
             description:
-              'Run Claude Code in Docker with portable, versioned profiles. Share and reproduce your Claude environment across machines and teams.',
+              'Run Claude Code in Docker with one reusable setup for all your repos. Sync your CLAUDE.md, settings, skills and hooks from git, and add local services.',
             downloadUrl: 'https://github.com/yorch/ccpod/releases',
             image: 'https://ccpod.brnby.com/og.png',
             license: 'https://github.com/yorch/ccpod/blob/main/LICENSE',
@@ -140,7 +141,7 @@ plausible.init()
       plugins: [
         starlightLlmsTxt({
           description:
-            'Run Claude Code in Docker with portable, versioned profiles. Share, reproduce, and pin your Claude AI development environment across machines and teams.',
+            'Run Claude Code in Docker with one reusable setup for all your repos. Sync your CLAUDE.md, settings, skills and hooks from git, and add local services.',
           details: `
 ## Install
 
@@ -204,6 +205,7 @@ https://github.com/yorch/ccpod
         {
           items: [
             { label: 'Untrusted Repos', slug: 'guides/untrusted-repos' },
+            { label: 'Alternatives', slug: 'guides/alternatives' },
             {
               label: 'Migrate Your Config',
               slug: 'guides/migrate-claude-config',
