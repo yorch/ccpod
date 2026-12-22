@@ -5,6 +5,7 @@ import type {
   ResolvedConfig,
   ServiceConfig,
 } from '../types/index.ts';
+import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
 
 const HEX_GROUP_RE = /^[0-9a-fA-F]{1,4}$/;
 const ZERO_GROUP_RE = /^0+$/;
@@ -181,6 +182,30 @@ function sanitizePort(serviceName: string, spec: string): string {
   return `127.0.0.1:${spec}`;
 }
 
+// Project claudeArgs can lift every other restriction (--settings, --mcp-config,
+// --dangerously-skip-permissions, ...), so only harmless flags apply without
+// allowProjectClaudeArgs. Without it the profile's own args always stay, also
+// under `merge: override`: they may be what restricts claude.
+function mergeClaudeArgs(
+  profile: ProfileConfig,
+  project: ProjectConfig | null,
+): string[] {
+  const args = project?.claudeArgs ?? [];
+  if (profile.allowProjectClaudeArgs) {
+    return project?.merge === 'override'
+      ? args
+      : [...profile.claudeArgs, ...args];
+  }
+  const { accepted, refused } = filterProjectClaudeArgs(args);
+  if (refused.length > 0) {
+    console.warn(
+      `Warning: project .ccpod.yml passes claudeArgs that are not allowed (${describeRefusedArgs(refused)}) — ignoring them. ` +
+        'If you trust the project, set allowProjectClaudeArgs: true in the profile.',
+    );
+  }
+  return [...profile.claudeArgs, ...accepted];
+}
+
 export function mergeConfigs(
   profile: ProfileConfig,
   project: ProjectConfig | null,
@@ -269,10 +294,7 @@ export function mergeConfigs(
       ? projectServices
       : { ...profile.services, ...projectServices };
 
-  const claudeArgs =
-    strategy === 'override'
-      ? (project?.claudeArgs ?? [])
-      : [...profile.claudeArgs, ...(project?.claudeArgs ?? [])];
+  const claudeArgs = mergeClaudeArgs(profile, project);
 
   const projectInit = profile.allowProjectInit ? (project?.init ?? []) : [];
   if (!profile.allowProjectInit && project?.init && project.init.length > 0) {
@@ -281,8 +303,11 @@ export function mergeConfigs(
         'profile does not set allowProjectInit: true — ignoring them.',
     );
   }
+  // Without the opt-in a project must not remove the profile's commands either.
   const init =
-    strategy === 'override' ? projectInit : [...profile.init, ...projectInit];
+    strategy === 'override' && profile.allowProjectInit
+      ? projectInit
+      : [...profile.init, ...projectInit];
 
   return { ...base, autoDetectMcp, claudeArgs, init, ports, services };
 }

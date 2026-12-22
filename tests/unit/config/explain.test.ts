@@ -8,6 +8,7 @@ import {
 import type { ProfileConfig, ProjectConfig } from '../../../src/types/index.ts';
 
 const profile = {
+  allowProjectClaudeArgs: false,
   allowProjectEnvForward: ['SAFE_FORWARD'],
   allowProjectHostMounts: false,
   allowProjectInit: false,
@@ -35,6 +36,28 @@ const project = {
 } as ProjectConfig;
 
 describe('config explain', () => {
+  it('reports refused project claudeArgs and where the rest comes from', () => {
+    const run = (allowProjectClaudeArgs: boolean, claudeArgs: string[]) =>
+      explainConfig({ ...profile, allowProjectClaudeArgs }, {
+        claudeArgs,
+        merge: 'deep',
+      } as ProjectConfig);
+    const refused = run(false, ['--settings', '{"secret":1}']);
+    expect(refused.ignored).toEqual([
+      {
+        path: 'project.claudeArgs (--settings)',
+        reason: 'profile allowProjectClaudeArgs is false',
+      },
+    ]);
+    expect(refused.sources.claudeArgs).toBe('profile');
+    expect(run(false, ['--verbose']).sources.claudeArgs).toBe(
+      'profile + permitted project flags',
+    );
+    const allowed = run(true, ['--settings', '{}']);
+    expect(allowed.ignored).toEqual([]);
+    expect(allowed.sources.claudeArgs).toBe('profile + project');
+  });
+
   it('reports effective source and ignored reasons without resolving host values', () => {
     expect(explainConfig(profile, project)).toEqual({
       errors: [
@@ -104,24 +127,28 @@ describe('config explain', () => {
     });
   });
 
-  it('reports an empty init override when project init is omitted or trust-blocked', () => {
-    expect(
-      explainConfig(profile, { ...project, init: undefined, merge: 'override' })
-        .sources.init,
-    ).toBe('project (empty override)');
-    expect(
-      explainConfig(profile, {
-        ...project,
-        init: ['echo blocked'],
-        merge: 'override',
-      }).sources.init,
-    ).toBe('project (empty override)');
-    expect(
-      explainConfig(
-        { ...profile, allowProjectInit: true },
-        { ...project, init: ['echo allowed'], merge: 'override' },
-      ).sources.init,
-    ).toBe('project (override)');
+  it('reports an override of init and claudeArgs only with the opt-in', () => {
+    const sources = (allowed: boolean, value?: string[]) => {
+      const { claudeArgs, init } = explainConfig(
+        {
+          ...profile,
+          allowProjectClaudeArgs: allowed,
+          allowProjectInit: allowed,
+        },
+        { ...project, claudeArgs: value, init: value, merge: 'override' },
+      ).sources;
+      return [init, claudeArgs];
+    };
+    expect(sources(false)).toEqual(['profile', 'profile']);
+    expect(sources(false, ['x'])).toEqual(['profile', 'profile']);
+    expect(sources(true)).toEqual([
+      'project (empty override)',
+      'project (empty override)',
+    ]);
+    expect(sources(true, ['x'])).toEqual([
+      'project (override)',
+      'project (override)',
+    ]);
   });
 
   it('marks isolated project config wholly ignored', () => {

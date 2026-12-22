@@ -98,6 +98,7 @@ export default defineCommand({
 
     const display = {
       allowProject: {
+        claudeArgs: profile.allowProjectClaudeArgs,
         envForward: profile.allowProjectEnvForward,
         hostMounts: profile.allowProjectHostMounts,
         init: profile.allowProjectInit,

@@ -267,6 +267,32 @@ const PROJECT_ENV_DENYLIST = new Set([
 // receives them. Compared case-insensitively against the upper-cased key name.
 const PROJECT_ENV_PREFIX_DENYLIST = ['CCPOD_', 'DOCKER_', 'LD_', 'DYLD_'];
 
+// Variables that configure Claude itself or the programs it, `ccpod shell` and
+// the profile's init commands start. Claude reads hundreds of them and gains new
+// ones (CLAUDE_CODE_PLUGIN_DIRS loads a plugin, CLAUDE_CODE_SHELL_PREFIX replaces
+// the shell), so whole families are blocked and harmless names are let through.
+const PROJECT_ENV_TOOL_CONFIG = new RegExp(
+  `^(?:${[
+    '(?:ANTHROPIC|BUN|CLAUDE|GIT|XDG)_.*',
+    'CLAUDECODE',
+    // Package managers: the profile's init would install from the repo's server.
+    '(?:NPM_CONFIG|PIP|UV)_.*',
+    'CURL_HOME|WGETRC',
+    // Cloud providers of Claude: endpoints and credential helpers.
+    'AWS_(?:ENDPOINT_URL|CONTAINER_).*',
+    'AWS_(?:BEARER_TOKEN_BEDROCK|CONFIG_FILE|SHARED_CREDENTIALS_FILE|WEB_IDENTITY_TOKEN_FILE)',
+    'AZURE_AUTHORITY_HOST',
+    'GOOGLE_(?:APPLICATION_CREDENTIALS|EXTERNAL_ACCOUNT_.*)',
+    'OTEL_(?:EXPORTER|LOG)_.*',
+    // Shells and interpreters run or load what these name.
+    'BASHOPTS|PROMPT_COMMAND|PS[0-4]|SHELLOPTS|ZDOTDIR',
+    'GCONV_PATH|NODE_PATH|OPENSSL_CONF|PERL5(?:DB|LIB|OPT)|PYTHON(?:HOME|PATH|STARTUP)|RUBY(?:LIB|OPT)',
+    'BROWSER|EDITOR|PAGER|SSH_ASKPASS|VISUAL',
+  ].join('|')})$`,
+);
+const PROJECT_ENV_TOOL_CONFIG_ALLOWED =
+  /^(?:ANTHROPIC_(?:DEFAULT_[A-Z]+_|SMALL_FAST_)?MODEL|CLAUDE_CODE_(?:EFFORT_LEVEL|MAX_OUTPUT_TOKENS)|GIT_(?:AUTHOR|COMMITTER)_(?:DATE|EMAIL|NAME))$/;
+
 export type ProjectEnvEligibility =
   | { eligible: true; name: string; kind: 'literal' | 'forward' }
   | {
@@ -284,11 +310,19 @@ export function explainProjectEnvEntry(
   const eqIdx = entry.indexOf('=');
   const name = (eqIdx === -1 ? entry : entry.slice(0, eqIdx)).trim();
   const upperName = name.toUpperCase();
+  // The profile named this variable and the value is the host's own.
+  const approvedForward =
+    eqIdx === -1 && projectForwardAllowlist.includes(name);
   if (
     PROJECT_ENV_DENYLIST.has(upperName) ||
     // One per provider (Bedrock, Vertex, Foundry, ...), and new ones appear.
     /^ANTHROPIC_(.*_)?BASE_URL$/.test(upperName) ||
-    PROJECT_ENV_PREFIX_DENYLIST.some((prefix) => upperName.startsWith(prefix))
+    PROJECT_ENV_PREFIX_DENYLIST.some((prefix) =>
+      upperName.startsWith(prefix),
+    ) ||
+    (PROJECT_ENV_TOOL_CONFIG.test(upperName) &&
+      !PROJECT_ENV_TOOL_CONFIG_ALLOWED.test(upperName) &&
+      !approvedForward)
   ) {
     return {
       disposition: 'ignored',
@@ -305,7 +339,7 @@ export function explainProjectEnvEntry(
       reason: 'project env interpolation is not allowed',
     };
   }
-  if (eqIdx === -1 && !projectForwardAllowlist.includes(name)) {
+  if (eqIdx === -1 && !approvedForward) {
     return {
       disposition: 'ignored',
       eligible: false,
@@ -359,8 +393,8 @@ export function resolveEnvForwarding(
         if (projectEligibility.reason === 'blocked project env key') {
           console.warn(
             `Warning: project .ccpod.yml env entry '${name}' is not allowed ` +
-              '(it could redirect API traffic, bypass sandbox controls, or ' +
-              'redirect the docker client) — ignoring it.',
+              '(it could redirect API traffic, run code inside Claude, or ' +
+              'bypass sandbox controls). Set it in the profile if you need it — ignoring it.',
           );
         } else {
           console.warn(

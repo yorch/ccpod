@@ -20,8 +20,9 @@ A `.ccpod.yml` ships with the code you are about to run in a sandbox, so it is *
 
 - **`network:`** is profile-owned. A project's `network:` block is ignored with a warning, so a repo cannot weaken a `restricted` profile.
 - **`services:`** are ignored unless the profile sets `allowProjectServices: true`; even then volumes must be named volumes and ports are loopback-only unless `allowProjectHostMounts: true`.
+- **`claudeArgs:`** may contain only `--model`, `--effort`, `--fallback-model` and `--verbose`, unless the profile sets `allowProjectClaudeArgs: true`. Other flags are ignored with a warning.
 - **`init:`** is ignored unless the profile sets `allowProjectInit: true`.
-- **`env:`** may not use `${VAR}` interpolation, may not set sensitive keys (credentials/endpoints, proxies, TLS trust, `PATH`/`LD_*`-style hijack vars, `CCPOD_*`, `DOCKER_*`), and bare names that forward a host variable are ignored unless the profile lists them in `allowProjectEnvForward`.
+- **`env:`** may not use `${VAR}` interpolation, may not set sensitive keys (`CLAUDE_*`, `ANTHROPIC_*`, `GIT_*`, `BUN_*` and `XDG_*` except models, output limits and commit identity, package-manager settings such as `NPM_CONFIG_REGISTRY`, interpreter paths such as `PYTHONPATH`, editors, endpoints, proxies, TLS trust, `PATH`/`LD_*`-style hijack vars, `CCPOD_*`, `DOCKER_*`), and bare names that forward a host variable are ignored unless the profile lists them in `allowProjectEnvForward`.
 - **`profile:`** needs your one-time approval the first time a project picks a profile (remembered in `~/.ccpod/trusted-projects.json`); `--profile` skips the prompt.
 - **`.claude/`** is not copied into the user-level config. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt.
 - **`CLAUDE.md`** is read only if it is a regular file, or a symlink that resolves to a regular file inside the project; other symlinks are ignored with a warning. Claude reads it from `/workspace`, so a relative symlink works there; for an absolute one, ccpod adds the content to the user-level `CLAUDE.md` instead.
@@ -34,7 +35,8 @@ profile: personal              # which profile to base on
 merge: deep                    # "deep" (default) | "override"
 
 claudeArgs:
-  - "--dangerously-skip-permissions"
+  - "--model"
+  - "opus"
 
 config:
   claudeMd: append             # "append" (default) | "override"
@@ -61,9 +63,9 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | Field | Type | Notes |
 |---|---|---|
 | `profile` | string | Which profile to use. Falls back to `default`. |
-| `merge` | `deep` \| `override` | How to combine ccpod settings with the profile. `deep` (default): project adds to/appends profile values. `override`: project sections fully replace the profile's (omitted fields revert to schema defaults; `ports.list` is always concatenated). See [Merge Strategies](../merge/). |
-| `claudeArgs` | string[] | Extra CLI flags passed to `claude`. Deep: appended after profile args. Override: replaces. |
-| `init` | string[] | Shell commands run in `/workspace` as `node` before Claude starts. Deep: appended after profile commands. Override: replaces. Ignored when profile has `isolation: true`. |
+| `merge` | `deep` \| `override` | How to combine ccpod settings with the profile. `deep` (default): project adds to/appends profile values. `override`: project sections fully replace the profile's (omitted fields revert to schema defaults, except `init` and `claudeArgs` when the profile does not let the project set them; `ports.list` is always concatenated). See [Merge Strategies](../merge/). |
+| `claudeArgs` | string[] | Extra CLI flags passed to `claude`, after the profile's. Only `--model`, `--effort`, `--fallback-model` and `--verbose` **unless the profile sets `allowProjectClaudeArgs: true`**; with it, `merge: override` replaces the profile's flags. |
+| `init` | string[] | Shell commands run in `/workspace` as `node` before Claude starts. Deep: appended after profile commands. Override: replaces. **Ignored unless the profile sets `allowProjectInit: true`**, and when profile has `isolation: true`. |
 | `config.claudeMd` | `append` \| `override` | `append`: Claude gets the profile's `CLAUDE.md` and the project's. `override`: only the project's, if it has one. |
 | `network` | — | Not honored. Network policy is profile-owned; a project `network:` block is ignored with a warning. See [Network Policy](../../features/network/). |
 | `ports` | object | Extra port mappings (`list`, `autoDetectMcp`). |

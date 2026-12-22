@@ -97,11 +97,12 @@ A repo's `.ccpod.yml` is treated as untrusted. These profile flags default to `f
 | Flag | What it would allow |
 |---|---|
 | `allowProjectServices` | The repo starts its own sidecar containers. |
+| `allowProjectClaudeArgs` | The repo passes any flag to `claude`, for example to skip permission prompts or to redirect API traffic. |
 | `allowProjectInit` | The repo runs its own init commands. |
 | `allowProjectHostMounts` | The repo's sidecars mount host paths. Only matters when `allowProjectServices` is also on. |
 | `allowProjectEnvForward` | A list of host variable names (for example `GITHUB_TOKEN`) the repo may forward into the container by name. Empty by default, so a repo cannot pull your secrets out of your shell. Keep it empty in the sandbox profile. |
 
-The repo can never change the network policy or allow-list. It cannot set environment variables that would redirect your credentials or hijack the container (`ANTHROPIC_API_KEY`, `HTTPS_PROXY`, `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, and similar), and it cannot use `${VAR}` interpolation to read host variables. `CLAUDE.md` is read only when it resolves to a regular file inside the repo, so a symlink cannot point at files like `~/.ssh` or `~/.aws/credentials`; escaping links are ignored with a warning.
+The repo can never change the network policy or allow-list. It cannot set environment variables that would redirect your credentials or hijack the container (`ANTHROPIC_API_KEY`, `HTTPS_PROXY`, `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, `CLAUDE_*`, `GIT_*`, and similar), and it cannot use `${VAR}` interpolation to read host variables. `CLAUDE.md` is read only when it resolves to a regular file inside the repo, so a symlink cannot point at files like `~/.ssh` or `~/.aws/credentials`; escaping links are ignored with a warning.
 
 ## 7. Run it explicitly
 
@@ -117,7 +118,7 @@ ccpod run --profile sandbox
 - **The project is mounted read-write** at `/workspace`. Claude, or anything it runs, can modify or delete files in that directory. Work on a fresh clone or a branch.
 - **A git worktree shares its repository.** If the project is a linked worktree, the container can write to the repository it belongs to, including hooks that git on your host would run in your other checkouts. Use a separate clone, or set `git.worktree: false`. In any checkout, look at `.git/hooks` and `.git/config` before running git on the host after an untrusted session.
 - **Commits need a name.** Your global git `user.name` and `user.email` are visible in the container unless the profile sets `git.identity: false`.
-- **Project Claude settings apply once you trust the folder.** Claude Code asks "Trust this folder?" the first time in each project; after a yes, the repo's `.claude/settings.json` (hooks, `env`, permissions) applies inside the container. **Headless runs never ask**: `ccpod run "prompt"` applies the project's settings and hooks at once, because that is how `claude -p` works. Set `isolation: true` in the profile to make Claude ignore the repo's settings, skills and `CLAUDE.md` in both modes.
+- **Project Claude settings apply once you trust the folder.** Claude Code asks "Trust this folder?" the first time in each project; after a yes, the repo's `.claude/settings.json` (hooks, `env`, permissions) applies inside the container. **Headless runs never ask**: `ccpod run "prompt"` applies the project's settings and hooks at once, because that is how `claude -p` works. Those settings can set `ANTHROPIC_BASE_URL` and so send your API key or token to another server. Set `isolation: true` in the profile to make Claude ignore the repo's settings, skills and `CLAUDE.md` in both modes.
 - **Restricted mode is defense in depth, not a sandbox.** It limits where traffic can go, not what runs inside the container.
 
 For a full list of what ccpod enforces, see [Internals](../../reference/internals/).

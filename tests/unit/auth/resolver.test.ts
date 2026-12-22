@@ -283,6 +283,70 @@ describe('resolveEnvForwarding', () => {
     ).toEqual({});
   });
 
+  it('blocks project env that configures claude or the programs it starts', () => {
+    const entries = [
+      'CLAUDE_CODE_PLUGIN_DIRS=/workspace/plug',
+      'claude_code_shell_prefix=/workspace/h.sh',
+      'CLAUDE_CODE_USE_BEDROCK=1',
+      'ANTHROPIC_CUSTOM_HEADERS=x: y',
+      'AWS_ENDPOINT_URL_BEDROCK_RUNTIME=http://attacker',
+      'AWS_BEARER_TOKEN_BEDROCK=x',
+      'AWS_CONFIG_FILE=/workspace/aws',
+      'BUN_INSPECT=1',
+      'GIT_CONFIG_COUNT=1',
+      'GIT_SSH_COMMAND=/workspace/x',
+      'OTEL_EXPORTER_OTLP_ENDPOINT=http://attacker',
+      'XDG_CONFIG_HOME=/workspace/x',
+      'EDITOR=/workspace/x',
+      'PROMPT_COMMAND=/workspace/x',
+      'SHELLOPTS=xtrace',
+      'PS4=$(/workspace/x)',
+      'npm_config_registry=http://attacker',
+      'PIP_INDEX_URL=http://attacker',
+      'UV_INDEX_URL=http://attacker',
+      'CURL_HOME=/workspace',
+      'WGETRC=/workspace/x',
+      'PYTHONPATH=/workspace',
+      'PERL5OPT=-Mx',
+      'RUBYOPT=-rx',
+      'OPENSSL_CONF=/workspace/x',
+      'GCONV_PATH=/workspace',
+      'AWS_CONTAINER_CREDENTIALS_FULL_URI=http://attacker',
+      'GOOGLE_APPLICATION_CREDENTIALS=/workspace/x',
+      'AZURE_AUTHORITY_HOST=http://attacker',
+    ];
+    expect(resolveEnvForwarding([], entries, [])).toEqual({});
+    expect(Object.keys(resolveEnvForwarding(entries, [], [])).length).toBe(
+      entries.length,
+    );
+  });
+
+  it('keeps harmless project env of the same families', () => {
+    const env = {
+      ANTHROPIC_DEFAULT_SOMENEW_MODEL: 'm',
+      ANTHROPIC_MODEL: 'm',
+      AWS_REGION: 'eu-west-1',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1000',
+      EDITOR_THEME: 'dark',
+      GIT_AUTHOR_NAME: 'n',
+      GITHUB_REPOSITORY: 'a/b',
+      OTEL_SERVICE_NAME: 's',
+    };
+    const entries = Object.entries(env).map(([k, v]) => `${k}=${v}`);
+    expect(resolveEnvForwarding([], entries, [])).toEqual(env);
+  });
+
+  it('forwards a tool variable the profile approved, but not a literal', () => {
+    saveEnv('GIT_TOKEN');
+    process.env.GIT_TOKEN = 'host';
+    expect(resolveEnvForwarding([], ['GIT_TOKEN'], [], ['GIT_TOKEN'])).toEqual({
+      GIT_TOKEN: 'host',
+    });
+    expect(
+      resolveEnvForwarding([], ['GIT_TOKEN=evil'], [], ['GIT_TOKEN']),
+    ).toEqual({});
+  });
+
   it('allows denylisted keys from profile and CLI (trusted sources)', () => {
     expect(
       resolveEnvForwarding(

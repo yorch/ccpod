@@ -12,6 +12,7 @@ const GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
 const RAW_HOSTS = ['raw.githubusercontent.com', 'gist.githubusercontent.com'];
 
 interface RiskyProfileFields {
+  allowProjectClaudeArgs?: boolean;
   allowProjectEnvForward: string[];
   allowProjectHostMounts: boolean;
   allowProjectInit: boolean;
@@ -60,6 +61,9 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.network.policy === 'full') {
     out.push('allows unrestricted network egress (network.policy: full)');
+  }
+  if (profile.allowProjectClaudeArgs) {
+    out.push('lets any project pass any claude flag (allowProjectClaudeArgs)');
   }
   if (profile.allowProjectInit) {
     out.push('lets any project run init commands (allowProjectInit)');

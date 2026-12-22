@@ -121,7 +121,7 @@ env:
   # the profile lists them in allowProjectEnvForward.
 ```
 
-> **Trust boundary:** a repo's `.ccpod.yml` is untrusted. `network:` is owned by the profile (a project's `network:` is ignored with a warning), project `services:` and `init:` are ignored unless the profile sets `allowProjectServices` / `allowProjectInit`, and `profile:` needs your one-time approval. See [Project config](https://ccpod.brnby.com/project-config/overview/).
+> **Trust boundary:** a repo's `.ccpod.yml` is untrusted. `network:` is owned by the profile (a project's `network:` is ignored with a warning), project `services:` and `init:` are ignored unless the profile sets `allowProjectServices` / `allowProjectInit`, project `claudeArgs:` are limited to a few harmless flags unless it sets `allowProjectClaudeArgs`, and `profile:` needs your one-time approval. See [Project config](https://ccpod.brnby.com/project-config/overview/).
 
 **Merge strategies:**
 
