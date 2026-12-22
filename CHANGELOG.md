@@ -1,5 +1,92 @@
 # ccpod
 
+## 0.8.0
+
+### Minor Changes
+
+- [#43](https://github.com/yorch/ccpod/pull/43) [`c767525`](https://github.com/yorch/ccpod/commit/c767525f5825760807e67b5570a266c5c74336a7) Thanks [@yorch](https://github.com/yorch)! - Config mistakes and CLI typos are now reported instead of silently ignored.
+  
+  - Unknown keys in `profile.yml` and `.ccpod.yml` print a warning with a suggestion, and fail `ccpod config validate`. Previously `netwrok:` or `polcy: restricted` loaded as the unrestricted default.
+  - Unknown flags are errors. `ccpod prune --dryrun` used to delete for real.
+  - Errors are one line that names the file, not a stack trace. `ccpod help [command]` works, and Ctrl+C at a prompt says "Cancelled.".
+  - A relative `config.path` is resolved against the profile directory. It used to be resolved against the current directory, so the project being opened could supply the trusted profile config.
+  - A local profile without `config.path` reads `config/` in the profile directory when it exists, and ccpod warns when the config directory is missing.
+  - Overwriting a profile moves its `config/` to `config.bak-<timestamp>`.
+  - `.git` from git-sourced profiles is no longer copied into the container; it could contain a token from the remote URL.
+  - Git-sourced profiles work when your git config uses `insteadOf` rewrites.
+  - Only loopback URLs in `.mcp.json` publish a port on the host.
+  - A `null` in a project's `.claude/settings.json` can no longer erase the profile's permissions.
+  - `profile install` accepts `../path`, bare file names and GitLab raw/blob links, and fails clearly without a terminal.
+  - `ccpod doctor` fails when the profile's Dockerfile is missing.
+
+- [#41](https://github.com/yorch/ccpod/pull/41) [`34ebc64`](https://github.com/yorch/ccpod/commit/34ebc64924ae2ce09e66c664f596dbd57d32e54f) Thanks [@yorch](https://github.com/yorch)! - Full-codebase review fixes (security, bugs, UX, docs).
+  
+  Security:
+  - `auth.keyFile` now rejects any symlink below `~/.ccpod` and non-regular files. The credentials directory is writable from the container, so a planted symlink could previously make another profile's credentials be injected as the API key.
+  - The entrypoint refuses symlinked credential sources and replaces (rather than follows) symlinked destinations; the init wizard does the same on the host.
+  - `.credentials.json` and `.claude.json` are never copied into `/ccpod/config` (e.g. when `config.path` points at `~/.claude`), even in proxy auth mode.
+  - Env values containing CR/LF are refused when the key could steer the Docker CLI itself (`HOME`, `PATH`, `XDG_*`, `*_PROXY`, …), which also covers sidecar env.
+  - Project sidecars can no longer mount `ccpod-*` named volumes, only publish on `127.0.0.1`/`[::1]`, and service names and images are validated.
+  - `network: restricted` containers now start with `no-new-privileges`.
+  - `profile install` risk summary now also lists image, Dockerfile, claudeArgs, plugins, ports, config.path, permissive permissions, restricted allow-lists and key files; sources starting with `-` are rejected.
+  - `ccpod run --file` resolves symlinks and checks containment; a project `CLAUDE.md` symlink is honoured only when it stays inside the project.
+  
+  Bug fixes:
+  - The entrypoint waits for Claude to exit before copying credentials back, keeps stdin attached, and classifies hostnames with 3+ dots correctly in the restricted allow-list.
+  - The local image tag now also hashes `entrypoint.sh` and the ccpod version, so upgrades rebuild.
+  - Proxy auth: a symlinked credential file is refused before a refresh token is consumed, malformed `expires_in` is rejected, a failed start cleans up, shutdown waits for an in-flight refresh, and Keychain write errors no longer include the credential.
+  - `ccpod update` refuses to run from `bun run dev` and has network timeouts; `install.sh` stages downloads in a private temp directory.
+  - `ccpod profile update` fails when the git sync fails; `down` exits non-zero on failures; `config get/set` ignore prototype keys; `config validate` runs the same merge as `run`; empty `.ccpod.yml` is accepted; extra positionals to `shell`/`exec` are rejected; no wizard is launched in non-interactive runs; the update notice goes to stderr (TTY only).
+  
+  Docs and CI: fixed the invalid demo cast (raw ESC bytes broke the homepage player), corrected network/DNS, storage, runtime-detection and migration docs, improved website contrast, reduced-motion and footer/table accessibility, and added least-privilege permissions to CI.
+  
+  Upgrade notes:
+  - If you relied on `config.path: ~/.claude` to carry OAuth credentials into the container, they are no longer copied. Run `ccpod init` or set `auth.type` (`oauth`, `api-key` or `proxy`) on the profile.
+  - A headless `ccpod run --file`/prompt with no default profile now errors with a pointer to `ccpod init` instead of launching the wizard.
+  - Profiles that build from a Dockerfile rebuild once after each ccpod upgrade (the local image tag now includes the ccpod version); old `ccpod-local-*` tags are not pruned automatically.
+  - Not done (follow-ups): SHA-pinning the remaining third-party GitHub Actions (could not be resolved offline), aligning CI/release Bun versions with `engines`, root-only credentials mount, and entrypoint integration tests.
+
+- [#43](https://github.com/yorch/ccpod/pull/43) [`c767525`](https://github.com/yorch/ccpod/commit/c767525f5825760807e67b5570a266c5c74336a7) Thanks [@yorch](https://github.com/yorch)! - Container runtime, sidecar and untrusted-repository fixes.
+  
+  Security:
+  - A project's `.claude/` is no longer merged into the user-level config. Its `env`, hooks and permissions applied before Claude Code asked whether to trust the folder, so a cloned repo could redirect API traffic. Claude still reads `/workspace/.claude` itself, under its own trust prompt.
+  - Trusting one project no longer trusts every project of the same profile. You are asked once more per project after upgrading; MCP servers you added are kept.
+  - `isolation: true` now also stops Claude from reading the project's own settings, skills and `CLAUDE.md`.
+  - `auth.type: proxy` on Linux listens on the Docker bridge address only. It listened on all interfaces whenever no other container was running.
+  - A git-sourced profile cannot use symlinks to read files outside its checkout.
+  
+  Sidecars:
+  - Services are reachable by name (`db`), as documented.
+  - A second `ccpod run` reuses running sidecars instead of failing with a name conflict.
+  - Networks are per profile and project, so two profiles can both declare `db`. `ccpod prune` removes the old ones.
+  
+  Upgrading: run `ccpod down --all` first. A container started from a subdirectory by an older version is not found by project any more, and per-project history from such a directory stays under its old name.
+  
+  Running:
+  - Running from a subdirectory of a project with a `.ccpod.yml` mounts the whole project and starts in that subdirectory (never above the git repository you are in). ccpod prints the mounted directory. `down`, `logs`, `state clear` and `config show` follow the same rule.
+  - Headless output on stdout is only Claude's answer, piped stdin reaches Claude, prompts may start with `-`, and options such as `-- --model opus` work together with a prompt.
+  - An unquoted prompt (`ccpod run fix the tests`) is an error instead of running `fix`.
+  - Reattaching warns when the options or config changed since the container started.
+  - Closing the terminal stops a proxy-mode container.
+  - `--rebuild` really rebuilds (fresh base image, no layer cache).
+  - The same host port in the profile and `.mcp.json` no longer breaks startup.
+  - Running as root uses the project owner's uid, or warns when the project belongs to root.
+  
+  Auth and state:
+  - Credentials are written back only when the session changed them, never over a newer login, and with the right owner. `ccpod shell` and `exec` save them too.
+  - `network: restricted` allows the hosts Claude itself needs, allows IPv4 as well as IPv6 addresses, and reports hosts that do not resolve.
+  - Proxy mode no longer repeats onboarding on every start, and the `permissive` preset no longer asks for confirmation every time.
+  - File history, plans and tasks are kept with the rest of the state. New profiles default to `stateIsolation: per-project`; existing ones are unchanged.
+  - Changing `config.ref` takes effect at once, also with `sync: daily` or `pin` (from the second run after upgrading).
+  
+  Other: `prune --dry-run` reports everything a real run would remove, `prune` exits non-zero on failures, `profile delete` also refuses while a container is paused, plugin and init failures are shown, and `ps` no longer cuts container names.
+
+### Patch Changes
+
+- [#43](https://github.com/yorch/ccpod/pull/43) [`c767525`](https://github.com/yorch/ccpod/commit/c767525f5825760807e67b5570a266c5c74336a7) Thanks [@yorch](https://github.com/yorch)! - **Security:** the compiled `ccpod` binary no longer loads `bunfig.toml` or `.env` from the directory it is run in. Earlier binaries did, so running any `ccpod` command inside a malicious repository could execute code on the host or redirect the Docker client. Upgrade before using ccpod in a repository you do not trust.
+
+- [#43](https://github.com/yorch/ccpod/pull/43) [`c767525`](https://github.com/yorch/ccpod/commit/c767525f5825760807e67b5570a266c5c74336a7) Thanks [@yorch](https://github.com/yorch)! - Updated all dependencies and toolchains: simple-git 4, @inquirer/prompts 10, chalk 6, zod 4.6, yaml 2.9, TypeScript 7 and Biome 2.6, plus Astro 7 and Starlight 0.43 for the website. The container image now ships Node 26 LTS, Bun 1.5 and uv 0.14. CI and release builds use one Bun version (`.bun-version`), and every GitHub Action is pinned to a commit SHA.
+
 ## 0.7.3
 
 ### Patch Changes
