@@ -33,7 +33,8 @@ export interface ProxyInjection {
 // Without these a restricted session cannot reach the API or sign in at all.
 // https://code.claude.com/docs/en/network-config
 const ANTHROPIC_HOSTS: Record<ResolvedConfig['auth']['type'], string[]> = {
-  'api-key': ['api.anthropic.com'],
+  // The first start does not get past a connectivity check of both.
+  'api-key': ['api.anthropic.com', 'platform.claude.com'],
   oauth: ['api.anthropic.com', 'claude.ai', 'platform.claude.com'],
   // Never refreshed, so no login hosts.
   'oauth-token': ['api.anthropic.com'],

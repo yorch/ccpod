@@ -110,7 +110,7 @@ ccpod doctor --probe --json
 
 First-run setup wizard. Detects the container runtime, then offers two modes:
 
-- **Quick** — asks for auth only; everything else (network, state, SSH, image) uses sensible defaults. Done in ~3 steps.
+- **Quick** — asks for auth and network access; everything else (state, SSH, image) uses sensible defaults.
 - **Full** — walks through all options: auth, config source, network policy, session state, SSH forwarding, and Docker image (official / custom registry / build your own).
 
 ```sh
@@ -118,7 +118,9 @@ ccpod init
 ccpod init --profile team      # create a named profile
 ```
 
-Re-run at any time to add another profile. The generated `profile.yml` is fully annotated — all fields can be edited by hand after setup (or with `ccpod profile edit`).
+The suggested network is [filtered by host name](../../features/network/#what-the-wizard-writes), with a list of common developer hosts. Full mode also offers a filter by address; both offer full access. The SSH agent is off unless you turn it on in full mode. `ccpod profile create <name>` asks the same questions. Both need a terminal.
+
+Re-run at any time to add another profile. Existing profiles do not change. The generated `profile.yml` is fully annotated — all fields can be edited by hand after setup (or with `ccpod profile edit`).
 
 ## `ccpod update`
 
@@ -133,7 +135,7 @@ Checks GitHub releases for the latest version. If permission denied, run with `s
 ## Profile commands
 
 ```sh
-ccpod profile create <name>         # interactive create
+ccpod profile create <name>         # interactive create, same as `ccpod init --profile <name>`
 ccpod profile list [--json]         # show all profiles
 ccpod profile edit <name>           # edit profile.yml in $EDITOR, validated before saving
 ccpod profile update <name>         # force-pull git config (resets sync lock; exits non-zero if the sync fails)

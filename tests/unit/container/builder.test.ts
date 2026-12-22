@@ -303,10 +303,12 @@ describe('buildContainerSpec', () => {
         true,
       ).env.find((e) => e.startsWith('CCPOD_ALLOWED_HOSTS='));
     expect(allowed('api-key')).toBe(
-      'CCPOD_ALLOWED_HOSTS=api.anthropic.com,example.com',
+      'CCPOD_ALLOWED_HOSTS=api.anthropic.com,platform.claude.com,example.com',
     );
     expect(allowed('oauth')).toContain('platform.claude.com');
-    expect(allowed('oauth-token')).toBe(allowed('api-key'));
+    expect(allowed('oauth-token')).toBe(
+      'CCPOD_ALLOWED_HOSTS=api.anthropic.com,example.com',
+    );
     expect(allowed('proxy')).toBe('CCPOD_ALLOWED_HOSTS=example.com');
   });
 
@@ -347,7 +349,7 @@ describe('buildContainerSpec', () => {
       expect(env).toContain('CCPOD_NETWORK_POLICY=restricted');
       expect(env).toContain('CCPOD_NETWORK_FILTER=hostname');
       expect(env).toContain(
-        'CCPOD_ALLOWED_HOSTNAMES=api.anthropic.com,*.example.com',
+        'CCPOD_ALLOWED_HOSTNAMES=api.anthropic.com,platform.claude.com,*.example.com',
       );
       // An image that ignores the filter must not allow the rest by address.
       expect(env).toContain('CCPOD_ALLOWED_HOSTS=db');

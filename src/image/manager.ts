@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { OFFICIAL_IMAGE } from '../constants.ts';
 import { dockerExec, dockerSpawn } from '../runtime/docker.ts';
 
 type DockerExecFn = typeof dockerExec;
@@ -67,11 +68,28 @@ export async function updateImage(
   }
 }
 
-/** An older image would silently filter by address instead. */
-export async function assertHostnameFilterSupport(
+/**
+ * An older image would silently filter by address instead. The official one is
+ * brought up to date: a first run must not fail on a copy cached long ago.
+ */
+export async function ensureHostnameFilterSupport(
   image: string,
-  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+  deps: ImageDeps = defaultDeps,
 ): Promise<void> {
+  if (
+    image === OFFICIAL_IMAGE &&
+    !(await networkFilters(image, deps)).includes('hostname')
+  ) {
+    console.log('The local image is too old for network.filter: hostname.');
+    await updateImage(image, deps);
+  }
+  await assertHostnameFilterSupport(image, deps);
+}
+
+async function networkFilters(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'>,
+): Promise<string[]> {
   const { exitCode, stderr, stdout } = await deps.dockerExec([
     'image',
     'inspect',
@@ -82,10 +100,19 @@ export async function assertHostnameFilterSupport(
   if (exitCode !== 0) {
     throw new Error(`Could not inspect image '${image}': ${stderr}`);
   }
-  if (!stdout.trim().split(',').includes('hostname')) {
+  return stdout.trim().split(',');
+}
+
+export async function assertHostnameFilterSupport(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+): Promise<void> {
+  if (!(await networkFilters(image, deps)).includes('hostname')) {
     throw new Error(
-      `Image '${image}' does not support network.filter: hostname. Update it with 'ccpod run --rebuild'. ` +
-        "If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes).",
+      `Image '${image}' does not support network.filter: hostname, which the profile asks for. Do one of these:\n` +
+        "  - update it: 'ccpod run --rebuild'. If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes)\n" +
+        `  - if it is an image of your own, build it from ${OFFICIAL_IMAGE}\n` +
+        '  - set network.filter: address (weaker) or network.policy: full (no restriction) in the profile.yml',
     );
   }
 }

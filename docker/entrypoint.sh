@@ -279,7 +279,8 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   # container to unrestricted egress.
   fail_closed() {
     echo "ccpod: FATAL: restricted network requested but could not be enforced ($1)." >&2
-    echo "ccpod: refusing to start with unrestricted egress." >&2
+    echo "ccpod: refusing to start with unrestricted egress. Some rootless and VM-based runtimes cannot filter;" >&2
+    echo "ccpod: to run there without restrictions, set 'network.policy: full' in the profile's profile.yml." >&2
     exit 1
   }
 
@@ -468,7 +469,7 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     export HTTP_PROXY="$EGRESS_URL" http_proxy="$EGRESS_URL" \
       HTTPS_PROXY="$EGRESS_URL" https_proxy="$EGRESS_URL" \
       NO_PROXY="$EGRESS_NO_PROXY" no_proxy="$EGRESS_NO_PROXY"
-    echo "ccpod: restricted network active, filtering by host name (allowed: ${CCPOD_ALLOWED_HOSTNAMES:-none}${CCPOD_ALLOWED_HOSTS:+; sidecars: ${CCPOD_ALLOWED_HOSTS}}; refusals: ${EGRESS_LOG})" >&2
+    echo "ccpod: restricted network active, filtering by host name (${CCPOD_ALLOWED_HOSTS:+sidecars: ${CCPOD_ALLOWED_HOSTS}; }refusals: ${EGRESS_LOG})" >&2
   else
     echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
   fi
@@ -584,6 +585,16 @@ save_all_auth() {
   ) 9< /ccpod/credentials
 }
 
+# Tools often only say that a connection failed. Name the hosts, without the
+# telemetry that Claude Code tries to send.
+report_refusals() {
+  [ "${HOSTNAME_FILTER}" = "1" ] || return 0
+  _hosts="$(sed -n 's/^[^ ]* refused: \([^ ]*\) is not in network\.allow$/\1/p' "$EGRESS_LOG" | \
+    sed 's/:443$//; s/:80$//' | grep -v 'datadoghq\.com$' | sort -u | head -n 10 | paste -sd ' ' -)" || true
+  [ -z "${_hosts}" ] || \
+    echo "ccpod: the network filter refused: ${_hosts} (add the ones you trust to network.allow in the profile)" >&2
+}
+
 # Drop to node user. An interactive shell runs in the foreground so bash gets TTY
 # process group control (backgrounding prevents tcsetpgrp and causes immediate
 # exit). Without a TTY the path below is used, because it forwards signals: this
@@ -593,6 +604,7 @@ if [ "${CCPOD_SHELL_MODE}" = "1" ] && [ -t 0 ]; then
   STATUS=0
   HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
   save_all_auth
+  report_refusals
   exit $STATUS
 fi
 
@@ -629,4 +641,5 @@ while :; do
 done
 
 save_all_auth
+report_refusals
 exit $STATUS

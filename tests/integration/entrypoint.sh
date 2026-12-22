@@ -270,6 +270,11 @@ for uid in 1000 64901; do
   [ "$out" = ok ] || fail "hostname filter checks did not finish: $out"
 done
 
+# The refused hosts are named at the end, on stderr only and without repeats.
+err="$(hostname_filter --rm "$IMAGE" sh -c 'for u in https://b.test http://a.test https://b.test https://allowed.test; do curl -ks -m 5 $u; done; exit 3' 2>&1 >/dev/null)" && fail "the exit code was lost"
+echo "$err" | grep -q 'filter refused: a.test b.test (' || fail "refused hosts were not named: $err"
+hostname_filter --rm "$IMAGE" true 2>&1 | grep -q 'filter refused' && fail "named refused hosts without any"
+
 # Without its proxy, everything stays blocked.
 hostname_filter -d --name "$NET-box" "$IMAGE" sleep 60 >/dev/null
 wait_for "$NET-box" 'network active'

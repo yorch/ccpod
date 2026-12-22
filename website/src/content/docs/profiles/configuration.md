@@ -5,6 +5,8 @@ description: "Every field in ccpod's profile.yml with defaults, validation rules
 
 A profile is a YAML file at `~/.ccpod/profiles/<name>/profile.yml`. ccpod validates it with [Zod](https://zod.dev) at load time — invalid files fail fast with a readable error.
 
+The defaults below apply when a field is absent. The setup wizard writes stricter values into new profiles: a [filtered network](../../features/network/#what-the-wizard-writes), no SSH agent, and state per project.
+
 ## Full example
 
 ```yaml
@@ -174,8 +176,8 @@ Things to know in such a session:
 
 | Field | Notes |
 |---|---|
-| `policy` | `full` (bridge with internet) or `restricted` (allow-list only). |
-| `allow` | Hostnames/IPs to allow in restricted mode. |
+| `policy` | `full` (default, bridge with internet) or `restricted` (allow-list only). |
+| `allow` | Hostnames/IPs to allow in restricted mode. The profile's own `services` are allowed without being listed. |
 | `filter` | `address` (default) resolves `allow` at container start and filters by IP address. `hostname` sends HTTP(S) through a filtering proxy and blocks everything else, DNS included. It needs `policy: restricted` and also takes `*.example.com` and `host:port` entries. |
 
 See [Network Policy](../../features/network/).

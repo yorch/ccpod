@@ -32,10 +32,10 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 
 // Mock image manager to avoid real docker calls.
 const ensureImageMock = mock(async () => {});
-const assertHostnameFilterSupportMock = mock(async (_image: string) => {});
+const ensureHostnameFilterSupportMock = mock(async (_image: string) => {});
 mock.module('../../../../src/image/manager.ts', () => ({
-  assertHostnameFilterSupport: assertHostnameFilterSupportMock,
   buildImage: mock(async () => {}),
+  ensureHostnameFilterSupport: ensureHostnameFilterSupportMock,
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
   warnOutdatedImage: mock(async () => {}),
@@ -143,7 +143,7 @@ describe('setupContainer error handling (M7)', () => {
       );
       return setupContainer({ profile: name }, tmpDir);
     };
-    assertHostnameFilterSupportMock.mockImplementation(async (image) => {
+    ensureHostnameFilterSupportMock.mockImplementation(async (image) => {
       throw new Error(`no support in ${image}`);
     });
     try {
@@ -153,7 +153,7 @@ describe('setupContainer error handling (M7)', () => {
       expect(startSidecarsMock).not.toHaveBeenCalled();
       await run('by-address', { policy: 'restricted' });
     } finally {
-      assertHostnameFilterSupportMock.mockImplementation(async () => {});
+      ensureHostnameFilterSupportMock.mockImplementation(async () => {});
     }
   });
 

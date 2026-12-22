@@ -6,6 +6,7 @@ import {
   profileConfigSchema,
 } from '../config/schema.ts';
 import { OFFICIAL_IMAGE } from '../constants.ts';
+import { allowedHostGroup } from './allowed-hosts.ts';
 
 export function yamlQuote(val: string): string {
   // JSON string scalars are valid YAML double-quoted scalars and correctly
@@ -26,6 +27,23 @@ export function writeValidatedProfile(
   }
   writeFileSync(join(profileDir, 'profile.yml'), yaml, 'utf8');
   return yaml;
+}
+
+function allowList(hosts: string[]): string[] {
+  if (hosts.length === 0) {
+    return ['  allow: []'];
+  }
+  const lines = ['  allow:'];
+  let previous: string | undefined;
+  for (const host of hosts) {
+    const group = allowedHostGroup(host);
+    if (group && group !== previous) {
+      lines.push(...`# ${group}`.split('\n').map((line) => `    ${line}`));
+    }
+    previous = group;
+    lines.push(`    - ${yamlQuote(host)}`);
+  }
+  return lines;
 }
 
 export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
@@ -142,7 +160,7 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push('# Network policy applied to the container.');
   s.push('# policy: full — unrestricted outbound access');
   s.push(
-    "# policy: restricted — iptables allow-list; add permitted hosts/CIDRs to 'allow'",
+    "# policy: restricted — only the hosts in 'allow' (plus what Claude itself needs)",
   );
   s.push(
     '# filter: address (default) | hostname — hostname sends all traffic through a filtering',
@@ -150,10 +168,14 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push(
     '#   proxy and closes DNS as a way out; HTTP(S) only (needs policy: restricted)',
   );
+  s.push(
+    '# allow: with filter: hostname also "*.example.com" and "example.com:8443".',
+  );
+  s.push('#   See what was refused: ccpod exec -- cat /run/ccpod/egress.log');
   s.push('network:');
   s.push(`  policy: ${profile.network?.policy ?? 'full'}`);
   s.push(`  filter: ${profile.network?.filter ?? 'address'}`);
-  s.push(`  allow: []`);
+  s.push(...allowList(profile.network?.allow ?? []));
   s.push('');
 
   s.push(
@@ -189,7 +211,10 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
 
   s.push('# SSH configuration.');
   s.push(
-    '# agentForward: forward the host SSH agent socket into the container',
+    '# agentForward: forward the host SSH agent socket into the container.',
+  );
+  s.push(
+    '#   network.filter: hostname blocks SSH; use git over HTTPS with it.',
   );
   s.push('# mountSshDir: bind-mount ~/.ssh (read-only) for direct key access');
   s.push('ssh:');

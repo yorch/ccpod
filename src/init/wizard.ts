@@ -23,6 +23,7 @@ import {
   retireConfigDir,
 } from '../profile/manager.ts';
 import { detectRuntime } from '../runtime/detector.ts';
+import { defaultAllowedHosts } from './allowed-hosts.ts';
 import {
   buildAnnotatedProfileYaml,
   writeValidatedProfile,
@@ -31,6 +32,8 @@ import {
 // The `{{profile_dir}}` placeholder (rather than an absolute path) keeps the
 // profile valid after `profile export` to another machine or a rename.
 const OWN_CONFIG_PATH = '{{profile_dir}}/config';
+const PRIVATE_REPOS_URL =
+  'https://ccpod.brnby.com/features/ssh/#private-repositories-over-https';
 
 interface AuthChoice {
   auth: ProfileConfigInput['auth'];
@@ -258,6 +261,47 @@ async function promptConfigSource(
   return { ref, repo: repo.trim(), source: 'git', sync };
 }
 
+async function promptNetwork(
+  step: string,
+  auth: ProfileConfigInput['auth'],
+  full: boolean,
+): Promise<NonNullable<ProfileConfigInput['network']>> {
+  const choice = await select({
+    choices: [
+      {
+        description:
+          'Hosts that are not listed in profile.yml are blocked, including web pages Claude tries to fetch. You can edit the list.',
+        name: 'Filtered — package registries, GitHub, GitLab and what Claude needs (recommended)',
+        value: 'hostname',
+      },
+      ...(full
+        ? [
+            {
+              description:
+                'The same list, but as IP addresses looked up at the start. Also passes SSH and other protocols, and other sites on the same addresses.',
+              name: 'Restricted by address — for tools that cannot use an HTTP proxy',
+              value: 'address',
+            },
+          ]
+        : []),
+      {
+        description:
+          'Claude, and any code it runs, can send your project and its credentials anywhere.',
+        name: 'Full — every host',
+        value: 'full',
+      },
+    ],
+    message: `${step} Network access`,
+  });
+  return choice === 'hostname' || choice === 'address'
+    ? {
+        allow: defaultAllowedHosts(auth),
+        filter: choice,
+        policy: 'restricted',
+      }
+    : { allow: [], policy: 'full' };
+}
+
 async function promptImage(
   step: string,
 ): Promise<NonNullable<ProfileConfigInput['image']>> {
@@ -343,7 +387,7 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   const mode = await select({
     choices: [
       {
-        name: 'Quick — auth only, sensible defaults for everything else',
+        name: 'Quick — auth and network access, sensible defaults for everything else',
         value: 'quick',
       },
       {
@@ -354,7 +398,7 @@ export async function runWizard(profileName = 'default'): Promise<void> {
     message: 'Setup mode',
   });
 
-  const totalSteps = mode === 'quick' ? 3 : 9;
+  const totalSteps = mode === 'quick' ? 4 : 9;
 
   // Step 1 — runtime detection (auto)
   console.log();
@@ -383,17 +427,18 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   // Quick mode — defaults for everything else
   if (mode === 'quick') {
     console.log();
+    const network = await promptNetwork(`[3/${totalSteps}]`, auth, false);
     console.log(
       chalk.dim(
-        'Your SSH agent will be available in the container, so git can use your\nkeys. To turn that off, set ssh.agentForward: false in the profile.',
+        `     Your SSH keys stay out of the container. For private repositories, use a\n     token: ${PRIVATE_REPOS_URL}\n     or set ssh.agentForward: true${network.filter === 'hostname' ? ' and network.filter: address' : ''} in the profile.`,
       ),
     );
     const written = await writeProfile(profileName, totalSteps, {
       auth,
       config: buildEmptyConfig(),
       image: { use: OFFICIAL_IMAGE },
-      network: { allow: [], policy: 'full' },
-      ssh: { agentForward: true, mountSshDir: false },
+      network,
+      ssh: { agentForward: false, mountSshDir: false },
       state: 'ephemeral',
     });
     if (written) {
@@ -411,13 +456,7 @@ export async function runWizard(profileName = 'default'): Promise<void> {
 
   // Step 4 — network policy
   console.log();
-  const networkPolicy = await select({
-    choices: [
-      { name: 'Full — unrestricted outbound', value: 'full' },
-      { name: 'Restricted — iptables allow-list', value: 'restricted' },
-    ],
-    message: `[4/${totalSteps}] Default network policy`,
-  });
+  const network = await promptNetwork(`[4/${totalSteps}]`, auth, true);
 
   // Step 5 — state persistence
   console.log();
@@ -439,13 +478,24 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   console.log();
   console.log(chalk.dim(`[6/${totalSteps}] SSH configuration`));
   const agentForward = await confirm({
-    default: true,
+    default: false,
     message: '     Forward host SSH agent into container?',
   });
   const mountSshDir = await confirm({
     default: false,
     message: '     Bind-mount ~/.ssh (read-only) for direct key access?',
   });
+  if ((agentForward || mountSshDir) && network.filter === 'hostname') {
+    console.log(
+      chalk.yellow(
+        '     The network filter only passes HTTP(S), so git over SSH will not work.\n     Set network.filter: address in the profile if you need it.',
+      ),
+    );
+  } else if (!agentForward && !mountSshDir) {
+    console.log(
+      chalk.dim(`     Private repositories need a token: ${PRIVATE_REPOS_URL}`),
+    );
+  }
 
   // Step 7 — isolation
   console.log();
@@ -457,13 +507,24 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   // Step 8 — image
   console.log();
   const image = await promptImage(`[8/${totalSteps}]`);
+  if (
+    network.filter === 'hostname' &&
+    !image.dockerfile &&
+    image.use !== OFFICIAL_IMAGE
+  ) {
+    console.log(
+      chalk.dim(
+        `     The network filter needs an image built from ${OFFICIAL_IMAGE}.\n     With another one, set network.filter: address in the profile.`,
+      ),
+    );
+  }
 
   const written = await writeProfile(profileName, totalSteps, {
     auth,
     config,
     image,
     isolation,
-    network: { allow: [], policy: networkPolicy },
+    network,
     ssh: { agentForward, mountSshDir },
     state,
   });

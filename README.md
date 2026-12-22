@@ -41,7 +41,7 @@ The project directory (the one with `.ccpod.yml`, else the current one) is mount
 
 A profile defines the complete Claude environment for a session: Docker image, auth, settings, plugins, CLAUDE.md, SSH config, network policy, and sidecar services.
 
-Profiles live at `~/.ccpod/profiles/<name>/profile.yml`.
+Profiles live at `~/.ccpod/profiles/<name>/profile.yml`. The wizard suggests a network that is limited to package registries, GitHub, GitLab and what Claude needs, and keeps your SSH agent out of the container; both can be changed in the profile. Fields left out use the defaults shown below.
 
 ### Profile config (`~/.ccpod/profiles/<name>/profile.yml`)
 
@@ -71,13 +71,13 @@ auth:
 state: ephemeral             # "ephemeral" (default) | "persistent"
 
 ssh:
-  agentForward: true         # forward SSH_AUTH_SOCK
+  agentForward: true         # forward SSH_AUTH_SOCK (new profiles: false)
   mountSshDir: false         # mount ~/.ssh read-only
 
 network:
-  policy: full               # "full" (default) | "restricted"
+  policy: full               # "full" (default) | "restricted" (new profiles)
   allow: []                  # domains/IPs to allow in restricted mode
-  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only)
+  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only; new profiles)
 
 ports:
   list:

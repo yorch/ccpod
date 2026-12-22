@@ -32,3 +32,14 @@ export function validateProfileArg(name: string | undefined): void {
     );
   }
 }
+
+/** The wizard's prompts would wait forever for input that cannot come. */
+export function requireTerminal(): void {
+  if (!process.stdin.isTTY) {
+    exitWithError(
+      new Error(
+        'The setup wizard needs a terminal. Without one, write ~/.ccpod/profiles/<name>/profile.yml yourself or use: ccpod profile install <source> --yes',
+      ),
+    );
+  }
+}

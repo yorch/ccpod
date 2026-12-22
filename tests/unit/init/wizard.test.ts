@@ -7,6 +7,7 @@ import {
   type ProfileConfigInput,
   profileConfigSchema,
 } from '../../../src/config/schema.ts';
+import { defaultAllowedHosts } from '../../../src/init/allowed-hosts.ts';
 import {
   buildAnnotatedProfileYaml,
   writeValidatedProfile,
@@ -215,6 +216,28 @@ describe('buildAnnotatedProfileYaml()', () => {
     };
     const yaml = buildAnnotatedProfileYaml(profile);
     expect(yaml).toContain('policy: restricted');
+  });
+
+  it('writes the allow-list, with comments and in order', () => {
+    const allow = [
+      ...defaultAllowedHosts({ type: 'proxy' }),
+      '*.example.com',
+      '[2001:db8::1]:8443',
+      '10.0.0.0/8',
+    ];
+    const network = {
+      allow,
+      filter: 'hostname',
+      policy: 'restricted',
+    } as const;
+    const yaml = buildAnnotatedProfileYaml({ ...baseProfile, network });
+    expect(profileConfigSchema.parse(yamlParse(yaml)).network).toEqual({
+      ...network,
+      allow,
+    });
+    expect(yaml).toContain('    # Python: pip, uv\n    - "pypi.org"\n');
+    // Wildcards mean nothing to `filter: address`.
+    expect(defaultAllowedHosts(undefined).join()).not.toContain('*');
   });
 
   it('renders persistent state', () => {

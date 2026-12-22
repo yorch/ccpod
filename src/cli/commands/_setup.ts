@@ -29,7 +29,7 @@ import {
 } from '../../container/sidecars.ts';
 import { computeLocalImageTag } from '../../image/hash.ts';
 import {
-  assertHostnameFilterSupport,
+  ensureHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
   warnOutdatedImage,
@@ -213,11 +213,18 @@ export async function setupContainer(
 
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
+  if (partial.network.filter === 'hostname') {
+    await ensureHostnameFilterSupport(image);
+  }
   if (image === OFFICIAL_IMAGE) {
     await warnOutdatedImage(image);
   }
-  if (partial.network.filter === 'hostname') {
-    await assertHostnameFilterSupport(image);
+  if (partial.network.policy === 'restricted') {
+    console.log(
+      chalk.dim(
+        `Network: only the hosts in network.allow are reachable (${join(profileDir, 'profile.yml')}).`,
+      ),
+    );
   }
   // Only now, as Docker is known to answer.
   if (

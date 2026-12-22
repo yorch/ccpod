@@ -7,7 +7,7 @@ Claude Code uses the [Model Context Protocol](https://modelcontextprotocol.io) t
 
 ## How it works
 
-If the project root contains a `.mcp.json` and the profile has `ports.autoDetectMcp: true` (default), ccpod parses the file at startup, takes every HTTP/SSE entry whose URL is on `localhost`, and publishes its port on the host's `127.0.0.1`. Servers on other hosts need no published port.
+If the project root contains a `.mcp.json` and the profile has `ports.autoDetectMcp: true` (default), ccpod parses the file at startup, takes every HTTP/SSE entry whose URL is on `localhost`, and publishes its port on the host's `127.0.0.1`. Servers on other hosts need no published port, but under a [restricted network](../network/) their host must be in `network.allow`.
 
 ```json
 // .mcp.json

@@ -10,10 +10,12 @@ import {
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { OFFICIAL_IMAGE } from '../../../src/constants.ts';
 import type { ImageDeps } from '../../../src/image/manager.ts';
 import {
   assertHostnameFilterSupport,
   buildImage,
+  ensureHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
   updateImage,
@@ -251,6 +253,38 @@ describe('assertHostnameFilterSupport', () => {
     expect(dockerfile).toContain(
       'LABEL ccpod.network-filters="address,hostname"',
     );
+  });
+});
+
+describe('ensureHostnameFilterSupport', () => {
+  const run = async (image: string, labels: string[], pull = 0) => {
+    const deps = makeDeps(undefined, pull);
+    deps.execMock.mockImplementation(async () => ({
+      exitCode: 0,
+      stderr: '',
+      stdout: (labels.length > 1 ? labels.shift() : labels[0]) ?? '',
+    }));
+    await ensureHostnameFilterSupport(image, deps.deps);
+    return deps.spawnMock.mock.calls.length;
+  };
+
+  it('updates an old copy of the official image, and only that', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const current = 'address,hostname';
+    try {
+      expect(await run(OFFICIAL_IMAGE, [current])).toBe(0);
+      expect(await run(OFFICIAL_IMAGE, ['', current])).toBe(1);
+      await expect(run(OFFICIAL_IMAGE, [''], 1)).rejects.toThrow(
+        'does not support',
+      );
+      await expect(run('mine', ['', current])).rejects.toThrow(
+        `build it from ${OFFICIAL_IMAGE}`,
+      );
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
 

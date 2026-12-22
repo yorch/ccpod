@@ -11,7 +11,7 @@ If you already have a working Claude Code setup in `~/.claude/`, you do not need
 ccpod init
 ```
 
-The wizard detects your container runtime, offers your existing auth (host OAuth, `ANTHROPIC_API_KEY`, or another profile), and creates a `default` profile at `~/.ccpod/profiles/default/profile.yml`.
+The wizard detects your container runtime, offers your existing auth (host OAuth, `ANTHROPIC_API_KEY`, or another profile), asks what the container may reach on the network, and creates a `default` profile at `~/.ccpod/profiles/default/profile.yml`.
 
 ## 2. Copy only the configuration into a new directory
 

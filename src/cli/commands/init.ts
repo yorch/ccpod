@@ -1,6 +1,6 @@
 import { defineCommand } from 'citty';
 import { runWizard } from '../../init/wizard.ts';
-import { validateProfileArg } from '../validate.ts';
+import { requireTerminal, validateProfileArg } from '../validate.ts';
 
 export default defineCommand({
   args: {
@@ -16,6 +16,7 @@ export default defineCommand({
   },
   async run({ args }) {
     validateProfileArg(args.profile);
+    requireTerminal();
     await runWizard(args.profile ?? 'default');
   },
 });
