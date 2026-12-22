@@ -218,6 +218,7 @@ export function mergeConfigs(
     env: {},
     image: profile.image.dockerfile ? 'build' : profile.image.use,
     network: profile.network,
+    pluginIsolation: profile.pluginIsolation,
     plugins: profile.plugins,
     profileName: profile.name,
     ssh: profile.ssh,

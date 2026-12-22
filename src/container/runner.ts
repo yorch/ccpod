@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { OWNED_CID_DIR_PREFIX } from '../constants.ts';
+import { ensureVolume } from '../plugins/volume.ts';
 import { getCcpodHome } from '../profile/manager.ts';
 import {
   dockerExec,
@@ -127,6 +128,9 @@ export async function runContainer(
   throwIfAborted(signal);
   if (spec.proxyAuth || (signal !== undefined && !spec.tty)) {
     return runOwnedContainer(spec, deps, signal);
+  }
+  if (spec.pluginsVolume) {
+    await ensureVolume(spec.pluginsVolume, deps.dockerExec);
   }
   if (Object.keys(spec.portBindings).length === 0) {
     return deps.dockerSpawn(buildRunArgs(spec), spec.secretEnv);
@@ -307,6 +311,10 @@ async function runOwnedContainer(
   signal?: AbortSignal,
 ): Promise<number> {
   throwIfAborted(signal);
+  if (spec.pluginsVolume) {
+    await ensureVolume(spec.pluginsVolume, deps.dockerExec);
+    throwIfAborted(signal);
+  }
   // `--cidfile` publishes the container ID before this call can return, so a
   // forced exit during create still knows what to remove.
   const cidDir = mkdtempSync(

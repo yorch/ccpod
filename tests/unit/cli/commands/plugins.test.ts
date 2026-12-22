@@ -7,7 +7,13 @@ import {
   mock,
   spyOn,
 } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,9 +39,24 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 const { default: list } = await import(
   '../../../../src/cli/commands/plugins/list.ts'
 );
+const { default: profileDelete } = await import(
+  '../../../../src/cli/commands/profile/delete.ts'
+);
+const { claimPluginsNotice, projectVolumeName } = await import(
+  '../../../../src/plugins/profile-volumes.ts'
+);
 const { default: update } = await import(
   '../../../../src/cli/commands/plugins/update.ts'
 );
+
+const VOLUME = projectVolumeName(
+  'work',
+  { pluginIsolation: 'per-project' },
+  process.cwd(),
+);
+const OTHER = 'ccpod-plugins-work.0123456789abcdef';
+// `work-2` must never be taken for a project of `work`.
+const ALL = `ccpod-plugins-work\n${VOLUME}\n${OTHER}\nccpod-plugins-work-2\nccpod-plugins-work-2.0123456789abcdef\n`;
 
 let home: string;
 let out: string[] = [];
@@ -87,14 +108,44 @@ const removals = () =>
   dockerExecMock.mock.calls.filter((c) => c[0]?.[1] === 'rm');
 
 describe('ccpod plugins list', () => {
-  it('lists the entries of the profile volume, hiding dot files', async () => {
+  it('lists the entries of the project volume, hiding dot files', async () => {
     results.run = ok('.cache\nfoo\nbar');
     await runList({ json: true });
     expect(JSON.parse(out.join('\n'))).toEqual({
       plugins: ['foo', 'bar'],
       profile: 'work',
-      volume: 'ccpod-plugins-work',
+      volume: VOLUME,
     });
+  });
+
+  it('uses the shared volume with pluginIsolation: per-profile', async () => {
+    writeFileSync(
+      join(home, 'profiles', 'work', 'profile.yml'),
+      'name: work\nconfig:\n  source: local\npluginIsolation: per-profile\n',
+    );
+    await runList({ json: true });
+    expect(JSON.parse(out.join('\n')).volume).toBe('ccpod-plugins-work');
+  });
+
+  it('lists every volume of the profile with --all', async () => {
+    results['volume ls'] = ok(ALL);
+    results['volume inspect'] = ok(
+      JSON.stringify([
+        { Labels: { 'ccpod.workdir': '/some, where' }, Name: OTHER },
+      ]),
+    );
+    results.run = ok('foo');
+    await runList({ all: true, json: true });
+    expect(JSON.parse(out.join('\n')).volumes).toEqual([
+      {
+        inUse: false,
+        plugins: ['foo'],
+        project: null,
+        volume: 'ccpod-plugins-work',
+      },
+      { inUse: true, plugins: ['foo'], project: null, volume: VOLUME },
+      { inUse: true, plugins: ['foo'], project: '/some, where', volume: OTHER },
+    ]);
   });
 
   it('does not start a container for a volume that does not exist', async () => {
@@ -128,10 +179,18 @@ describe('ccpod plugins update', () => {
     expect(removals()).toEqual([]);
   });
 
-  it('removes the profile volume with --reset', async () => {
+  it('removes the project volume with --reset', async () => {
     await runUpdate({ reset: true });
-    expect(removals().map((c) => c[0])).toEqual([
-      ['volume', 'rm', 'ccpod-plugins-work'],
+    expect(removals().map((c) => c[0])).toEqual([['volume', 'rm', VOLUME]]);
+  });
+
+  it('removes every volume of the profile with --reset --all', async () => {
+    results['volume ls'] = ok(ALL);
+    await runUpdate({ all: true, reset: true });
+    expect(removals().map((c) => c[0]?.[2])).toEqual([
+      'ccpod-plugins-work',
+      VOLUME,
+      OTHER,
     ]);
   });
 
@@ -146,6 +205,43 @@ describe('ccpod plugins update', () => {
     await expect(runUpdate({ reset: true })).rejects.toThrow(/Cannot connect/);
 
     results = { 'volume rm': failed('volume is in use') };
-    await expect(runUpdate({ reset: true })).rejects.toThrow(/in use/);
+    await expect(runUpdate({ reset: true })).rejects.toThrow('exit 1');
+  });
+});
+
+describe('ccpod profile delete', () => {
+  it('removes all plugins volumes of that profile only', async () => {
+    results['volume ls'] = ok(ALL);
+    await profileDelete.run?.({
+      args: { force: true, name: 'work' },
+      rawArgs: [],
+    } as never);
+    expect(removals().map((c) => c[0]?.[2])).toEqual([
+      'ccpod-plugins-work',
+      VOLUME,
+      OTHER,
+    ]);
+  });
+});
+
+describe('claimPluginsNotice', () => {
+  const perProject = { pluginIsolation: 'per-project' } as const;
+
+  it('is true once when there is an old shared volume', async () => {
+    expect(
+      await claimPluginsNotice('work', { pluginIsolation: 'per-profile' }),
+    ).toBe(false);
+    expect(await claimPluginsNotice('work', perProject)).toBe(true);
+    expect(await claimPluginsNotice('work', perProject)).toBe(false);
+  });
+
+  it('asks Docker once when there is none', async () => {
+    results['volume inspect'] = missing;
+    expect(await claimPluginsNotice('work', perProject)).toBe(false);
+    expect(await claimPluginsNotice('work', perProject)).toBe(false);
+    expect(dockerExecMock).toHaveBeenCalledTimes(1);
+    expect(readdirSync(join(home, 'profiles', 'work'))).toContain(
+      '.ccpod-plugins-notice',
+    );
   });
 });

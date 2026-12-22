@@ -36,6 +36,7 @@ import {
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
 import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
+import { claimPluginsNotice } from '../../plugins/profile-volumes.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
 import {
   getCredentialsDir,
@@ -217,6 +218,17 @@ export async function setupContainer(
   }
   if (partial.network.filter === 'hostname') {
     await assertHostnameFilterSupport(image);
+  }
+  // Only now, as Docker is known to answer.
+  if (
+    process.stderr.isTTY &&
+    (await claimPluginsNotice(profileName, profile))
+  ) {
+    console.error(
+      chalk.yellow(
+        `Note: each project now has its own installed plugins. Those under 'plugins:' in profile '${profileName}' are installed again by themselves; add the ones you installed by hand there, or install them again in the projects that need them. (Shown once.)`,
+      ),
+    );
   }
 
   const gitMount = resolveGitMount(

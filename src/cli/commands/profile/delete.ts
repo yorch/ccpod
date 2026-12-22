@@ -2,11 +2,8 @@ import { confirm } from '@inquirer/prompts';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { isActiveState, listCcpodContainers } from '../../../container/list.ts';
-import {
-  pluginsVolumeName,
-  removeVolume,
-  volumeExists,
-} from '../../../plugins/volume.ts';
+import { listPluginsVolumes } from '../../../plugins/profile-volumes.ts';
+import { removeVolume } from '../../../plugins/volume.ts';
 import { deleteProfile, profileExists } from '../../../profile/manager.ts';
 import {
   exitWithError,
@@ -78,18 +75,24 @@ export default defineCommand({
     deleteProfile(args.name);
     console.log(`Profile ${chalk.cyan(args.name)} deleted.`);
 
-    // The plugins volume is per profile; leave nothing behind (best effort —
-    // `ccpod prune` also cleans unreferenced ones).
-    const volName = pluginsVolumeName(args.name);
-    try {
-      if (await volumeExists(volName)) {
-        await removeVolume(volName);
-        console.log(chalk.dim(`Removed plugins volume ${volName}.`));
+    // Leave nothing behind (best effort: `ccpod prune` removes what is left).
+    let failed = false;
+    const volumes = await listPluginsVolumes(args.name).catch(() => {
+      failed = true;
+      return [];
+    });
+    for (const { name } of volumes) {
+      try {
+        await removeVolume(name);
+        console.log(chalk.dim(`Removed plugins volume ${name}.`));
+      } catch {
+        failed = true;
       }
-    } catch {
+    }
+    if (failed) {
       console.log(
         chalk.dim(
-          `Could not remove plugins volume ${volName}; run 'ccpod prune'.`,
+          "Could not remove all plugins volumes of the profile; run 'ccpod prune'.",
         ),
       );
     }

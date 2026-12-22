@@ -75,6 +75,7 @@ export interface ProfileConfig {
     tokenFile?: string;
   };
   permissions?: PermissionsPreset;
+  pluginIsolation: 'per-profile' | 'per-project';
   plugins: string[];
   state: StateMode;
   ssh: {
@@ -130,6 +131,7 @@ export interface ResolvedConfig {
   env: Record<string, string>;
   git?: { binds: string[]; env: string[] };
   init: string[];
+  pluginIsolation: 'per-profile' | 'per-project';
   plugins: string[];
   mergedConfigDir: string;
   claudeArgs: string[];
@@ -155,7 +157,7 @@ ${TMPDIR}/ccpod-u<uid>/ccpod-<hash>/ ──ro──►   /ccpod/config/      ─
 ~/.ccpod/credentials/<p>/  ──rw──►   /ccpod/credentials/ ──►  *.json auth files
                                                           (overlays config)
 
-ccpod-plugins-<p>   (volume) ► /ccpod/plugins/     ──►  plugins/  ← symlink
+ccpod-plugins-<p>.<hash> (v) ► /ccpod/plugins/     ──►  plugins/  ← symlink
 ~/.ccpod/state/<p>/ (bind rw)► /ccpod/state/       ──►  projects/ ← symlink
                                                           todos/    ← symlink
                                                           statsig/  ← symlink
@@ -281,7 +283,7 @@ Over time, stopped containers, orphaned networks, and unreferenced plugin volume
 
 - **Stopped containers** — any ccpod-labeled container that is not `running`, `paused`, or `restarting` is removed. Use `--profile` to restrict to one profile.
 - **Orphaned networks** — `ccpod-net-*` networks with no attached endpoints are removed.
-- **Unreferenced plugin volumes** — `ccpod-plugins-<profile>` volumes that no container references and whose profile no longer exists on disk are removed. With `--profile`, the profile-exists check is skipped (the caller explicitly wants that profile's volume). Volume removal prompts for confirmation unless `--force` is given.
+- **Unreferenced plugin volumes** — plugins volumes that no container references are removed if their profile no longer exists on disk, or if the project path in their `ccpod.workdir` label no longer exists (its parent must exist and be readable, as for state dirs). A per-project volume without that label is kept, and so is a shared volume of a profile that has moved to `per-project`: it may hold plugins installed by hand, so prune only names it. `--profile` narrows the list and changes none of these rules. Volume removal prompts for confirmation unless `--force` is given.
 - **Orphaned per-project state dirs** — `~/.ccpod/state/<profile>/<projectHash>/` directories whose `.ccpod-project` marker names a project path that no longer exists are removed (container existence is not evidence; dirs without a marker are never auto-deleted). Only applies to `stateIsolation: per-project` profiles. State dir removal prompts for confirmation unless `--force` is given.
 
 `--dry-run` lists what would be removed without executing any `docker rm`/`network rm`/`volume rm`/`rm`. The `--profile` flag is validated with `PROFILE_NAME_REGEX` before any Docker command is constructed.
@@ -293,6 +295,10 @@ By default, persistent state is shared across all projects using the same profil
 When `stateIsolation: per-project` is set, each project gets its own state directory at `~/.ccpod/state/<profile>/<projectHash>/`, where `<projectHash>` is the first 16 hex chars of SHA-256 over the canonical project path (same hash used for container names and network names). This prevents cross-project state leakage — conversation history, todos, and project metadata from one project are not visible to another project using the same profile.
 
 `ccpod state clear` clears the current project's state by default; `--all` clears all state for the profile. `ccpod prune` cleans orphaned per-project state dirs — those whose recorded project path (`.ccpod-project` marker) no longer exists; dirs without a marker are kept.
+
+### Plugin isolation (`pluginIsolation`)
+
+Container code can write to the plugins volume, and Claude runs what is in it (plugin hooks) with the session's login. So each project has its own volume by default, `ccpod-plugins-<profile>.<projectHash>`; `per-profile` shares `ccpod-plugins-<profile>`. The separator is a dot because a profile name cannot contain one: no profile's shared volume can be mistaken for a project of another profile, and `ccpod prune` of an older ccpod does not recognize (and remove) the new volumes. ccpod creates the volume before the container, because `docker run` would create it without labels; parallel sessions may do so at the same time. All sessions and one-off containers of a project use the same volume. A project volume is never filled from the shared one, which may have been altered; ccpod says once per profile that plugins installed by hand need to be installed again.
 
 ### Profile name validation
 
@@ -334,7 +340,7 @@ ccpod run [-- claude-args]
 │
 ├─ 5. Ensure volumes
 │     credentials dir: mkdir -p ~/.ccpod/credentials/<profile>/
-│     plugins volume:  docker volume create ccpod-plugins-<profile> (idempotent)
+│     plugins volume:  docker volume create ccpod-plugins-<profile>.<hash> (right before the container)
 │     state dir:       mkdir -p ~/.ccpod/state/<profile>/    (if persistent)
 │                      OR: --tmpfs /ccpod/state              (if ephemeral)
 │

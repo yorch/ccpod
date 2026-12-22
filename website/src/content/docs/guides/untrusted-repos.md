@@ -86,6 +86,8 @@ stateIsolation: per-project
 
 See [State Persistence](../../features/state/).
 
+Installed plugins are separate for each project by default. Leave `pluginIsolation` at `per-project`: with `per-profile`, a repo could alter a plugin that Claude later runs in another project, with that project's files and login.
+
 ## 5. Use a dedicated API key
 
 The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all.

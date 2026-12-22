@@ -161,6 +161,13 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   );
   s.push('# Example: ["mcp-server-brave-search", "mcp-server-filesystem"]');
   s.push(`plugins: []`);
+  s.push(
+    '# per-project: each project has its own installed plugins. per-profile: all projects',
+  );
+  s.push(
+    '# share them, so code in one project can alter a plugin that runs in the next.',
+  );
+  s.push(`pluginIsolation: ${profile.pluginIsolation ?? 'per-project'}`);
   s.push('');
 
   s.push('# Port mappings and MCP server discovery.');

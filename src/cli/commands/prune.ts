@@ -1,13 +1,20 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { NETWORK_PREFIX, PLUGINS_VOLUME_PREFIX } from '../../constants.ts';
+import { loadProfileConfig } from '../../config/loader.ts';
+import { NETWORK_PREFIX } from '../../constants.ts';
 import { LABEL_PROFILE, LABEL_PROJECT } from '../../container/builder.ts';
 import { isActiveState, listCcpodContainers } from '../../container/list.ts';
+import {
+  listPluginsVolumes,
+  type PluginsVolume,
+} from '../../plugins/profile-volumes.ts';
 import { removeVolume } from '../../plugins/volume.ts';
 import {
   getCcpodHome,
+  getProfileDir,
+  isProjectGone,
   PROJECT_MARKER_FILE,
   profileExists,
 } from '../../profile/manager.ts';
@@ -17,9 +24,6 @@ import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { validateProfileArg } from '../validate.ts';
 
-const VOLUME_NAME_RE = new RegExp(
-  `^${PLUGINS_VOLUME_PREFIX}([a-zA-Z0-9_-]{1,64})$`,
-);
 const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 async function listOrphanedNetworks(): Promise<string[]> {
@@ -73,37 +77,36 @@ async function listOrphanedNetworks(): Promise<string[]> {
   return orphaned;
 }
 
-async function listOrphanedVolumes(
+interface VolumeScan {
+  // Shared volumes that an existing profile no longer uses. They may hold
+  // plugins the user installed by hand, so they are reported, never deleted.
+  kept: PluginsVolume[];
+  orphaned: PluginsVolume[];
+}
+
+async function scanVolumes(
   ignored: Set<string>,
   profile?: string,
-): Promise<{ name: string; profile: string }[]> {
-  const { exitCode, stdout, stderr } = await dockerExec([
-    'volume',
-    'ls',
-    '--filter',
-    `name=${PLUGINS_VOLUME_PREFIX}`,
-    '--format',
-    '{{.Name}}',
-  ]);
-  if (exitCode !== 0) {
-    console.warn(`Warning: docker volume ls failed: ${stderr}`);
-    return [];
+): Promise<VolumeScan> {
+  const result: VolumeScan = { kept: [], orphaned: [] };
+  let volumes: PluginsVolume[];
+  try {
+    volumes = await listPluginsVolumes(profile);
+  } catch (err) {
+    console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    return result;
   }
-  const names = stdout
-    .split('\n')
-    .map((s) => s.trim())
-    .filter((n) => n.startsWith(PLUGINS_VOLUME_PREFIX));
-
-  const orphaned: { name: string; profile: string }[] = [];
-  for (const volName of names) {
-    // Strict parse: only accept volumes with a valid profile name suffix.
-    // Prevents path traversal from crafted volume names (e.g. ccpod-plugins-..).
-    const match = volName.match(VOLUME_NAME_RE);
-    if (!match?.[1]) {
-      continue;
-    }
-    const prof = match[1];
-    if (profile && prof !== profile) {
+  for (const volume of volumes) {
+    // Only a volume whose profile or project is gone from disk is orphaned. Not
+    // even --profile overrides this: step 1 of prune removes that profile's
+    // stopped containers, which would make a volume it needs look unreferenced.
+    if (
+      profileExists(volume.profile) &&
+      !(volume.projectPath && isProjectGone(volume.projectPath))
+    ) {
+      if (!volume.projectHash && !usesSharedVolume(volume.profile)) {
+        result.kept.push(volume);
+      }
       continue;
     }
     // Check if ANY container references this volume (not just ccpod-labeled
@@ -112,26 +115,36 @@ async function listOrphanedVolumes(
       exitCode: refCode,
       stdout: refs,
       stderr: refErr,
-    } = await dockerExec(['ps', '-a', '-q', '--filter', `volume=${volName}`]);
+    } = await dockerExec([
+      'ps',
+      '-a',
+      '-q',
+      '--filter',
+      `volume=${volume.name}`,
+    ]);
     if (refCode !== 0) {
       // Can't determine if the volume is in use — skip it to avoid accidental removal.
       console.warn(
-        `Warning: could not check volume references for ${volName}: ${refErr}`,
+        `Warning: could not check volume references for ${volume.name}: ${refErr}`,
       );
       continue;
     }
     if (refs.split(/\s+/).some((id) => id !== '' && !ignored.has(id))) {
       continue;
     }
-    // Only a volume whose profile is gone from disk is orphaned. Not even
-    // --profile overrides this: step 1 of prune removes that profile's stopped
-    // containers, which would make a live profile's volume look unreferenced.
-    if (profileExists(prof)) {
-      continue;
-    }
-    orphaned.push({ name: volName, profile: prof });
+    result.orphaned.push(volume);
   }
-  return orphaned;
+  return result;
+}
+
+function usesSharedVolume(profileName: string): boolean {
+  try {
+    const profile = loadProfileConfig(getProfileDir(profileName));
+    return profile.pluginIsolation === 'per-profile';
+  } catch {
+    // An invalid profile.yml says nothing about it.
+    return true;
+  }
 }
 
 interface OrphanedStateDir {
@@ -202,13 +215,7 @@ async function scanStateDirs(
         result.unknown++;
         continue;
       }
-      // Missing path counts only when its parent exists: a project on an
-      // unmounted external/network volume must not look deleted.
-      if (
-        projectPath === '' ||
-        existsSync(projectPath) ||
-        !existsSync(dirname(projectPath))
-      ) {
+      if (!isProjectGone(projectPath)) {
         continue;
       }
       result.orphaned.push({
@@ -333,7 +340,17 @@ export default defineCommand({
     }
 
     // --- Unreferenced plugin volumes ---
-    const volumes = await listOrphanedVolumes(ignored, args.profile);
+    const { kept, orphaned: volumes } = await scanVolumes(
+      ignored,
+      args.profile,
+    );
+    for (const { name, profile } of kept) {
+      console.log(
+        chalk.dim(
+          `Kept ${name}: the shared plugins of profile '${profile}', which now has them per project. To remove it: docker volume rm ${name}`,
+        ),
+      );
+    }
     let volumeConfirmed = true;
     if (volumes.length > 0) {
       console.log(
@@ -343,7 +360,7 @@ export default defineCommand({
         const { confirm } = await import('@inquirer/prompts');
         const ok = await confirm({
           default: false,
-          message: `Remove ${volumes.length} plugin volume(s)? Plugin installs will be recreated on next run.`,
+          message: `Remove ${volumes.length} plugin volume(s)? Their profile or project no longer exists.`,
         });
         if (!ok) {
           console.log(chalk.dim('Skipped volumes.'));
@@ -351,10 +368,11 @@ export default defineCommand({
         volumeConfirmed = ok;
       }
       for (const v of volumeConfirmed ? volumes : []) {
+        const label = v.projectPath ? `${v.name} (${v.projectPath})` : v.name;
         if (dryRun) {
-          console.log(`  ${chalk.dim(action)} ${chalk.cyan(v.name)}`);
+          console.log(`  ${chalk.dim(action)} ${chalk.cyan(label)}`);
         } else {
-          process.stdout.write(`  Removing ${chalk.cyan(v.name)}... `);
+          process.stdout.write(`  Removing ${chalk.cyan(label)}... `);
           try {
             await removeVolume(v.name);
             console.log(chalk.green('done'));

@@ -161,12 +161,12 @@ ccpod profile create <name>
 ccpod profile list [--json]
 ccpod profile edit <name>        Edit profile.yml in $EDITOR (validated before saving)
 ccpod profile update <name>      Force-pull git-based config
-ccpod profile delete <name>      Remove config, credentials, state and plugins volume
+ccpod profile delete <name>      Remove config, credentials, state and plugins volumes
 ccpod profile install <source>   Install a profile from URL, git repo, or base64 blob
 ccpod profile export <name>      Print a portable base64-encoded profile blob
 
-ccpod plugins list [--profile <name>]
-ccpod plugins update [--profile <name>] [--reset]   Update installed plugins; --reset removes them all (reinstalled next run)
+ccpod plugins list [--profile <name>] [--all]       Plugins of this project; --all: of every project
+ccpod plugins update [--profile <name>] [--reset] [--all]   Update installed plugins; --reset removes them all (reinstalled next run)
 
 ccpod image init [--profile <name>]       Download Dockerfile for local customization
 ccpod image init --from <url>             Use a custom Dockerfile URL
@@ -225,7 +225,8 @@ Reset: `ccpod state clear [--profile <name>]` — deletes `~/.ccpod/state/<profi
       .ccpod-project        # marker holding the project path (used by prune)
 
 Docker named volumes (managed by ccpod):
-  ccpod-plugins-<profile>   # installed Claude plugins
+  ccpod-plugins-<profile>.<projectHash>   # installed Claude plugins, per project
+  ccpod-plugins-<profile>                 # shared, with pluginIsolation: per-profile
 ```
 
 ---

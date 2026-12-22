@@ -546,4 +546,99 @@ describe('ccpod prune', () => {
       logSpy.mockRestore();
     }
   });
+
+  describe('plugins volumes', () => {
+    const HASH_A = 'aaaaaaaaaaaaaaaa';
+    const HASH_B = 'bbbbbbbbbbbbbbbb';
+
+    function writeProfile(name: string, extra = '') {
+      const dir = join(testDir, 'profiles', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'profile.yml'),
+        `name: ${name}\nconfig:\n  source: local\n${extra}`,
+      );
+    }
+
+    // name -> project path label (null: volume without labels)
+    async function prune(
+      volumes: Record<string, string | null>,
+      args: Record<string, unknown> = {},
+    ) {
+      dockerExecMock.mockImplementation(async (argv: string[]) => {
+        const command = `${argv[0]} ${argv[1]}`;
+        const stdout =
+          command === 'volume ls'
+            ? Object.keys(volumes).join('\n')
+            : command === 'volume inspect'
+              ? JSON.stringify(
+                  argv.slice(2).map((name) => ({
+                    Labels: volumes[name]
+                      ? { 'ccpod.workdir': volumes[name] }
+                      : null,
+                    Name: name,
+                  })),
+                )
+              : '';
+        return { exitCode: 0, stderr: '', stdout };
+      });
+      const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await pruneCommand.run?.({
+          args: { 'dry-run': false, force: true, profile: undefined, ...args },
+          rawArgs: [],
+        } as never);
+        return {
+          output: logSpy.mock.calls.map((c) => String(c[0])).join('\n'),
+          removed: dockerExecMock.mock.calls
+            .filter(([argv]) => argv[0] === 'volume' && argv[1] === 'rm')
+            .map(([argv]) => argv[2]),
+        };
+      } finally {
+        logSpy.mockRestore();
+        dockerExecMock.mockImplementation(
+          async () =>
+            execResults.shift() ?? { exitCode: 0, stderr: '', stdout: '' },
+        );
+      }
+    }
+
+    it('removes those of deleted projects and profiles only', async () => {
+      writeProfile('work');
+      const here = join(testDir, 'project');
+      mkdirSync(here);
+      const volumes = {
+        // Same characters as a project of `work`, but a profile of its own.
+        [`ccpod-plugins-work-${HASH_A}`]: null,
+        'ccpod-plugins-work': null,
+        [`ccpod-plugins-gone.${HASH_A}`]: here,
+        [`ccpod-plugins-work.${HASH_A}`]: here,
+        [`ccpod-plugins-work.${HASH_B}`]: join(testDir, 'deleted'),
+        'ccpod-plugins-work.cccccccccccccccc': '/unmounted-drive/project',
+        'ccpod-plugins-work.dddddddddddddddd': null,
+      };
+      const { output, removed } = await prune(volumes);
+      expect(removed.sort()).toEqual(
+        [
+          `ccpod-plugins-gone.${HASH_A}`,
+          `ccpod-plugins-work-${HASH_A}`,
+          `ccpod-plugins-work.${HASH_B}`,
+        ].sort(),
+      );
+      expect(output).toContain('Kept ccpod-plugins-work: the shared plugins');
+
+      dockerExecMock.mockClear();
+      const scoped = await prune(volumes, { 'dry-run': true, profile: 'work' });
+      expect(scoped.removed).toEqual([]);
+      expect(scoped.output).toContain('1 unreferenced plugin volume(s)');
+      expect(scoped.output).toContain(join(testDir, 'deleted'));
+    });
+
+    it('says nothing about a shared volume that the profile uses', async () => {
+      writeProfile('work', 'pluginIsolation: per-profile\n');
+      const { output, removed } = await prune({ 'ccpod-plugins-work': null });
+      expect(removed).toEqual([]);
+      expect(output).not.toContain('Kept');
+    });
+  });
 });

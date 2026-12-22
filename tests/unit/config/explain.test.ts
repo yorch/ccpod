@@ -93,6 +93,7 @@ describe('config explain', () => {
         isolation: 'profile',
         network: 'profile (project values ignored)',
         permissions: 'profile',
+        pluginIsolation: 'profile',
         plugins: 'profile',
         ports: 'profile',
         profile: 'selected profile directory',

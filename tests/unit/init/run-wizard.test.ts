@@ -62,6 +62,7 @@ describe('runWizard', () => {
     expect(profile.auth).toEqual({ keyEnv: 'MY_KEY', type: 'api-key' });
     expect(profile.config.path).toBe(join(profileDir, 'config'));
     expect(profile.stateIsolation).toBe('per-project');
+    expect(profile.pluginIsolation).toBe('per-project');
   });
 
   it('full mode writes every answer', async () => {

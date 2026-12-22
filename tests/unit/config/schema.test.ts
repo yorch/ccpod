@@ -20,6 +20,7 @@ describe('profileConfigSchema', () => {
     });
     expect(result.state).toBe('ephemeral');
     expect(result.stateIsolation).toBe('per-profile');
+    expect(result.pluginIsolation).toBe('per-project');
     expect(result.ssh.agentForward).toBe(true);
     expect(result.network.policy).toBe('full');
     expect(result.network.filter).toBe('address');

@@ -8,10 +8,11 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { parseDocument } from 'yaml';
 
 // Re-evaluated at each call so CCPOD_TEST_DIR env override works in tests.
@@ -135,6 +136,34 @@ export function getStateDir(
     }
   }
   return dir;
+}
+
+/** True the first time it is called with this file name for a profile. */
+export function claimNotice(profileName: string, file: string): boolean {
+  try {
+    writeFileSync(join(getProfileDir(profileName), file), '', { flag: 'wx' });
+    return true;
+  } catch {
+    // Shown before, or a read-only profile that would show it every time.
+    return false;
+  }
+}
+
+/**
+ * True if the directory of a project was deleted. Its parent must exist: a
+ * project on an unmounted drive is not gone. Nor is one we may not look at,
+ * such as another user's on a shared Docker host.
+ */
+export function isProjectGone(projectPath: string): boolean {
+  if (!isAbsolute(projectPath) || !existsSync(dirname(projectPath))) {
+    return false;
+  }
+  try {
+    statSync(projectPath);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
 }
 
 /**

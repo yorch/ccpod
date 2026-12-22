@@ -64,6 +64,8 @@ Nothing is deleted or moved. The original stays in `~/.ccpod/state/<profile>/`, 
 
 If a profile keeps state and does not have the field, ccpod mentions this once when a session starts, and in `ccpod doctor`. Set `stateIsolation: per-profile` if you want to share.
 
+State isolation does not cover installed plugins. They have their own setting, [`pluginIsolation`](../../profiles/configuration/#pluginisolation), which is per project by default; `ccpod state isolate` does not change it.
+
 Each project gets its own state directory at `~/.ccpod/state/<profile>/<projectHash>/`, where `<projectHash>` is derived from the project path. State from one project is not visible to another.
 
 Orphaned per-project state dirs — those whose project directory no longer exists — can be cleaned with `ccpod prune`. Each state dir records its project path in a `.ccpod-project` marker; dirs without one, or whose project sits on an unmounted volume, are always kept.

@@ -120,6 +120,7 @@ export default defineCommand({
       isolation: profile.isolation,
       network: merged.network,
       permissions: profile.permissions ?? null,
+      pluginIsolation: merged.pluginIsolation,
       plugins: merged.plugins,
       ports: merged.ports,
       profile: merged.profileName,

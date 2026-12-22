@@ -42,6 +42,7 @@ export interface ResolvedConfig {
   init: string[];
   mergedConfigDir: string;
   network: ProfileConfig['network'];
+  pluginIsolation: ProfileConfig['pluginIsolation'];
   plugins: string[];
   ports: PortMapping[];
   profileName: string;

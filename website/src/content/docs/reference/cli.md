@@ -137,7 +137,7 @@ ccpod profile create <name>         # interactive create
 ccpod profile list [--json]         # show all profiles
 ccpod profile edit <name>           # edit profile.yml in $EDITOR, validated before saving
 ccpod profile update <name>         # force-pull git config (resets sync lock; exits non-zero if the sync fails)
-ccpod profile delete <name>         # delete config, credentials, state and plugins volume
+ccpod profile delete <name>         # delete config, credentials, state and plugins volumes
 ccpod profile install <source>      # install a profile from git, URL, file, or base64
 ccpod profile export <name>         # print base64-encoded profile for sharing
 ```
@@ -148,7 +148,7 @@ Opens `profile.yml` in `$VISUAL` / `$EDITOR` (default `vi`) on a private copy. T
 
 ### `ccpod profile delete <name>`
 
-Removes `~/.ccpod/profiles/<name>/`, `~/.ccpod/credentials/<name>/`, `~/.ccpod/state/<name>/` and the `ccpod-plugins-<name>` volume. Refuses while the profile has running or paused containers (`ccpod down --profile <name>` first). Prompts for confirmation unless `--force` / `--yes` is given.
+Removes `~/.ccpod/profiles/<name>/`, `~/.ccpod/credentials/<name>/`, `~/.ccpod/state/<name>/` and the plugins volumes of all its projects. Refuses while the profile has running or paused containers (`ccpod down --profile <name>` first). Prompts for confirmation unless `--force` / `--yes` is given.
 
 ### `ccpod profile install <source>`
 
@@ -180,12 +180,14 @@ ccpod profile install <paste-string-here>
 ## Plugin commands
 
 ```sh
-ccpod plugins list [--profile <name>] [--json]   # list plugins in a profile's volume
-ccpod plugins update [--profile <name>]          # update the installed plugins
-ccpod plugins update --reset [--profile <name>]  # remove the plugins volume (reinstalled on next run)
+ccpod plugins list [--profile <name>] [--all] [--json]   # list the plugins of this project
+ccpod plugins update [--profile <name>] [--all]          # update the installed plugins
+ccpod plugins update --reset [--profile <name>] [--all]  # remove the plugins volume (reinstalled on next run)
 ```
 
-`plugins update` refreshes the plugin marketplaces and runs `claude plugin update` for every plugin in the profile's volume, in a temporary container of the profile's image. That container gets the profile's `env` and SSH access (for private marketplaces), but not your project or Claude login. Restart running sessions to use the new versions; the command exits non-zero if any update fails. With `--reset`, the volume is removed and every plugin listed under `plugins:` in the profile is reinstalled on the next `ccpod run`.
+Each project has its own plugins (see [`pluginIsolation`](../../profiles/configuration/#pluginisolation)), and these commands act on those of the current one. `--all` covers every project of the profile. `list --all` and `update --reset --all` also include volumes that the profile's current `pluginIsolation` leaves unused, such as the shared one of ccpod 0.10 and older.
+
+`plugins update` refreshes the plugin marketplaces and runs `claude plugin update` for every installed plugin, in a temporary container of the profile's image. That container gets the profile's `env` and SSH access (for private marketplaces), but not your project or Claude login. Restart running sessions to use the new versions; the command exits non-zero if any update fails. With `--reset`, the volume is removed and every plugin listed under `plugins:` in the profile is reinstalled on the next `ccpod run`.
 
 ## Image commands
 
@@ -260,7 +262,7 @@ Garbage-collects ccpod leftovers:
 
 - stopped ccpod containers;
 - orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
-- unreferenced `ccpod-plugins-<profile>` volumes whose profile is gone from disk;
+- unreferenced plugins volumes whose profile is gone from disk, or whose project directory no longer exists. A shared volume that an existing profile no longer uses is kept, and prune prints the command to remove it;
 - per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept.
 
 **Flags:**

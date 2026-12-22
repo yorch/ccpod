@@ -8,7 +8,7 @@ import {
   CONTAINER_STATE_DIR,
   CONTAINER_WORKSPACE,
 } from '../constants.ts';
-import { pluginsVolumeName } from '../plugins/volume.ts';
+import { pluginsVolumeName, type VolumeSpec } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
@@ -73,6 +73,8 @@ export interface ContainerSpec {
   name: string;
   networkMode: string;
   openStdin: boolean;
+  /** Created, with its labels, before the container. */
+  pluginsVolume?: VolumeSpec;
   portBindings: Record<string, Array<{ HostPort: string; HostIp?: string }>>;
   // When true, the entrypoint skips copying .credentials.json (proxy mode
   // uses a sentinel API key + ANTHROPIC_BASE_URL, no credential file).
@@ -93,18 +95,22 @@ export function randomSuffix(): string {
   return randomBytes(4).toString('hex');
 }
 
+function realProjectPath(projectDir: string): string {
+  try {
+    return realpathSync(projectDir);
+  } catch {
+    // Path may not exist yet (or be inaccessible); fall back to the raw string.
+    return projectDir;
+  }
+}
+
 export function computeProjectHash(projectDir: string): string {
   // Normalize before hashing so the same project always maps to the same
   // container name: resolve symlinks (realpath) and fold case on macOS, whose
   // default filesystem is case-insensitive. Without this, `/Users/me/Proj` and
   // `/users/me/proj`, or a path reached through a symlink, would hash
   // differently and spawn duplicate containers for one project.
-  let normalized = projectDir;
-  try {
-    normalized = realpathSync(projectDir);
-  } catch {
-    // Path may not exist yet (or be inaccessible); fall back to the raw string.
-  }
+  let normalized = realProjectPath(projectDir);
   if (process.platform === 'darwin') {
     normalized = normalized.toLowerCase();
   }
@@ -238,9 +244,24 @@ export function buildContainerSpec(
   const ssh = sshAccess(config.ssh);
   binds.push(...ssh.binds);
 
-  binds.push(
-    `${pluginsVolumeName(config.profileName)}:${CONTAINER_PLUGINS_DIR}`,
-  );
+  // Container code can write to it, and plugins run with the login of the
+  // session that loads them, so projects share one only if the profile says so.
+  const ownPlugins = config.pluginIsolation === 'per-project';
+  const pluginsVolume: VolumeSpec = {
+    labels: {
+      [LABEL_PROFILE]: config.profileName,
+      ...(ownPlugins
+        ? {
+            [LABEL_PROJECT]: hash,
+            // Not the link it was reached through, which may go away before the
+            // project does (`ccpod prune` looks for this path).
+            [LABEL_WORKDIR]: realProjectPath(projectDir),
+          }
+        : {}),
+    },
+    name: pluginsVolumeName(config.profileName, ownPlugins ? hash : undefined),
+  };
+  binds.push(`${pluginsVolume.name}:${CONTAINER_PLUGINS_DIR}`);
   if (config.state === 'persistent') {
     const projectHash =
       config.stateIsolation === 'per-project' ? hash : undefined;
@@ -372,6 +393,7 @@ export function buildContainerSpec(
       mode === 'shell' ? `${defaultName}-shell-${randomSuffix()}` : mainName,
     networkMode: networkName ?? 'bridge',
     openStdin: opts.stdin ?? tty,
+    pluginsVolume,
     // A shell container must not publish the main container's ports, or it
     // would block a later `ccpod run` with "port is already allocated".
     portBindings: mode === 'shell' ? {} : portBindings,

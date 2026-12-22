@@ -50,6 +50,7 @@ ports:
 
 plugins:
   - mcp-server-brave-search     # delta-installed on first run
+pluginIsolation: per-project    # "per-project" (default) | "per-profile"
 
 env:
   - DATABASE_URL                # host env vars to forward
@@ -135,6 +136,14 @@ plugins:
   - mcp-server-brave-search
   - mcp-server-filesystem
 ```
+
+### `pluginIsolation`
+
+`per-project` (default) gives each project its own Docker volume for installed plugins, so the plugins above are installed once per project. A plugin you install by hand with `/plugin` exists only in that project; list it under `plugins` to have it everywhere.
+
+`per-profile` shares one volume between all projects of the profile. Code running in any of them can then alter an installed plugin, and the next project runs that plugin, hooks included, with its own files and login. Use it only for a profile whose projects you all trust.
+
+Switching keeps the other mode's volumes. ccpod never copies plugins from the shared volume to a project, because it cannot tell whether they were altered.
 
 ### `ssh`
 

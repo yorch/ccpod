@@ -18,6 +18,7 @@ function makeConfig(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
     image: 'ghcr.io/ccpod/base:latest',
     mergedConfigDir: '/tmp/ccpod-config-abc',
     network: { allow: [], policy: 'full' },
+    pluginIsolation: 'per-project',
     plugins: [],
     ports: [],
     profileName: 'testprof',
@@ -79,9 +80,36 @@ describe('buildContainerSpec', () => {
     );
   });
 
-  it('includes plugins named volume in binds', () => {
-    const spec = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
+  it('gives each project its own plugins volume, labelled for prune', () => {
+    const name = `ccpod-plugins-testprof.${PROJECT_HASH}`;
+    for (const opts of [{}, { session: 'x' }, { mode: 'shell' as const }]) {
+      const spec = buildContainerSpec(
+        makeConfig(),
+        PROJECT_DIR,
+        true,
+        undefined,
+        opts,
+      );
+      expect(spec.binds).toContain(`${name}:/ccpod/plugins`);
+      expect(spec.pluginsVolume).toEqual({
+        labels: {
+          'ccpod.profile': 'testprof',
+          'ccpod.project': PROJECT_HASH,
+          'ccpod.workdir': PROJECT_DIR,
+        },
+        name,
+      });
+    }
+  });
+
+  it('shares one plugins volume with pluginIsolation: per-profile', () => {
+    const spec = buildContainerSpec(
+      makeConfig({ pluginIsolation: 'per-profile' }),
+      PROJECT_DIR,
+      true,
+    );
     expect(spec.binds).toContain('ccpod-plugins-testprof:/ccpod/plugins');
+    expect(spec.pluginsVolume?.labels).toEqual({ 'ccpod.profile': 'testprof' });
   });
 
   it('ephemeral state: tmpfs mounted, no state volume in binds', () => {

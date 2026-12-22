@@ -37,7 +37,10 @@ In tests this can be redirected with `CCPOD_TEST_DIR`.
 
 | Name | Purpose | Lifetime |
 |---|---|---|
-| `ccpod-plugins-<profile>` | Installed Claude plugins | Persists across runs; removed by `ccpod plugins update --reset`, `ccpod profile delete` and (when unreferenced) `ccpod prune` |
+| `ccpod-plugins-<profile>.<projectHash>` | Installed Claude plugins of one project | Persists across runs; removed by `ccpod plugins update --reset`, `ccpod profile delete` and, once the project or profile is gone, `ccpod prune` |
+| `ccpod-plugins-<profile>` | Plugins shared by all projects, with `pluginIsolation: per-profile` (and by ccpod 0.10 and older) | As above, but `ccpod prune` keeps it while the profile exists |
+
+They carry the labels `ccpod.profile`, `ccpod.project` (the hash) and `ccpod.workdir` (the project's path).
 
 Plus one network per profile and project for sidecars: `ccpod-net-<profile>-<projectHash>`, where `<projectHash>` is the first 16 hex characters of the SHA-256 of the resolved (realpath) project path.
 
@@ -62,7 +65,7 @@ Inside a Claude container:
 | `/workspace` | `$PWD` on host | rw bind |
 | `/ccpod/config` | `${TMPDIR}/ccpod-u<uid>/ccpod-<hash>/` (merged config) | ro bind |
 | `/ccpod/credentials` | `~/.ccpod/credentials/<profile>/` | rw bind |
-| `/ccpod/plugins` | `ccpod-plugins-<profile>` | volume |
+| `/ccpod/plugins` | `ccpod-plugins-<profile>.<projectHash>` | volume |
 | `/ccpod/state` | `~/.ccpod/state/<profile>/` *or* tmpfs | rw bind / tmpfs |
 | `/ccpod/git/...` | the repository of a linked worktree or submodule, see [`git`](../../profiles/configuration/#git) | rw bind, other worktrees ro |
 
