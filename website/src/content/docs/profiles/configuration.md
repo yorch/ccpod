@@ -25,7 +25,7 @@ image:
   # dockerfile: "{{profile_dir}}/Dockerfile"
 
 auth:
-  type: api-key                 # "api-key" | "oauth" | "proxy"
+  type: api-key                 # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY     # env var to read from (api-key only)
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be under ~/.ccpod (api-key only)
 
@@ -35,9 +35,13 @@ ssh:
   agentForward: true            # forward SSH_AUTH_SOCK
   mountSshDir: false            # mount ~/.ssh read-only
 
+git:
+  identity: true                # commit as the host's global user.name / user.email
+
 network:
   policy: full                  # "full" | "restricted"
   allow: []                     # domains/IPs allowed in restricted mode
+  filter: address               # "address" | "hostname" (HTTP(S) only, stricter)
 
 ports:
   list:
@@ -84,27 +88,43 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `use` | string | Image reference (e.g. `ghcr.io/yorch/ccpod:latest`) or the literal `build`. |
 | `dockerfile` | string | Optional. Setting it selects a build, whatever `use` says. With `use: build` and no `dockerfile`, defaults to `Dockerfile` in the profile directory. Absolute path, path relative to the **profile directory** (never the project — a cloned repo's own Dockerfile is not built), or `{{profile_dir}}/Dockerfile`. |
 
-When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `ccpod-local-<profile>-<hash>:latest` (hash derived from the Dockerfile contents, any `entrypoint.sh` beside it or in the build context, and the ccpod version, so upgrading ccpod rebuilds once). Running `ccpod image build` pre-builds the image so `ccpod run` reuses it without rebuilding. Override the tag with `--tag`. Force a rebuild with `ccpod run --rebuild`.
+When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `ccpod-local-<profile>-<hash>:latest` (hash derived from the Dockerfile contents, any `entrypoint.sh` and `egress-proxy.mjs` beside it or in the build context, and the ccpod version, so upgrading ccpod rebuilds once). Running `ccpod image build` pre-builds the image so `ccpod run` reuses it without rebuilding. Override the tag with `--tag`. Force a rebuild with `ccpod run --rebuild`.
 
 ### `auth` *(required)*
 
 | Field | Type | Notes |
 |---|---|---|
-| `type` | `api-key` \| `oauth` \| `proxy` | |
+| `type` | `api-key` \| `oauth` \| `oauth-token` \| `proxy` | |
 | `keyEnv` | string | Env var name to read on the host (`api-key` only). |
 | `keyFile` | string | File on the host to read (`api-key` only). Must be a path under `~/.ccpod/` (no `..`; any symlink below `~/.ccpod/` and any non-regular file is rejected, because the credentials dir is writable from the container); use `keyEnv` for keys stored elsewhere. |
+| `tokenEnv` | string | Env var name to read on the host (`oauth-token` only). Default `CLAUDE_CODE_OAUTH_TOKEN`. |
+| `tokenFile` | string | File on the host to read when `tokenEnv` is not set (`oauth-token` only). Same rules as `keyFile`. |
 
 For `oauth`, ccpod manages tokens in `~/.ccpod/credentials/<name>/`.
+
+For `oauth-token`, ccpod passes a long-lived token to Claude as `CLAUDE_CODE_OAUTH_TOKEN`. Create one with `claude setup-token` (Pro, Max, Team or Enterprise plan). It is valid for a year and is never refreshed, so it suits headless runs and several containers at once:
+
+```yaml
+auth:
+  type: oauth-token
+  tokenFile: ~/.ccpod/credentials/default/oauth_token   # chmod 600; or export CLAUDE_CODE_OAUTH_TOKEN
+```
+
+- A missing token, or an API key or refresh token in its place, stops `ccpod run` with an error that does not show the value.
+- Claude prefers `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` provider switches to this token. ccpod does not pass them on in this mode, and warns when it drops one. It also warns when the profile's `settings.json` sets one of them or an `apiKeyHelper`.
+- A saved login from an earlier `auth.type: oauth` stays on the host and does not enter the container.
+- Code in the container can read the token, as with an API key. Use `proxy` to keep the credential on the host.
+- `claude --bare` ignores this token, and it cannot fetch claude.ai connectors or start Remote Control sessions.
 
 For `proxy`, ccpod starts a local HTTP proxy that shares the host's OAuth session without copying credentials into the container. The container runs claude in API-key mode with a sentinel key, and the proxy injects the real OAuth bearer token into each request. This eliminates the refresh-token rotation race that occurs when multiple containers share the same OAuth login. The proxy holds the only refresh token, serializes refreshes with a single-flight lock, and writes refreshed tokens back to the host credential store (the Keychain on macOS, the credentials file elsewhere). Requires host OAuth credentials — run `claude /login` on the host first. If native `claude` runs concurrently on the host and refreshes the same OAuth session, the proxy re-reads the host credential store to recover, but a brief window of 401s is possible.
 
 ### `state`
 
-`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, todos, plans and file history survive across runs. Override per run with `--no-state`.
+`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, prompt history, todos, plans and file history survive across runs. Override per run with `--no-state`.
 
 ### `stateIsolation`
 
-`per-profile` (the default when the field is absent) shares state across all projects using the same profile. `per-project`, which `ccpod init` writes into new profiles, isolates state per project — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
+`per-profile` (the default when the field is absent) shares state across all projects using the same profile. `per-project`, which `ccpod init` writes into new profiles, isolates state per project (`ccpod state isolate` switches an existing profile and keeps its history) — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
 
 ### `plugins`
 
@@ -120,15 +140,34 @@ plugins:
 
 | Field | Default | Notes |
 |---|---|---|
-| `agentForward` | `true` | Forwards `SSH_AUTH_SOCK` into the container. Rejected if the value contains `:`. Not supported with Podman (skipped with a warning). |
-| `mountSshDir` | `false` | Mounts `~/.ssh` read-only. |
+| `agentForward` | `true` | Forwards your SSH agent into the container, and mounts `~/.ssh/known_hosts` read-only. See [SSH](../../features/ssh/). Not supported with Podman (skipped with a warning). |
+| `mountSshDir` | `false` | Mounts `~/.ssh` read-only. Skipped with a warning if it does not exist. |
+
+### `git`
+
+| Field | Default | Notes |
+|---|---|---|
+| `identity` | `true` | Uses `user.name` and `user.email` from your global git config (includes are followed) for commits made in the container. Nothing else is copied. It is the lowest layer: the repo's own config, `init` commands and `GIT_AUTHOR_*` variables win. Set `false` to keep your name and email out of the container. |
+| `worktree` | `true`, or `false` with `isolation: true` | When the project is a linked worktree or a submodule, its `.git` is a file that points at a repository elsewhere. This mounts that repository read-write so git works. |
+
+ccpod mounts the repository only if the repository itself lists the project as its worktree or submodule, so a `.git` file in a cloned repo cannot name some other directory. Otherwise it prints a warning with the reason and starts without the mount. After moving a worktree or its repository, run `git worktree repair` on the host.
+
+Things to know in such a session:
+
+- The container can write to the whole shared repository, hooks and config included, as it can in an ordinary checkout. In a worktree that also affects the main checkout. For a submodule only its own part is mounted.
+- Your other worktrees are mounted read-only and cannot be removed from inside. This also means `git worktree add` and `git gc` fail there: run them on the host.
+- In an ordinary checkout, do not run `git worktree prune` in the container: worktrees that are not inside the project look deleted from there, and git would drop their index and `HEAD`. (`git gc` is safe with the current image.)
+- Run `git submodule update --init` on the host. A submodule set up inside the container gets a path that only works there.
+- Repositories created with `worktree.useRelativePaths` (git 2.48 or later) need the same git version in the image.
+- The entrypoint has to support this, so rebuild custom images that carry an older copy.
 
 ### `network`
 
 | Field | Notes |
 |---|---|
 | `policy` | `full` (bridge with internet) or `restricted` (allow-list only). |
-| `allow` | Hostnames/IPs to allow in restricted mode. Resolved at container start. |
+| `allow` | Hostnames/IPs to allow in restricted mode. |
+| `filter` | `address` (default) resolves `allow` at container start and filters by IP address. `hostname` sends HTTP(S) through a filtering proxy and blocks everything else, DNS included. It needs `policy: restricted` and also takes `*.example.com` and `host:port` entries. |
 
 See [Network Policy](../../features/network/).
 
@@ -203,7 +242,7 @@ A list of shell commands run inside the container as the `node` user in `/worksp
 ```yaml
 init:
   - npm install
-  - git config --global user.email "dev@example.com"
+  - git config --global pull.rebase true
 ```
 
 Merge behaviour: in `deep` mode (default) profile commands run first, project commands appended. In `override` mode, project commands replace profile commands entirely. When `isolation: true`, project `init` is ignored.
@@ -216,6 +255,8 @@ Default `false`. When `true`, the profile ignores **all** project-level config f
 - Project `CLAUDE.md`
 - Project `.claude/` (settings, hooks, skills): Claude Code is started with `--setting-sources user`
 - Project `.mcp.json` (MCP port auto-detection)
+
+It also turns off `git.worktree` unless you set that explicitly.
 
 The profile config is used as-is. Useful for security-sensitive profiles where you want a guaranteed, unmodifiable environment regardless of the repo being run.
 

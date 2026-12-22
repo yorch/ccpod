@@ -62,7 +62,7 @@ image:
   # dockerfile: Dockerfile          # relative to the profile directory
 
 auth:
-  type: api-key              # "api-key" | "oauth" | "proxy"
+  type: api-key              # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY  # env var to read key from
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be a regular file under ~/.ccpod (symlinks rejected)
 
@@ -75,6 +75,7 @@ ssh:
 network:
   policy: full               # "full" (default) | "restricted"
   allow: []                  # domains/IPs to allow in restricted mode
+  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only)
 
 ports:
   list:
@@ -127,9 +128,9 @@ env:
 | Asset | Default behavior |
 |-------|-----------------|
 | `settings.json`, skills, hooks | Not merged: the profile's become the user-level config, and Claude Code reads the project's `.claude/` itself |
-| `CLAUDE.md` | Profile content first, project appended (or `override` to replace) |
+| `CLAUDE.md` | Claude reads both, the profile's first (or only the project's with `override`) |
 | plugins | Profile-only (`plugins:` in `profile.yml`); projects cannot change the `plugins:` install list |
-| `services` | Merged by key — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |
+| `services` | Combined by name, a project service replacing the profile's of the same name — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |
 | `env` | Union of both lists (project bare-name forwards need `allowProjectEnvForward`) |
 
 ---
@@ -145,6 +146,7 @@ ccpod run --env KEY=VALUE        Pass/override env var for this run
 ccpod run --rebuild              Force image rebuild or repull
 ccpod run --no-state             Force ephemeral state for this run
 ccpod run --resume <session-id>  Resume a previous Claude session
+ccpod run --session <name>       Another session next to the default one, in its own container
 
 ccpod shell                      Open an interactive shell in the container
 ccpod exec -- <command>          Run a one-off command in the project container
@@ -164,7 +166,7 @@ ccpod profile install <source>   Install a profile from URL, git repo, or base64
 ccpod profile export <name>      Print a portable base64-encoded profile blob
 
 ccpod plugins list [--profile <name>]
-ccpod plugins update --reset [--profile <name>]   Remove the plugins volume (reinstalled next run)
+ccpod plugins update [--profile <name>] [--reset]   Update installed plugins; --reset removes them all (reinstalled next run)
 
 ccpod image init [--profile <name>]       Download Dockerfile for local customization
 ccpod image init --from <url>             Use a custom Dockerfile URL
@@ -176,8 +178,9 @@ ccpod ps                         List running ccpod containers
 ccpod ps --all                   Include stopped containers (also: --profile, --json, --details)
 ccpod logs --all --follow        Follow logs from every project
 ccpod down                       Stop Claude container + sidecars for $PWD
-ccpod down --all                 Stop every ccpod container on this machine
+ccpod down --all [--force]       Stop every ccpod container on this machine
 ccpod down --profile <name>      Limit teardown to a specific profile
+ccpod down --session <name>      Stop only that session (sidecars keep running)
 
 ccpod state clear [--profile <name>]      Delete state directory (resets projects/todos)
 ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state

@@ -88,6 +88,32 @@ function sanitizeProjectServices(
   return out;
 }
 
+function warnReplacedServices(
+  profileServices: Record<string, ServiceConfig>,
+  projectServices: Record<string, ServiceConfig>,
+): void {
+  for (const [name, project] of Object.entries(projectServices)) {
+    if (!Object.hasOwn(profileServices, name)) {
+      continue;
+    }
+    const { env = {}, ...rest } = profileServices[name] as ServiceConfig;
+    const lost = [
+      ...Object.keys(env)
+        .filter((key) => !Object.hasOwn(project.env ?? {}, key))
+        .map((key) => `env.${key}`),
+      ...(['volumes', 'ports', 'dependsOn'] as const).filter(
+        (key) => rest[key]?.length && !project[key]?.length,
+      ),
+      ...(rest.ready && !project.ready ? ['ready'] : []),
+    ];
+    if (lost.length > 0) {
+      console.warn(
+        `Warning: project service '${name}' replaces the profile's service of that name, without its ${lost.join(', ')}. Repeat what it needs in .ccpod.yml.`,
+      );
+    }
+  }
+}
+
 function portError(serviceName: string, spec: string, detail: string): Error {
   return new Error(
     `Project service '${serviceName}' port '${spec}' ${detail}; ` +
@@ -227,6 +253,13 @@ export function mergeConfigs(
         : sanitizeProjectServices(project.services ?? {});
     }
   }
+  if (strategy === 'deep') {
+    warnReplacedServices(profile.services, projectServices);
+  }
+  // A project service replaces the profile's of that name as a whole. Merging
+  // fields would let a project run its own code (another image, a BASH_ENV, a
+  // volume over the entrypoint's scripts) with the secrets and host mounts the
+  // profile gave that service.
   // Use the gated projectServices for the override decision too: if
   // allowProjectServices is false, projectServices is {} and the override
   // should NOT discard profile-declared services (only an explicit project

@@ -94,6 +94,19 @@ describe('collectChecks', () => {
     expect(find(checks, 'auth')?.status).toBe('warn');
   });
 
+  it('reports a missing long-lived token and shared state', async () => {
+    const yaml =
+      'name: work\nconfig:\n  source: local\n  path: /tmp/cfg\nauth:\n  type: oauth-token\n  tokenEnv: CCPOD_NO_SUCH_VAR\nstate: persistent\n';
+    writeProfile('work', yaml);
+    const checks = await collectChecks('work', join(root, 'proj'));
+    expect(find(checks, 'auth')?.detail).toContain('claude setup-token');
+    expect(find(checks, 'state')?.detail).toContain('ccpod state isolate');
+    writeProfile('work', `${yaml}stateIsolation: per-profile\n`);
+    expect(
+      find(await collectChecks('work', join(root, 'proj')), 'state'),
+    ).toBeUndefined();
+  });
+
   it('does not invoke Docker or inspect credential contents by default', async () => {
     writeProfile(
       'work',

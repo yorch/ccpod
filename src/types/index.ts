@@ -5,22 +5,21 @@ import type {
   serviceConfigSchema,
 } from '../config/schema.ts';
 
-export type SyncStrategy = 'always' | 'daily' | 'pin';
-type StateMode = 'ephemeral' | 'persistent';
-type StateIsolation = 'per-profile' | 'per-project';
-export type PermissionsPreset = 'conservative' | 'moderate' | 'permissive';
-
 // Derived from the Zod schemas so the types cannot drift from validation.
 export type ProfileConfig = z.output<typeof profileConfigSchema>;
 // What a project .ccpod.yml may contain. The input type is used so callers can
 // build one without spelling out schema defaults; parsed output is assignable.
 export type ProjectConfig = z.input<typeof projectConfigSchema>;
+export type SyncStrategy = ProfileConfig['config']['sync'];
+export type PermissionsPreset = NonNullable<ProfileConfig['permissions']>;
 export type ServiceConfig = z.input<typeof serviceConfigSchema>;
 
 // Auth as carried on ResolvedConfig: the schema applies a keyEnv default, but
 // resolved/test configs may omit it.
 type AuthConfig = Pick<ProfileConfig['auth'], 'type'> &
-  Partial<Pick<ProfileConfig['auth'], 'keyEnv' | 'keyFile'>>;
+  Partial<
+    Pick<ProfileConfig['auth'], 'keyEnv' | 'keyFile' | 'tokenEnv' | 'tokenFile'>
+  >;
 
 interface PortMapping {
   container: number;
@@ -37,6 +36,8 @@ export interface ResolvedConfig {
   claudeArgs: string[];
   dockerfile?: string;
   env: Record<string, string>;
+  /** Mounts and entrypoint variables that make git usable in the container. */
+  git?: { binds: string[]; env: string[] };
   image: string;
   init: string[];
   mergedConfigDir: string;
@@ -46,8 +47,8 @@ export interface ResolvedConfig {
   profileName: string;
   services: Record<string, ServiceConfig>;
   ssh: ProfileConfig['ssh'];
-  state: StateMode;
-  stateIsolation: StateIsolation;
+  state: ProfileConfig['state'];
+  stateIsolation: ProfileConfig['stateIsolation'];
 }
 
 export interface DetectedRuntime {

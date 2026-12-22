@@ -40,7 +40,7 @@ Before starting the Claude container, ccpod:
 2. Starts each declared sidecar on it, with the service name as network alias.
 3. Labels each container so `ccpod ps` and `ccpod down` can find them.
 
-Dependencies are checked for missing services and cycles before network/container changes, then started in deterministic dependency order. If `ready` is configured, ccpod bounds container creation/start and waits for the image healthcheck to report `healthy` within the timeout. Configuring `ready` on an image without a healthcheck is an error. Without `ready`, ccpod does not wait for health after Docker starts the container. A failed startup/readiness check rolls back only containers created by that invocation.
+Dependencies are checked for missing services and cycles before network/container changes, then started in deterministic dependency order. If `ready` is configured, ccpod bounds container creation/start and waits for the image healthcheck to report `healthy` within the timeout. Configuring `ready` on an image without a healthcheck is an error. Without `ready`, ccpod does not wait for health after Docker starts the container. A failed startup/readiness check rolls back only what that invocation created: its containers and, if it was new, the network. When several runs start at once, one starts the sidecars and the others wait for it.
 
 The Claude container joins the same network, so sidecars are reachable **by service name as hostname**:
 
@@ -56,7 +56,7 @@ redis-cli -h redis
 |---|---|
 | `ccpod run` | Start the sidecars that are not running yet, then start Claude. A running sidecar whose configuration changed is kept, with a warning; run `ccpod down` to apply the change. |
 | `ccpod ps` | List all running ccpod containers (Claude + sidecars). |
-| `ccpod down` | Stop and remove the Claude container and *all* sidecars for `$PWD`. |
+| `ccpod down` | Stop and remove the Claude container and *all* sidecars for `$PWD`. With `--session <name>`, only that session; the sidecars stay for the others. |
 
 `ccpod down` is scoped per-project (by a hash of the resolved project path), so multiple projects can run in parallel without interfering.
 
@@ -69,7 +69,7 @@ Use named volumes (e.g. `pg-data:/var/lib/postgresql/data`) so service data surv
 - **Profile** (`~/.ccpod/profiles/<name>/profile.yml`): always-on services that every project using this profile expects.
 - **Project** (`.ccpod.yml`): services specific to this repo. **Requires `allowProjectServices: true`** in the profile — project-declared services are ignored by default so a cloned repo cannot start arbitrary containers on the shared network.
 
-Under deep merge, the two are combined by service name. A project entry with the same name as a profile entry replaces it.
+Under deep merge, the two are combined by service name. A project entry with the same name as a profile entry replaces it as a whole; nothing is inherited, and ccpod warns which env keys, volumes, ports, `dependsOn` or `ready` settings are lost. This is deliberate: a project that could change the image, or even one variable or volume, of a profile's service could run its own code there with the secrets and host mounts the profile gave it. To add one variable, repeat the whole service in `.ccpod.yml`.
 
 ## Security
 

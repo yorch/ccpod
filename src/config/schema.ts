@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { OFFICIAL_IMAGE } from '../constants.ts';
 
@@ -67,16 +68,45 @@ const gitRepoSchema = z
     },
   );
 
-export const keyFileSchema = z
-  .string()
-  .min(1)
-  .refine(
-    (s) => (s === '~/.ccpod' || s.startsWith('~/.ccpod/')) && !s.includes('..'),
-    {
-      message:
-        'auth.keyFile must be a path under ~/.ccpod (e.g. ~/.ccpod/credentials/<profile>/key); use keyEnv for keys elsewhere',
-    },
+const secretFileSchema = (field: string, envField: string) =>
+  z
+    .string()
+    .min(1)
+    .refine(
+      (s) =>
+        (s === '~/.ccpod' || s.startsWith('~/.ccpod/')) && !s.includes('..'),
+      {
+        message: `auth.${field} must be a path under ~/.ccpod (e.g. ~/.ccpod/credentials/<profile>/key); use ${envField} for keys elsewhere`,
+      },
+    );
+
+export const keyFileSchema = secretFileSchema('keyFile', 'keyEnv');
+export const tokenFileSchema = secretFileSchema('tokenFile', 'tokenEnv');
+
+// What docker/egress-proxy.mjs accepts, so a mistake is reported here instead
+// of as a blocked host in the container.
+export function isHostnameAllowEntry(entry: string): boolean {
+  const [, target = entry, port] =
+    /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(entry) ?? [];
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) {
+    return false;
+  }
+  const host = target.replace(/^\[(.*)\]$/, '$1');
+  const [address = '', bits, extra] = host.split('/');
+  const family = isIP(address);
+  if (family !== 0) {
+    return (
+      extra === undefined &&
+      (bits === undefined ||
+        (/^\d{1,3}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128)))
+    );
+  }
+  return (
+    /^(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.?$/i.test(
+      host,
+    ) && !/(^|\.)(\d+|0x[0-9a-f]*)\.?$/i.test(host)
   );
+}
 
 export const profileConfigSchema = z
   .object({
@@ -88,7 +118,11 @@ export const profileConfigSchema = z
       .object({
         keyEnv: z.string().default('ANTHROPIC_API_KEY'),
         keyFile: keyFileSchema.optional(),
-        type: z.enum(['api-key', 'oauth', 'proxy']).default('api-key'),
+        tokenEnv: z.string().min(1).optional(),
+        tokenFile: tokenFileSchema.optional(),
+        type: z
+          .enum(['api-key', 'oauth', 'oauth-token', 'proxy'])
+          .default('api-key'),
       })
       .default({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' }),
     claudeArgs: z.array(z.string()).default([]),
@@ -101,6 +135,13 @@ export const profileConfigSchema = z
     }),
     description: z.string().optional(),
     env: z.array(z.string()).default([]),
+    git: z
+      .object({
+        identity: z.boolean().default(true),
+        // Default: on, unless `isolation` is set.
+        worktree: z.boolean().optional(),
+      })
+      .default({ identity: true }),
     image: z
       .object({
         dockerfile: z.string().optional(),
@@ -124,9 +165,10 @@ export const profileConfigSchema = z
     network: z
       .object({
         allow: z.array(z.string()).default([]),
+        filter: z.enum(['address', 'hostname']).default('address'),
         policy: z.enum(['full', 'restricted']).default('full'),
       })
-      .default({ allow: [], policy: 'full' }),
+      .default({ allow: [], filter: 'address', policy: 'full' }),
     permissions: z.enum(['conservative', 'moderate', 'permissive']).optional(),
     plugins: z.array(z.string()).default([]),
     ports: portsConfigSchema,
@@ -150,6 +192,24 @@ export const profileConfigSchema = z
         path: ['config', 'repo'],
       });
     }
+    if (profile.network.filter === 'hostname') {
+      if (profile.network.policy !== 'restricted') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'network.filter: hostname needs network.policy: restricted',
+          path: ['network', 'filter'],
+        });
+      }
+      for (const [index, entry] of profile.network.allow.entries()) {
+        if (!isHostnameAllowEntry(entry)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `'${entry}' is not a host name, '*.' wildcard, IP address or CIDR range (optionally with ':port')`,
+            path: ['network', 'allow', index],
+          });
+        }
+      }
+    }
   });
 
 export const projectConfigSchema = z.object({
@@ -171,6 +231,7 @@ export const projectConfigSchema = z.object({
   network: z
     .object({
       allow: z.array(z.string()).optional(),
+      filter: z.enum(['address', 'hostname']).optional(),
       policy: z.enum(['full', 'restricted']).optional(),
     })
     .optional(),

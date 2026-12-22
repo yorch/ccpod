@@ -112,7 +112,13 @@ export function explainConfig(
         : projectApplied && project?.merge === 'override'
           ? 'project (empty override)'
           : 'profile',
+    claudeMd: profile.isolation
+      ? 'profile'
+      : project?.config?.claudeMd === 'override'
+        ? 'project CLAUDE.md (override) if there is one, else profile'
+        : 'profile, and project CLAUDE.md (read by Claude itself)',
     env: 'profile entries, then eligible project entries (values never resolved)',
+    git: 'profile',
     image: 'profile',
     init:
       projectApplied && project?.merge === 'override'

@@ -30,7 +30,8 @@ export type PermissionsPreset = 'conservative' | 'moderate' | 'permissive';
 type MergeStrategy = 'deep' | 'override';
 type StateMode = 'ephemeral' | 'persistent';
 type NetworkPolicy = 'full' | 'restricted';
-type AuthType = 'api-key' | 'oauth' | 'proxy';
+type NetworkFilter = 'address' | 'hostname';
+type AuthType = 'api-key' | 'oauth' | 'oauth-token' | 'proxy';
 type ClaudeMdMerge = 'append' | 'override';
 
 interface PortsConfig {
@@ -70,6 +71,8 @@ export interface ProfileConfig {
     type: AuthType;
     keyEnv?: string;
     keyFile?: string;
+    tokenEnv?: string;
+    tokenFile?: string;
   };
   permissions?: PermissionsPreset;
   plugins: string[];
@@ -78,8 +81,13 @@ export interface ProfileConfig {
     agentForward: boolean;
     mountSshDir: boolean;
   };
+  git: {
+    identity: boolean;
+    worktree?: boolean;         // default: !isolation
+  };
   isolation: boolean;
   network: {
+    filter: NetworkFilter;
     policy: NetworkPolicy;
     allow: string[];
   };
@@ -119,6 +127,7 @@ export interface ResolvedConfig {
   ports: PortMapping[];
   services: Record<string, ServiceConfig>;
   env: Record<string, string>;
+  git?: { binds: string[]; env: string[] };
   init: string[];
   plugins: string[];
   mergedConfigDir: string;
@@ -157,13 +166,14 @@ $PWD                 ──rw──►   /workspace/
 0. **Root `PATH` and `gosu`.** Root-side commands run with a fixed, root-owned `PATH`; `gosu` is resolved once under it. The image/profile `PATH` (`USER_PATH`) is only given to the `node` user, so nothing `node` can write is ever executed as root.
 1. **Host uid remap (Linux).** If `CCPOD_HOST_UID`/`CCPOD_HOST_GID` are set (ccpod sets them on native Linux), `node` is remapped to the host user's ids so bind-mounted dirs keep your ownership.
 2. **Seed config.** `/ccpod/config` (read-only) is copied into `~/.claude`.
-3. **Restore auth files** (`.credentials.json`, `.claude.json`) from `/ccpod/credentials` — skipped in proxy mode, where `~/.claude.json` is instead marked as onboarded with the sentinel key approved, because nothing is kept between runs. Symlinked or non-regular sources are refused, and symlinked destinations are replaced rather than followed. ccpod never copies these two files into `/ccpod/config` from a profile or project config dir (including `config.path: ~/.claude`); a warning is printed instead.
-4. **Plugins and state.** `~/.claude/plugins` and `projects/`, `todos/`, `statsig/`, `file-history/`, `plans/`, `tasks/` become symlinks into `/ccpod/plugins` and `/ccpod/state`.
+3. **Restore auth files** (`.credentials.json`, `.claude.json`) from `/ccpod/credentials` — skipped in proxy mode, where `~/.claude.json` is instead marked as onboarded with the sentinel key approved, because nothing is kept between runs. With `auth.type: oauth-token` (`CCPOD_TOKEN_AUTH=1`) onboarding is skipped too, and the `claudeAiOauth` section (an old login) is neither restored nor saved. Symlinked or non-regular sources are refused, and symlinked destinations are replaced rather than followed. ccpod never copies these two files into `/ccpod/config` from a profile or project config dir (including `config.path: ~/.claude`); a warning is printed instead.
+4. **Plugins and state.** `~/.claude/plugins` and `projects/`, `todos/`, `statsig/`, `file-history/`, `plans/`, `tasks/`, `history.jsonl` become symlinks into `/ccpod/plugins` and `/ccpod/state`. Claude appends to `history.jsonl` through the link and skips its own pruning of old prompts for a link; if a session replaced the link by a file, new lines in it are added to the state at exit.
 5. **Ownership.** `chown -R node:node` on the Claude dir, `$HOME`, `/ccpod/plugins` and `/ccpod/state`. `/ccpod/credentials` is not chowned, but it is not root-only either: on Linux, step 1 makes `node` the host user's uid, and the host's `~/.ccpod/credentials/<profile>/` directory is bind-mounted read-write, so the container's `node` user can read and write it. Only the host-side checks in ccpod (for example the `auth.keyFile` containment check) keep one profile's credentials from being pointed at another's.
 6. **Init commands.** If `/ccpod/config/post-init.sh` exists (generated only from trust-gated `init:` commands) it runs as `node` in `/workspace`, with its output on stderr. A failing command stops the start with a message and its exit code.
 7. **Delta plugin install** from `CCPOD_PLUGINS_TO_INSTALL`, skipping plugins listed in `installed_plugins.json`. Failures are printed and do not stop the start.
 8. **Network restriction** (`CCPOD_NETWORK_POLICY=restricted`, needs `NET_ADMIN`, applied after steps 6–7; ccpod also starts the container with `--security-opt no-new-privileges` so setuid binaries cannot undo the firewall boundary). Fails closed: loopback/established/default-deny rules for IPv4 and (when the kernel has IPv6) `ip6tables`; DNS only to the `/etc/resolv.conf` nameservers; declared hosts resolved to IPv4 and IPv6 addresses, with a warning for those that do not resolve; in proxy mode, only the auth proxy's single port on the host gateway (parsed from `ANTHROPIC_BASE_URL`).
-9. **Launch.** Shell mode (`CCPOD_SHELL_MODE=1`) with a TTY runs the command in the foreground so bash gets TTY job control, then saves the auth files like normal mode. Normal mode runs the command as a background job with signal forwarding, then copies the auth files back to `/ccpod/credentials` before exiting with the command's status. The entrypoint waits for Claude to exit before copying credentials back and keeps stdin attached.
+   With `CCPOD_NETWORK_FILTER=hostname`, the hosts come in `CCPOD_ALLOWED_HOSTNAMES` (`CCPOD_ALLOWED_HOSTS` has only the allowed sidecars, which are added to `/etc/hosts`). The script starts `/usr/local/lib/ccpod/egress-proxy.mjs` with Node.js and a clean environment under a uid of its own, on the port in `HTTP_PROXY`. Only that uid and root get DNS and only that uid gets outbound TCP (iptables `owner` match). Docker's embedded resolver, `127.0.0.11`, is blocked by address for `node`, because it is on loopback and its port is rewritten in the `nat` table. The script waits until the proxy listens, and aborts if it does not. The image label `ccpod.network-filters` tells the CLI that an image supports this; without it `ccpod run` and `ccpod shell` stop.
+9. **Launch.** Shell mode (`CCPOD_SHELL_MODE=1`) with a TTY runs the command in the foreground so bash gets TTY job control, then saves the auth files like normal mode. Normal mode runs the command as a background job in its own process group, with SIGINT reset to its default (`sh` makes background jobs ignore it). A stop request (SIGTERM) is forwarded to the command, a Ctrl-C (SIGINT) to its whole group. It then copies the auth files back to `/ccpod/credentials` before exiting with the command's status. The entrypoint waits for Claude to exit before copying credentials back and keeps stdin attached. Changes are merged into the saved files key by key under a file lock, so sessions that overlap keep each other's changes.
 
 **Credential persistence:** two auth files survive container removal via the bind-mounted credentials dir:
 
@@ -191,7 +201,8 @@ load_project_config($PWD)
   → determine merge strategy (default: deep)
 
 merge(profile_assets, project_overrides, strategy):
-  CLAUDE.md      → claudeMdMerge(profile, project, mode)  // append or override
+  CLAUDE.md      → profile only, or nothing with claudeMd: override and a project file
+                   // Claude Code reads the project's from /workspace
   .claude/       → profile only  // Claude Code reads the project's from /workspace
 
 write_merged_config(result) → ${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/
@@ -230,7 +241,7 @@ A repo's `.ccpod.yml` ships with the codebase being run inside the sandbox, so i
 - Service names (profile and project) must match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`, enforced by the config schema.
 - top-level `ports.list` (main container) and auto-detected `.mcp.json` ports from project are published on `127.0.0.1` only. `parsePorts` tags project-sourced mappings with `hostIp: '127.0.0.1'`, which the runner renders as `-p 127.0.0.1:<host>:<container>`; profile-sourced ports carry no `hostIp` and keep Docker's default `0.0.0.0` bind.
 - `env` from project may not use `${VAR}` interpolation (see above) or set a `PROJECT_ENV_DENYLIST` key (see above). `CCPOD_*` and `DOCKER_*` prefix keys are also blocked (see above).
-- `network:` (`policy` / `allow`) is profile-owned. Project `network` keys are ignored with a warning regardless of `merge` strategy, so a repo cannot downgrade a `restricted` profile to `full` or extend its allow-list.
+- `network:` (`policy` / `allow` / `filter`) is profile-owned. Project `network` keys are ignored with a warning regardless of `merge` strategy, so a repo cannot downgrade a `restricted` profile to `full` or extend its allow-list.
 - `init:` from project is dropped (with a one-line `console.warn`).
 - The project's `.claude/` is never copied into `/ccpod/config`. Claude Code applies user-level settings (`env`, hooks) before it asks whether to trust the folder, so promoting them would let a repo redirect API traffic without a prompt. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt. `claude -p` never asks, so headless runs apply project settings at once unless the profile sets `isolation: true`, which adds `--setting-sources user`.
 - Project `CLAUDE.md` is read only when it is a regular file, or a symlink whose realpath is a regular file inside the project directory. Escaping symlinks, broken symlinks and non-regular files are ignored with a warning. The same check applies to `CLAUDE.md` and `settings.json` of a git-sourced profile, against its checkout. `.mcp.json` and `.ccpod.yml` symlinks are still rejected. `post-init.sh` is never copied from any config directory — it is generated only from trust-gated `init` commands.
@@ -238,6 +249,20 @@ A repo's `.ccpod.yml` ships with the codebase being run inside the sandbox, so i
 - A profile's relative `image.dockerfile` resolves against the profile directory, never the project.
 
 To opt out, the profile may set `allowProjectHostMounts: true` (for sidecar volumes/ports), `allowProjectInit: true` (for init commands), `allowProjectServices: true` (for project-declared sidecar services), or list host variable names in `allowProjectEnvForward: [NAME, ...]` (bare `NAME` forwarding from project env). The booleans default to `false`; the list defaults to empty. There is no opt-out for the network or main-container port controls — they are always profile-owned.
+
+### Git worktrees, submodules and identity
+
+`src/container/git-mount.ts` handles a project whose `.git` is a file. The file is untrusted, so its target is mounted only when the target points back:
+
+- Linked worktree: the resolved git directory is `<common>/worktrees/<name>`, its `gitdir` file names exactly this project's `.git`, its `commondir` resolves to `<common>`, and `<common>` is named `.git`, `.bare` or `*.git`.
+- Submodule: the resolved git directory is under a `.git/modules/`, and its `core.worktree` resolves to the project.
+- Both: compared by real path, link files are regular files, everything belongs to the current user (the project's owner when running as root), the directory looks like a repository and does not contain the home directory.
+
+A check followed by a mount can race: a process that can rename the repository directory between the two (another running session with a parent directory mounted) could swap it. The same holds for the project directory itself.
+
+The repository is mounted below `/ccpod/git`, at its host position relative to the project. ccpod mounts its own copies of `.git` and `<gitdir>/gitdir` over the originals, holding container paths, so git sees a consistent worktree and the host's files are never rewritten. `<common>/worktrees` is mounted read-only with this worktree's directory writable on top. The entrypoint (`CCPOD_GIT_DIR`, `CCPOD_GIT_PROJECT`) adds symlinks so that relative paths between repository, project and submodules resolve.
+
+The identity (`src/container/git-config.ts`) travels as `CCPOD_GIT_USER_NAME` and `CCPOD_GIT_USER_EMAIL`; the entrypoint writes it to `/etc/gitconfig` unless the image sets one. There it also sets `gc.worktreePruneExpire=never`: the host's other worktrees look deleted from inside, and `git gc` would drop them. An explicit `git worktree prune` in an ordinary checkout still does.
 
 ### Updater integrity
 
@@ -282,8 +307,9 @@ Every CLI command that accepts `--profile` validates the name with `validateProf
 ccpod run [-- claude-args]
 │
 ├─ 1. Detect container runtime (first matching socket wins)
+│     $DOCKER_HOST, then $DOCKER_SOCKET_PATH, if usable
 │     try: OrbStack (~/.orbstack/run/docker.sock)
-│          Docker   ($DOCKER_SOCKET_PATH or /var/run/docker.sock, ~/.docker/run/docker.sock)
+│          Docker   (/var/run/docker.sock, ~/.docker/run/docker.sock)
 │          Colima   (~/.colima/default/docker.sock, ~/.colima/docker.sock)
 │          Podman   ($XDG_RUNTIME_DIR/podman/podman.sock)
 │     error if none available
@@ -300,7 +326,7 @@ ccpod run [-- claude-args]
 │
 ├─ 4. Ensure image
 │     if dockerfile: {{profile_dir}} placeholder expanded to ~/.ccpod/profiles/<profile>/
-│                   tag = ccpod-local-<profile>-<hash(dockerfile + entrypoint.sh + ccpod version)>
+│                   tag = ccpod-local-<profile>-<hash(dockerfile + its scripts + ccpod version)>
 │                   context = dirname(resolved dockerfile); relative paths anchor at the profile dir
 │                   build if tag absent (or --rebuild)
 │     else: check locally; pull if absent
@@ -368,7 +394,7 @@ tests/
 
 ## Runtime socket paths
 
-`src/runtime/detector.ts` first honors `DOCKER_HOST`. A remote `tcp://` or `ssh://` value is used as-is. A `unix://` value is used only if that socket exists; otherwise detection continues. Without a usable `DOCKER_HOST`, it tries these sockets in order until one exists. OrbStack is preferred over Docker because OrbStack also installs the standard `/var/run/docker.sock` symlink, so this order ensures the native OrbStack socket is chosen when both exist:
+`src/runtime/detector.ts` first honors `DOCKER_HOST`. A remote `tcp://` or `ssh://` value is used as-is. A `unix://` value is used only if that socket exists; otherwise detection continues. An existing `DOCKER_SOCKET_PATH` comes next. Without either, it tries these sockets in order until one exists. OrbStack is preferred over Docker because OrbStack also installs the standard `/var/run/docker.sock` symlink, so this order ensures the native OrbStack socket is chosen when both exist:
 
 ```typescript
 const candidates = [
@@ -376,7 +402,7 @@ const candidates = [
   {
     name: 'docker',
     sockets: [
-      dockerSock, // $DOCKER_SOCKET_PATH, default /var/run/docker.sock
+      '/var/run/docker.sock', // left out when DOCKER_SOCKET_PATH is set
       `${home}/.docker/run/docker.sock`,
       `${XDG_RUNTIME_DIR}/docker.sock`, // rootless Docker, when XDG_RUNTIME_DIR is set
     ],
@@ -395,7 +421,7 @@ const candidates = [
 ];
 ```
 
-Set `DOCKER_HOST` to choose a daemon explicitly. Override only the default Docker socket path with `DOCKER_SOCKET_PATH` (useful for non-standard Docker installs and tests).
+Set `DOCKER_HOST` to choose a daemon explicitly. Set `DOCKER_SOCKET_PATH` to choose only the socket (useful for non-standard Docker installs and tests).
 
 Once a runtime is detected, `src/runtime/docker.ts` selects the CLI binary: `podman` when the runtime name is `podman`, `docker` for everything else. No `podman-docker` shim required.
 

@@ -11,16 +11,19 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 ~/.ccpod/
 ├── config.yml                      # global ccpod config (autoCheckUpdates, etc.)
 ├── trusted-projects.json           # projects approved to select a non-default profile (0600)
+├── locks/                          # locks for ccpod commands running at once
 ├── profiles/
 │   ├── default/
 │   │   ├── profile.yml             # the profile definition
 │   │   ├── .ccpod-sync-lock        # last git-sync timestamp (if source: git)
+│   │   ├── .ccpod-state-notice     # the shared-state notice was shown
 │   │   └── config/                 # cloned Claude config (only if source: git)
 │   └── team/
 │       └── profile.yml
 ├── credentials/
 │   ├── default/                    # auth tokens for "default" profile
 │   └── team/                       # auth tokens for "team" profile
+├── git-links/<projectHash>/        # link files mounted into worktree and submodule sessions
 └── state/                          # only when state: persistent
     ├── default/                    # projects, todos, statsig for "default"
     │   └── <projectHash>/          # per-project dirs when stateIsolation: per-project
@@ -40,7 +43,7 @@ Plus one network per profile and project for sidecars: `ccpod-net-<profile>-<pro
 
 ## Host state directory
 
-When `state: persistent`, Claude's projects, todos, and statsig data are stored on the host at:
+When `state: persistent`, Claude's projects, todos, prompt history and statsig data are stored on the host at:
 
 ```
 ~/.ccpod/state/<profile>/
@@ -61,6 +64,7 @@ Inside a Claude container:
 | `/ccpod/credentials` | `~/.ccpod/credentials/<profile>/` | rw bind |
 | `/ccpod/plugins` | `ccpod-plugins-<profile>` | volume |
 | `/ccpod/state` | `~/.ccpod/state/<profile>/` *or* tmpfs | rw bind / tmpfs |
+| `/ccpod/git/...` | the repository of a linked worktree or submodule, see [`git`](../../profiles/configuration/#git) | rw bind, other worktrees ro |
 
 ## Project files
 

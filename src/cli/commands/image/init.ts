@@ -11,7 +11,9 @@ import {
   getProfileDir,
   updateProfileDockerfile,
 } from '../../../profile/manager.ts';
+import { fetchWithTimeout } from '../../../util/fetch.ts';
 import { rejectExtraPositionals } from '../../args.ts';
+import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
 
 export default defineCommand({
@@ -40,36 +42,37 @@ export default defineCommand({
     const destPath = join(profileDir, 'Dockerfile');
 
     if (existsSync(destPath) && !args.force) {
-      console.error(
-        `Dockerfile already exists at ${destPath}. Use --force to overwrite.`,
+      exitWithError(
+        new Error(
+          `Dockerfile already exists at ${destPath}. Use --force to overwrite.`,
+        ),
       );
-      process.exit(1);
     }
 
     const url = args.from ?? OFFICIAL_DOCKERFILE_URL;
 
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        console.error(
-          `Invalid URL scheme '${parsed.protocol}'. Only http/https are allowed.`,
-        );
-        process.exit(1);
-      }
-    } catch {
-      console.error(`Invalid URL: ${url}`);
-      process.exit(1);
+    const protocol = URL.parse(url)?.protocol;
+    if (!protocol) {
+      exitWithError(new Error(`Invalid URL: ${url}`));
+    }
+    if (protocol !== 'https:' && protocol !== 'http:') {
+      exitWithError(
+        new Error(
+          `Invalid URL scheme '${protocol}'. Only http/https are allowed.`,
+        ),
+      );
     }
 
     if (args.from) {
       // Custom URL: only fetch the Dockerfile
       console.log(chalk.dim(`Downloading Dockerfile from ${url}...`));
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url);
       if (!res.ok) {
-        console.error(`Failed to download Dockerfile: HTTP ${res.status}`);
-        process.exit(1);
+        exitWithError(
+          new Error(`Failed to download Dockerfile: HTTP ${res.status}`),
+        );
       }
-      writeFileSync(destPath, await res.text(), { mode: 0o644 });
+      writeFileSync(destPath, res.text, { mode: 0o644 });
     } else {
       // Official: use shared downloader (fetches Dockerfile + entrypoint.sh)
       console.log(chalk.dim(`Downloading Dockerfile from ${url}...`));
@@ -78,12 +81,7 @@ export default defineCommand({
           `Downloading entrypoint.sh from ${OFFICIAL_ENTRYPOINT_URL}...`,
         ),
       );
-      try {
-        await downloadOfficialDockerfile(profileDir);
-      } catch (err) {
-        console.error(String(err));
-        process.exit(1);
-      }
+      await downloadOfficialDockerfile(profileDir);
     }
 
     updateProfileDockerfile(profileName, '{{profile_dir}}/Dockerfile');

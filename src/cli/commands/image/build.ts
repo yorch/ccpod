@@ -12,6 +12,7 @@ import {
   updateProfileImage,
 } from '../../../profile/manager.ts';
 import { rejectExtraPositionals } from '../../args.ts';
+import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
 
 export default defineCommand({
@@ -49,15 +50,11 @@ export default defineCommand({
         : undefined;
 
     if (!dockerfile) {
-      console.error(
-        `${chalk.red('error:')} No Dockerfile configured for profile '${profileName}'.`,
-      );
-      console.error(
-        chalk.dim(
-          `  Run 'ccpod image init' to download the official Dockerfile, then customize it.`,
+      exitWithError(
+        new Error(
+          `No Dockerfile configured for profile '${profileName}'.\n${chalk.dim("  Run 'ccpod image init' to download the official Dockerfile, then customize it.")}`,
         ),
       );
-      process.exit(1);
     }
 
     const contextDir = isAbsolute(dockerfile)
@@ -70,10 +67,7 @@ export default defineCommand({
       ? dockerfile
       : join(contextDir, dockerfile);
     if (!existsSync(resolvedDockerfile)) {
-      console.error(
-        `${chalk.red('error:')} Dockerfile not found: ${resolvedDockerfile}`,
-      );
-      process.exit(1);
+      exitWithError(new Error(`Dockerfile not found: ${resolvedDockerfile}`));
     }
 
     console.log(chalk.dim(`Building ${dockerfile} → ${tag}`));

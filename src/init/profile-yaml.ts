@@ -47,7 +47,7 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
 
   s.push('# Authentication with the Anthropic API.');
   s.push(
-    '# type: api-key (env var or file on disk) | oauth (browser login via claude) | proxy (share host OAuth session)',
+    '# type: api-key (env var or file on disk) | oauth (browser login via claude) | oauth-token (long-lived token from `claude setup-token`) | proxy (share host OAuth session)',
   );
   if (profile.auth?.type === 'api-key') {
     if (profile.auth.keyFile) {
@@ -64,6 +64,16 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
     } else {
       s.push(
         `  keyEnv: ${yamlQuote(profile.auth?.keyEnv ?? 'ANTHROPIC_API_KEY')}`,
+      );
+    }
+  }
+  if (profile.auth?.type === 'oauth-token') {
+    if (profile.auth.tokenFile) {
+      s.push(`  tokenFile: ${yamlQuote(profile.auth.tokenFile)}`);
+    }
+    if (profile.auth.tokenEnv || !profile.auth.tokenFile) {
+      s.push(
+        `  tokenEnv: ${yamlQuote(profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN')}`,
       );
     }
   }
@@ -134,8 +144,15 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push(
     "# policy: restricted — iptables allow-list; add permitted hosts/CIDRs to 'allow'",
   );
+  s.push(
+    '# filter: address (default) | hostname — hostname sends all traffic through a filtering',
+  );
+  s.push(
+    '#   proxy and closes DNS as a way out; HTTP(S) only (needs policy: restricted)',
+  );
   s.push('network:');
   s.push(`  policy: ${profile.network?.policy ?? 'full'}`);
+  s.push(`  filter: ${profile.network?.filter ?? 'address'}`);
   s.push(`  allow: []`);
   s.push('');
 
@@ -171,6 +188,21 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push('ssh:');
   s.push(`  agentForward: ${profile.ssh?.agentForward ?? true}`);
   s.push(`  mountSshDir: ${profile.ssh?.mountSshDir ?? false}`);
+  s.push('');
+
+  s.push('# Git in the container.');
+  s.push(
+    "# identity: use the host's global user.name and user.email for commits",
+  );
+  s.push(
+    '# worktree: mount the repository when the project is a git worktree or submodule',
+  );
+  s.push('#           (default: true, or false with isolation: true)');
+  s.push('git:');
+  s.push(`  identity: ${profile.git?.identity ?? true}`);
+  if (profile.git?.worktree !== undefined) {
+    s.push(`  worktree: ${profile.git.worktree}`);
+  }
   s.push('');
 
   s.push('# Session state persistence across container restarts.');

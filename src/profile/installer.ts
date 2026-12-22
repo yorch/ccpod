@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OFFICIAL_IMAGE } from '../constants.ts';
+import { fetchWithTimeout } from '../util/fetch.ts';
 import { createGit } from './git.ts';
 
 const GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
@@ -15,7 +16,13 @@ interface RiskyProfileFields {
   allowProjectHostMounts: boolean;
   allowProjectInit: boolean;
   allowProjectServices: boolean;
-  auth?: { keyFile?: string };
+  auth?: {
+    keyEnv?: string;
+    keyFile?: string;
+    tokenEnv?: string;
+    tokenFile?: string;
+    type?: string;
+  };
   claudeArgs?: string[];
   config: { path?: string; repo?: string };
   env: string[];
@@ -102,6 +109,19 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.auth?.keyFile) {
     out.push(`reads its API key from ${profile.auth.keyFile}`);
+  }
+  // Another variable than the usual one could be any secret of yours.
+  if (
+    profile.auth?.type === 'api-key' &&
+    profile.auth.keyEnv &&
+    profile.auth.keyEnv !== 'ANTHROPIC_API_KEY'
+  ) {
+    out.push(`uses your host env var ${profile.auth.keyEnv} as its API key`);
+  }
+  if (profile.auth?.type === 'oauth-token') {
+    out.push(
+      `uses your long-lived Claude token from ${[profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN', profile.auth.tokenFile].filter(Boolean).join(' or ')} (readable inside the container)`,
+    );
   }
   const literalEnv = profile.env.filter(
     (e) => e.includes('=') && !/\$\{/.test(e),
@@ -218,11 +238,11 @@ export async function fetchProfileYaml(source: InstallSource): Promise<string> {
       }
     }
     case 'url': {
-      const res = await fetch(source.url);
+      const res = await fetchWithTimeout(source.url);
       if (!res.ok) {
         throw new Error(`Failed to fetch ${source.url}: HTTP ${res.status}`);
       }
-      return res.text();
+      return res.text;
     }
     case 'file': {
       if (!existsSync(source.path)) {

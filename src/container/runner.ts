@@ -2,39 +2,55 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { OWNED_CID_DIR_PREFIX } from '../constants.ts';
+import { getCcpodHome } from '../profile/manager.ts';
 import {
   dockerExec,
   dockerSpawn,
   removeContainerSync,
+  stopContainerDetached,
 } from '../runtime/docker.ts';
 import {
   DOCKER_ID_RE,
   isGoneOrGoing,
   isNoSuchContainer,
 } from '../runtime/docker-errors.ts';
-import { type ContainerSpec, LABEL_SPEC } from './builder.ts';
+import { withProcessLock } from '../util/process-lock.ts';
+import { type ContainerSpec, LABEL_PROJECT, LABEL_SPEC } from './builder.ts';
+import { isActiveState, listCcpodContainers } from './list.ts';
+import { mountArgs } from './mounts.ts';
 
 type DockerExecFn = typeof dockerExec;
 type DockerSpawnFn = typeof dockerSpawn;
 
 // Container IDs this process created and has not finished cleaning up. A user
 // who insists on exiting (second Ctrl+C) cannot await the normal path, so the
-// signal handler removes these synchronously instead of orphaning them.
-const ownedContainerIds = new Set<string>();
+// signal handler gives these up synchronously instead of orphaning them. The
+// value says whether the container may have a refreshed login to save on exit.
+const ownedContainerIds = new Map<string, boolean>();
 // Cidfiles for `docker create` calls that have not returned yet: if the user
 // forces an exit while a create is still in flight, the ID docker already wrote
 // there is the only way to find that container again.
 const pendingCidfiles = new Set<string>();
 
 /**
- * Synchronously remove every container this process still owns. Called from a
- * signal handler immediately before a forced exit, where awaiting is not an
- * option. Never throws.
+ * Give up every container this process still owns. Called from a signal handler
+ * immediately before a forced exit, where awaiting is not an option. A
+ * container that may hold a refreshed login is only told to stop: Docker kills
+ * it a few seconds later if it does not. Never throws.
  */
 export function forceRemoveOwnedContainers(
   remove: (id: string) => void = removeContainerSync,
+  stop: (id: string) => void = stopContainerDetached,
 ): void {
-  const ids = new Set(ownedContainerIds);
+  const ids = new Set<string>();
+  for (const [id, savesLogin] of ownedContainerIds) {
+    if (savesLogin) {
+      stop(id);
+    } else {
+      ids.add(id);
+    }
+  }
   for (const cidfile of pendingCidfiles) {
     const id = readContainerIdSync(cidfile);
     if (id !== undefined) {
@@ -50,11 +66,6 @@ export function forceRemoveOwnedContainers(
   ownedContainerIds.clear();
   pendingCidfiles.clear();
 }
-
-// PID-tagged so a later ccpod can recognize (and sweep) leftovers from a
-// process that was killed before its cleanup ran. Kept in sync with the sweep
-// in src/runtime/env-file.ts.
-export const OWNED_CID_DIR_PREFIX = 'ccpod-owned-cid-';
 
 /** Read a `--cidfile` docker wrote, if it is already there and well-formed. */
 function readContainerIdSync(cidfile: string): string | undefined {
@@ -91,9 +102,9 @@ export async function runContainer(
     // interactive run reattaches to resume the session.
     if (!spec.tty) {
       throw new Error(
-        `A container for this project is already running (${spec.name}). ` +
-          "Stop it with 'ccpod down' before starting a headless run, or run " +
-          'interactively (no prompt or --file) to attach to the session.',
+        `This session is already running (${spec.name}). ` +
+          'Leave out --session to run the prompt in a container of its own, or ' +
+          'run without a prompt to attach to the session.',
       );
     }
     // In proxy auth mode the container's ANTHROPIC_BASE_URL/key point at the
@@ -103,8 +114,8 @@ export async function runContainer(
     // session that fails (or dies when the original terminal exits).
     if (spec.proxyAuth) {
       throw new Error(
-        `A container for this project is already running (${spec.name}) with a per-run auth proxy that cannot be shared. ` +
-          "Stop it with 'ccpod down' and start again (auth.type: proxy sessions cannot be reattached).",
+        `This session is already running (${spec.name}) with a per-run auth proxy that cannot be shared. ` +
+          "Start another one next to it with 'ccpod run --session <name>', or stop it with 'ccpod down' (auth.type: proxy sessions cannot be reattached).",
       );
     }
     console.log(`Reattaching to running container: ${spec.name}`);
@@ -117,41 +128,141 @@ export async function runContainer(
   if (spec.proxyAuth || (signal !== undefined && !spec.tty)) {
     return runOwnedContainer(spec, deps, signal);
   }
-  return deps.dockerSpawn(buildRunArgs(spec), spec.secretEnv);
+  if (Object.keys(spec.portBindings).length === 0) {
+    return deps.dockerSpawn(buildRunArgs(spec), spec.secretEnv);
+  }
+  const { finished } = await withPortsLock(spec, async () => {
+    const finished = deps.dockerSpawn(
+      buildRunArgs(spec, await freePorts(spec, deps)),
+      spec.secretEnv,
+    );
+    // Let the next session look only once this one's ports are visible.
+    await Promise.race([
+      finished.catch(() => {}),
+      untilCreated(spec.name, deps),
+    ]);
+    // Wrapped, so that it is not awaited here.
+    return { finished };
+  });
+  return finished;
 }
 
-// Where a shell session goes: `docker exec` into the main (claude) container if
-// it is up, else into a previous shell container, else (target null) a fresh
-// shell container. `state` is the shell container's own lifecycle state.
-async function resolveShellTarget(
+const PORTS_LOCK_WAIT_MS = 60_000;
+const CREATE_WAIT_MS = 10_000;
+// A container that never got past `created` does not hold its ports for long.
+const CREATED_CLAIM_MS = 60_000;
+
+/** Port choice and container creation must be one step for a project. */
+function withPortsLock<T>(
+  spec: ContainerSpec,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withProcessLock(`ports:${spec.labels[LABEL_PROJECT]}`, fn, {
+    label: 'port',
+    optional: true,
+    root: join(getCcpodHome(), 'locks'),
+    waitMs: PORTS_LOCK_WAIT_MS,
+  });
+}
+
+async function untilCreated(name: string, deps: RunnerDeps): Promise<void> {
+  const deadline = Date.now() + CREATE_WAIT_MS;
+  while (Date.now() < deadline) {
+    const state = await containerState(name, deps.dockerExec).catch(() => null);
+    if (state !== 'not_found') {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** The spec's ports, minus those another session of the project publishes. */
+async function freePorts(
   spec: ContainerSpec,
   deps: RunnerDeps,
-): Promise<{ state: ContainerLifecycle; target: string | null }> {
-  if (
-    spec.execTarget &&
-    (await containerState(spec.execTarget, deps.dockerExec)) === 'running'
-  ) {
-    return { state: 'not_found', target: spec.execTarget };
+): Promise<ContainerSpec['portBindings']> {
+  const others = (
+    await listCcpodContainers(
+      {
+        all: true,
+        project: spec.labels[LABEL_PROJECT] ?? '',
+        service: 'main',
+      },
+      deps.dockerExec,
+    )
+  ).filter(
+    (c) =>
+      c.name !== spec.name && (isActiveState(c.state) || c.state === 'created'),
+  );
+  const takenBy = new Map<string, string>();
+  if (others.length > 0) {
+    // Not checking the exit code: it only says that one of them is gone.
+    const { stdout } = await deps.dockerExec([
+      'inspect',
+      '--format',
+      '{{.Name}}\t{{.State.Status}}\t{{json .Created}}\t{{json .HostConfig.PortBindings}}',
+      ...others.map((c) => c.id),
+    ]);
+    for (const line of stdout.split('\n').filter(Boolean)) {
+      const [name = '', state, created = '""', bindings = ''] =
+        line.split('\t');
+      if (
+        state === 'created' &&
+        Date.now() - Date.parse(JSON.parse(created)) > CREATED_CLAIM_MS
+      ) {
+        continue;
+      }
+      const published = (JSON.parse(bindings) ??
+        {}) as ContainerSpec['portBindings'];
+      for (const { HostPort } of Object.values(published).flat()) {
+        takenBy.set(HostPort, name.replace(/^\//, ''));
+      }
+    }
   }
-  const state = await containerState(spec.name, deps.dockerExec);
-  return { state, target: state === 'running' ? spec.name : null };
+  const free: ContainerSpec['portBindings'] = {};
+  for (const [port, bindings] of Object.entries(spec.portBindings)) {
+    free[port] = bindings.filter(({ HostPort }) => {
+      const owner = takenBy.get(HostPort);
+      if (owner) {
+        console.warn(
+          `Warning: port ${HostPort} is already published by ${owner}; this container starts without it.`,
+        );
+      }
+      return owner === undefined;
+    });
+  }
+  return free;
 }
 
+// `docker exec` sees the container's variables, not the entrypoint's, which
+// points SSH_AUTH_SOCK at its relay when `node` may not use the socket itself.
+const WITH_AGENT_RELAY = [
+  'sh',
+  '-c',
+  '[ ! -S /run/ccpod-ssh-agent.sock ] || export SSH_AUTH_SOCK=/run/ccpod-ssh-agent.sock; exec "$@"',
+  'sh',
+];
+
+// Where a shell session goes: `docker exec` into the main (claude) container if
+// it is up, else (null) a fresh container of its own.
 export async function findRunningShellTarget(
   spec: ContainerSpec,
   deps: RunnerDeps = defaultDeps(),
 ): Promise<string | null> {
-  return (await resolveShellTarget(spec, deps)).target;
+  return spec.execTarget &&
+    (await containerState(spec.execTarget, deps.dockerExec)) === 'running'
+    ? spec.execTarget
+    : null;
 }
 
 export async function shellContainer(
   spec: ContainerSpec,
   deps: RunnerDeps = defaultDeps(),
   signal?: AbortSignal,
-  options: { allowProxyCreate?: boolean } = {},
+  options: { allowCreate?: boolean } = {},
 ): Promise<number> {
   throwIfAborted(signal);
-  const { state, target } = await resolveShellTarget(spec, deps);
+  const target = await findRunningShellTarget(spec, deps);
   throwIfAborted(signal);
   if (target) {
     const cmd = spec.cmd ?? ['/bin/bash'];
@@ -168,22 +279,20 @@ export async function shellContainer(
       '-w',
       spec.workingDir,
       target,
+      ...(spec.env.some((e) => e.startsWith('SSH_AUTH_SOCK='))
+        ? WITH_AGENT_RELAY
+        : []),
       ...cmd,
     ]);
   }
 
-  if (spec.proxyAuth && options.allowProxyCreate === false) {
+  if (options.allowCreate === false) {
     throw new Error(
-      'The existing proxy-backed container stopped before shell attach; retry the command to start a new session.',
+      'The running container stopped before the command could join it; retry the command to start a new container.',
     );
   }
 
-  await removeForFreshRun(spec.name, state, deps);
-  throwIfAborted(signal);
-  if (spec.proxyAuth) {
-    return runOwnedContainer(spec, deps, signal);
-  }
-  return deps.dockerSpawn(buildRunArgs(spec), spec.secretEnv);
+  return runOwnedContainer(spec, deps, signal);
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -198,8 +307,6 @@ async function runOwnedContainer(
   signal?: AbortSignal,
 ): Promise<number> {
   throwIfAborted(signal);
-  const createArgs = buildRunArgs(spec);
-  createArgs[0] = 'create';
   // `--cidfile` publishes the container ID before this call can return, so a
   // forced exit during create still knows what to remove.
   const cidDir = mkdtempSync(
@@ -210,11 +317,20 @@ async function runOwnedContainer(
   );
   chmodSync(cidDir, 0o700);
   const cidFile = join(cidDir, 'container-id');
-  createArgs.splice(1, 0, '--cidfile', cidFile);
+  const create = (portBindings = spec.portBindings) => {
+    const createArgs = buildRunArgs(spec, portBindings);
+    createArgs.splice(0, 1, 'create', '--cidfile', cidFile);
+    return deps.dockerExec(createArgs, spec.secretEnv);
+  };
   pendingCidfiles.add(cidFile);
   let created: { exitCode: number; stderr: string; stdout: string };
   try {
-    created = await deps.dockerExec(createArgs, spec.secretEnv);
+    created =
+      Object.keys(spec.portBindings).length === 0
+        ? await create()
+        : await withPortsLock(spec, async () =>
+            create(await freePorts(spec, deps)),
+          );
   } finally {
     pendingCidfiles.delete(cidFile);
     rmSync(cidDir, { force: true, recursive: true });
@@ -234,7 +350,7 @@ async function runOwnedContainer(
   }
   // Owned from here on: a forced exit may remove it, and a stale registration
   // is harmless (removing an already-gone container is a no-op).
-  ownedContainerIds.add(containerId);
+  ownedContainerIds.set(containerId, !spec.proxyAuth);
 
   if (signal?.aborted) {
     await removeOwnedContainer(containerId, deps);
@@ -253,7 +369,14 @@ async function runOwnedContainer(
   });
   const onAbort = () => {
     if (startRequested && !abortCleanup) {
-      abortCleanup = stopOwnedContainer(containerId, deps, () => startFinished);
+      abortCleanup = stopOwnedContainer(
+        containerId,
+        deps,
+        () => startFinished,
+        // With a TTY, Ctrl+C reaches the program as a key press, so a signal
+        // means that ccpod itself is being ended.
+        !spec.tty && signal?.reason === 'SIGINT',
+      );
       // Install a rejection handler immediately while attach/start is pending.
       void abortCleanup.then(resolveAbortedCleanup, rejectAbortedCleanup);
     }
@@ -283,7 +406,8 @@ async function runOwnedContainer(
         ),
       ]);
       if (outcome.kind === 'finished') {
-        exitCode = outcome.code;
+        // Interrupted is not done, even if the program ended cleanly.
+        exitCode = signal.aborted ? outcome.code || 130 : outcome.code;
       } else if (outcome.kind === 'failed') {
         callbackError = outcome.error;
       } else if (outcome.kind === 'cleanup-failed') {
@@ -340,6 +464,9 @@ async function runOwnedContainer(
         state === 'paused' ||
         state === 'restarting'
       ) {
+        if (spec.tty && callbackError === undefined) {
+          console.log(`Detached from ${spec.name}; stopping it.`);
+        }
         await stopOwnedContainer(containerId, deps, () => startFinished);
       }
     }
@@ -360,11 +487,14 @@ async function runOwnedContainer(
 }
 
 const START_CANCELLATION_WAIT_MS = 30_000;
+// How long the program may take to finish after a Ctrl+C.
+const INTERRUPT_WAIT_MS = 5000;
 
 async function stopOwnedContainer(
   containerId: string,
   deps: RunnerDeps,
   startFinished: () => boolean,
+  interrupt = false,
   deadline = Date.now() + START_CANCELLATION_WAIT_MS,
 ): Promise<boolean> {
   const state = await inspectOwnedContainerState(containerId, deps.dockerExec);
@@ -390,10 +520,24 @@ async function stopOwnedContainer(
       return false;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    return stopOwnedContainer(containerId, deps, startFinished, deadline);
+    return stopOwnedContainer(
+      containerId,
+      deps,
+      startFinished,
+      interrupt,
+      deadline,
+    );
+  }
+  if (interrupt) {
+    await deps.dockerExec(['kill', '--signal', 'INT', containerId]);
+    await deps
+      .dockerExec(['wait', containerId], undefined, {
+        timeoutMs: INTERRUPT_WAIT_MS,
+      })
+      .catch(() => {});
   }
   const stopped = await deps.dockerExec(['stop', '-t', '5', containerId]);
-  if (stopped.exitCode !== 0) {
+  if (stopped.exitCode !== 0 && !isGoneOrGoing(stopped.stderr)) {
     throw new Error(
       `Failed to stop owned container '${containerId}': ${stopped.stderr}`,
     );
@@ -540,8 +684,13 @@ async function warnIfSpecChanged(
   }
 }
 
-function buildRunArgs(spec: ContainerSpec): string[] {
-  const args = buildBaseArgs(spec);
+function buildRunArgs(
+  spec: ContainerSpec,
+  portBindings = spec.portBindings,
+): string[] {
+  const args = buildBaseArgs({ ...spec, portBindings });
+  // Of the wanted options, so that reattaching does not warn about a left-out
+  // port.
   args.splice(1, 0, '--label', `${LABEL_SPEC}=${specHash(spec)}`);
   return args;
 }
@@ -555,6 +704,10 @@ function buildBaseArgs(spec: ContainerSpec): string[] {
     args.push('-i');
   }
 
+  if (spec.autoRemove) {
+    args.push('--rm');
+  }
+
   args.push('--name', spec.name, '-w', spec.workingDir);
 
   for (const e of spec.env) {
@@ -565,9 +718,7 @@ function buildBaseArgs(spec: ContainerSpec): string[] {
   for (const key of Object.keys(spec.secretEnv)) {
     args.push('-e', key);
   }
-  for (const b of spec.binds) {
-    args.push('-v', b);
-  }
+  args.push(...mountArgs(spec.binds));
 
   for (const [key, val] of Object.entries(spec.labels)) {
     args.push('--label', `${key}=${val}`);

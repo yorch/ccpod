@@ -7,7 +7,6 @@ let warnedStaleHost = false;
 export function detectRuntime(): DetectedRuntime {
   const home = process.env.HOME ?? '';
   const xdgRuntimeDir = process.env.XDG_RUNTIME_DIR ?? '';
-  const dockerSock = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
 
   // An explicit DOCKER_HOST is the user's choice (remote daemon, docker
   // context, rootless): honor it instead of guessing. A unix:// path that no
@@ -29,6 +28,12 @@ export function detectRuntime(): DetectedRuntime {
     }
   }
 
+  // Also an explicit choice, so it goes before every guess below.
+  const envSocket = process.env.DOCKER_SOCKET_PATH;
+  if (envSocket && existsSync(envSocket)) {
+    return { name: 'docker', socketPath: envSocket };
+  }
+
   const candidates = [
     {
       name: 'orbstack',
@@ -37,7 +42,8 @@ export function detectRuntime(): DetectedRuntime {
     {
       name: 'docker',
       sockets: [
-        dockerSock,
+        // An override that does not exist still replaces the default path.
+        envSocket ?? '/var/run/docker.sock',
         `${home}/.docker/run/docker.sock`,
         // Rootless Docker
         ...(xdgRuntimeDir ? [`${xdgRuntimeDir}/docker.sock`] : []),

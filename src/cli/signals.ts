@@ -11,27 +11,21 @@ function handledSignals(): ('SIGHUP' | 'SIGINT' | 'SIGTERM')[] {
 
 /**
  * Turn termination signals into an AbortSignal so the caller can stop its own
- * container in order.
- *
- * With `keepListening` (proxy mode, where shutdown is coordinated) the first
- * signal aborts and a second one exits at once, after removing whatever this
- * process still owns. Without it, the default behaviour returns after the first.
+ * container in order; its reason is the signal name. A second signal exits at
+ * once, after giving up whatever containers this process still owns.
  */
-export function installSignalForwarding(keepListening = false): {
+export function installSignalForwarding(): {
   detach: () => void;
   signal: AbortSignal;
 } {
   const signals = handledSignals();
   const controller = new AbortController();
-  const handler = () => {
+  const handler = (name: NodeJS.Signals) => {
     if (controller.signal.aborted) {
       forceRemoveOwnedContainers();
       process.exit(130);
     }
-    controller.abort();
-    if (!keepListening) {
-      detach();
-    }
+    controller.abort(name);
   };
   const detach = () => {
     for (const name of signals) {

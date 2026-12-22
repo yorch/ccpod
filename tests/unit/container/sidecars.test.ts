@@ -1,5 +1,7 @@
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -7,7 +9,9 @@ import {
   mock,
   spyOn,
 } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ServiceConfig } from '../../../src/types/index.ts';
 
 type ExecResult = { exitCode: number; stdout: string; stderr: string };
@@ -33,6 +37,7 @@ let startThrows = false;
 let createThrows = false;
 let healthSequence: string[] = [];
 let replaceDuringReadiness = false;
+let networkExists = true;
 const dockerExecMock = mock(
   async (
     args: string[],
@@ -41,6 +46,10 @@ const dockerExecMock = mock(
   ): Promise<ExecResult> => {
     execCalls.push({ args, extraEnv, options });
     if (args[0] === 'network') {
+      if (args[1] === 'inspect' && !networkExists) {
+        return { exitCode: 1, stderr: 'not found', stdout: '' };
+      }
+      networkExists = args[1] !== 'rm';
       return { exitCode: 0, stderr: '', stdout: '' };
     }
     if (args[0] === 'inspect') {
@@ -121,6 +130,20 @@ mock.module('../../../src/runtime/docker.ts', () => ({
 const { startSidecars, sidecarNetworkName, removeSidecarNetwork } =
   await import('../../../src/container/sidecars.ts');
 
+const previousHome = process.env.CCPOD_TEST_DIR;
+const home = mkdtempSync(join(tmpdir(), 'ccpod-sidecars-'));
+beforeAll(() => {
+  process.env.CCPOD_TEST_DIR = home;
+});
+afterAll(() => {
+  if (previousHome === undefined) {
+    delete process.env.CCPOD_TEST_DIR;
+  } else {
+    process.env.CCPOD_TEST_DIR = previousHome;
+  }
+  rmSync(home, { force: true, recursive: true });
+});
+
 beforeEach(() => {
   execCalls = [];
   containers = new Map();
@@ -131,6 +154,7 @@ beforeEach(() => {
   createThrows = false;
   healthSequence = [];
   replaceDuringReadiness = false;
+  networkExists = true;
   dockerExecMock.mockClear();
 });
 afterEach(() => {
@@ -147,6 +171,26 @@ const removedIds = () =>
 const containerName = (service: string) => `ccpod-svc-prof-abc123-${service}`;
 
 describe('startSidecars', () => {
+  it('starts each service once when two sessions start together', async () => {
+    const start = () =>
+      startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+    await Promise.all([start(), start(), start()]);
+    expect(startedIds()).toEqual(['owned-1']);
+  });
+
+  it('removes the network of a failed start only when it made it', async () => {
+    startFailure = 'no such command';
+    const removals = () =>
+      execCalls.filter(({ args }) => args[1] === 'rm' && args[2] === 'n');
+    const start = () =>
+      startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+    await expect(start()).rejects.toThrow('no such command');
+    expect(removals()).toHaveLength(0);
+    networkExists = false;
+    await expect(start()).rejects.toThrow('no such command');
+    expect(removals()).toHaveLength(1);
+  });
+
   it('no-ops for empty service lists', async () => {
     await startSidecars({}, 'ccpod-net-abc', 'prof', 'abc123');
     expect(execCalls).toEqual([]);

@@ -1,14 +1,24 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { relative, sep } from 'node:path';
+import {
+  CONTAINER_CONFIG_DIR,
+  CONTAINER_CREDENTIALS_DIR,
+  CONTAINER_PLUGINS_DIR,
+  CONTAINER_STATE_DIR,
+  CONTAINER_WORKSPACE,
+} from '../constants.ts';
+import { pluginsVolumeName } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
-import { detectRuntime } from '../runtime/detector.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
+import { hostBind } from './mounts.ts';
+import { sshAccess } from './ssh.ts';
 
 export const LABEL_PROFILE = 'ccpod.profile';
 export const LABEL_PROJECT = 'ccpod.project';
+/** Name given with `--session` (absent on the default session). */
+export const LABEL_SESSION = 'ccpod.session';
 export const LABEL_TYPE = 'ccpod.type';
 export const LABEL_VERSION = 'ccpod.version';
 export const LABEL_WORKDIR = 'ccpod.workdir';
@@ -25,6 +35,8 @@ export interface ProxyInjection {
 const ANTHROPIC_HOSTS: Record<ResolvedConfig['auth']['type'], string[]> = {
   'api-key': ['api.anthropic.com'],
   oauth: ['api.anthropic.com', 'claude.ai', 'platform.claude.com'],
+  // Never refreshed, so no login hosts.
+  'oauth-token': ['api.anthropic.com'],
   // The host-side proxy talks to the API; the container only needs the proxy.
   proxy: [],
 };
@@ -37,12 +49,18 @@ export interface BuildSpecOptions {
   /** Where to start inside the project (default: its root). */
   cwd?: string;
   mode?: ContainerMode;
+  /** Remove the container when it exits. */
+  oneOff?: boolean;
   proxy?: ProxyInjection;
+  /** Claude mode: container to create. Shell mode: container to join. */
+  session?: string;
   /** Keep stdin open (default: only with a TTY). */
   stdin?: boolean;
 }
 
 export interface ContainerSpec {
+  autoRemove?: boolean;
+  /** `-v` or `--mount` values, see mounts.ts. */
   binds: string[];
   capAdd?: string[];
   cmd?: string[];
@@ -68,6 +86,11 @@ export interface ContainerSpec {
   tmpfs?: Record<string, string>;
   tty: boolean;
   workingDir: string;
+}
+
+/** Short random suffix for the name of a one-off container. */
+export function randomSuffix(): string {
+  return randomBytes(4).toString('hex');
 }
 
 export function computeProjectHash(projectDir: string): string {
@@ -96,8 +119,8 @@ function containerWorkdir(projectDir: string, cwd: string): string {
     rel = '';
   }
   return rel === '' || rel.split(sep)[0] === '..'
-    ? '/workspace'
-    : `/workspace/${rel}`;
+    ? CONTAINER_WORKSPACE
+    : `${CONTAINER_WORKSPACE}/${rel}`;
 }
 
 // Root on the host is not remapped (claude refuses to run as root), so `node`
@@ -124,6 +147,66 @@ function hostIds(projectDir: string): { gid: number; uid: number } | null {
   return null;
 }
 
+// Defense-in-depth: the resolver already blocks CCPOD_* and DOCKER_* from
+// project env. A CCPOD_* could override the control vars ccpod sets itself
+// (docker's last `-e` wins), and a DOCKER_* (e.g. DOCKER_HOST) would redirect
+// the docker CLI if it ever reached its environment.
+export function stripControlEnv(
+  env: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !/^(CCPOD|DOCKER)_/i.test(key)),
+  );
+}
+
+// The entrypoint starts the egress proxy on this port. Set here as well so that
+// `docker exec` sessions get the variables.
+const EGRESS_PROXY_URL = 'http://127.0.0.1:3118';
+
+function hostnameFilterEnv(
+  config: ResolvedConfig,
+  allowed: string[],
+  secretEnv: Record<string, string>,
+): string[] {
+  // Sidecars are on the container's own network, and rarely speak HTTP: they
+  // are allowed by address. CCPOD_ALLOWED_HOSTS has only them, so an image that
+  // knows nothing of this filter blocks the other hosts.
+  const services = Object.keys(config.services);
+  const direct = allowed.filter((host) => services.includes(host));
+  const names = allowed.filter((host) => !services.includes(host));
+  const noProxy = ['localhost', '127.0.0.1', '::1', ...services];
+  if (config.auth.type === 'proxy') {
+    noProxy.push('host.docker.internal');
+  }
+  const proxyEnv: Record<string, string> = {
+    HTTP_PROXY: EGRESS_PROXY_URL,
+    HTTPS_PROXY: EGRESS_PROXY_URL,
+    NO_PROXY: noProxy.join(','),
+  };
+  const overridden = Object.keys(secretEnv).filter(
+    (key) => key.toUpperCase() in proxyEnv,
+  );
+  for (const key of overridden) {
+    delete secretEnv[key];
+  }
+  if (overridden.length > 0) {
+    console.warn(
+      `Warning: network.filter: hostname sets its own proxy; ignoring ${overridden.join(', ')}.`,
+    );
+  }
+  return [
+    'CCPOD_NETWORK_FILTER=hostname',
+    `CCPOD_ALLOWED_HOSTNAMES=${names.join(',')}`,
+    ...(direct.length > 0 ? [`CCPOD_ALLOWED_HOSTS=${direct.join(',')}`] : []),
+    ...Object.entries(proxyEnv).flatMap(([key, value]) => [
+      `${key}=${value}`,
+      `${key.toLowerCase()}=${value}`,
+    ]),
+    // Node.js itself (fetch, http) needs to be told to use them.
+    ...('NODE_USE_ENV_PROXY' in secretEnv ? [] : ['NODE_USE_ENV_PROXY=1']),
+  ];
+}
+
 export function buildContainerSpec(
   config: ResolvedConfig,
   projectDir: string,
@@ -133,37 +216,52 @@ export function buildContainerSpec(
 ): ContainerSpec {
   const mode = opts.mode ?? 'claude';
   const hash = computeProjectHash(projectDir);
+  const defaultName = `ccpod-${config.profileName}-${hash}`;
+  const mainName = opts.session
+    ? `${defaultName}-s-${opts.session}`
+    : defaultName;
   const credentialsDir = getCredentialsDir(config.profileName);
   const isProxyAuth = config.auth.type === 'proxy';
 
   const binds = [
-    `${projectDir}:/workspace:rw`,
-    `${config.mergedConfigDir}:/ccpod/config:ro`,
+    hostBind(projectDir, CONTAINER_WORKSPACE, 'rw'),
+    hostBind(config.mergedConfigDir, CONTAINER_CONFIG_DIR, 'ro'),
   ];
 
   // Proxy mode doesn't use a credential file — the sentinel API key and
   // ANTHROPIC_BASE_URL are injected as env vars. Skip the credentials mount
   // so no OAuth tokens enter the container.
   if (!isProxyAuth) {
-    binds.push(`${credentialsDir}:/ccpod/credentials:rw`);
+    binds.push(hostBind(credentialsDir, CONTAINER_CREDENTIALS_DIR, 'rw'));
   }
 
-  if (config.ssh.mountSshDir) {
-    binds.push(`${homedir()}/.ssh:/home/node/.ssh:ro`);
-  }
+  const ssh = sshAccess(config.ssh);
+  binds.push(...ssh.binds);
 
-  binds.push(`ccpod-plugins-${config.profileName}:/ccpod/plugins`);
+  binds.push(
+    `${pluginsVolumeName(config.profileName)}:${CONTAINER_PLUGINS_DIR}`,
+  );
   if (config.state === 'persistent') {
     const projectHash =
       config.stateIsolation === 'per-project' ? hash : undefined;
     binds.push(
-      `${getStateDir(config.profileName, projectHash, projectHash ? projectDir : undefined)}:/ccpod/state:rw`,
+      hostBind(
+        getStateDir(
+          config.profileName,
+          projectHash,
+          projectHash ? projectDir : undefined,
+        ),
+        CONTAINER_STATE_DIR,
+        'rw',
+      ),
     );
   }
 
+  binds.push(...(config.git?.binds ?? []));
+
   const tmpfs: Record<string, string> = {};
   if (config.state === 'ephemeral') {
-    tmpfs['/ccpod/state'] = 'rw,noexec,nosuid,size=256m';
+    tmpfs[CONTAINER_STATE_DIR] = 'rw,noexec,nosuid,size=256m';
   }
 
   const portBindings: Record<
@@ -186,18 +284,7 @@ export function buildContainerSpec(
   // and transported through a private temporary env-file for Docker run/create,
   // never as values in argv or the Docker client's process environment.
   // ccpod's own control vars below are not secret and stay as plain flags.
-  // Defense-in-depth: strip CCPOD_* and DOCKER_* from secretEnv even though
-  // the resolver already blocks them from project env. A CCPOD_* in secretEnv
-  // could override the control vars we construct below (docker's last `-e`
-  // wins), and a DOCKER_* (e.g. DOCKER_HOST) would redirect the docker CLI
-  // itself when dockerSpawn merges extraEnv into its environment.
-  const secretEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(config.env)) {
-    const upper = k.toUpperCase();
-    if (!upper.startsWith('CCPOD_') && !upper.startsWith('DOCKER_')) {
-      secretEnv[k] = v;
-    }
-  }
+  const secretEnv = stripControlEnv(config.env);
   // Proxy injection happens here (after the CCPOD_*/DOCKER_* strip above) so
   // callers never have to mutate a built spec. The container runs claude in
   // API-key mode with the sentinel key; the proxy swaps in the real token.
@@ -223,8 +310,13 @@ export function buildContainerSpec(
   // tell one project's Claude trust decisions from another's.
   env.push(`CCPOD_PROJECT_HASH=${hash}`);
 
+  env.push(...(config.git?.env ?? []));
+
   if (isProxyAuth) {
     env.push('CCPOD_PROXY_AUTH=1');
+  }
+  if (config.auth.type === 'oauth-token') {
+    env.push('CCPOD_TOKEN_AUTH=1');
   }
 
   if (config.plugins.length > 0) {
@@ -248,42 +340,36 @@ export function buildContainerSpec(
         ...config.network.allow,
       ]),
     ];
-    if (allowed.length > 0) {
+    if (config.network.filter === 'hostname') {
+      env.push(...hostnameFilterEnv(config, allowed, secretEnv));
+    } else if (allowed.length > 0) {
       env.push(`CCPOD_ALLOWED_HOSTS=${allowed.join(',')}`);
     }
   }
 
-  if (config.ssh.agentForward && process.env.SSH_AUTH_SOCK) {
-    const sshSock = process.env.SSH_AUTH_SOCK;
-    const runtime = detectRuntime();
-    if (runtime.name === 'podman') {
-      console.warn(
-        'Warning: ssh.agentForward is not supported with Podman (host Unix sockets cannot be bind-mounted into the Podman VM). Skipping.',
-      );
-    } else if (sshSock.includes(':')) {
-      console.warn(
-        'Warning: SSH_AUTH_SOCK contains ":" and cannot be bind-mounted safely. Skipping ssh.agentForward.',
-      );
-    } else {
-      env.push('SSH_AUTH_SOCK=/run/host-services/ssh-auth.sock');
-      binds.push(`${sshSock}:/run/host-services/ssh-auth.sock:ro`);
-    }
-  }
+  env.push(...ssh.env);
 
   return {
+    // A shell container serves one command, so it would only pile up.
+    ...(opts.oneOff || mode === 'shell' ? { autoRemove: true } : {}),
     binds,
     env,
     image: config.image,
     labels: {
       [LABEL_PROFILE]: config.profileName,
       [LABEL_PROJECT]: hash,
+      ...(opts.session && mode === 'claude'
+        ? { [LABEL_SESSION]: opts.session }
+        : {}),
       [LABEL_TYPE]: mode === 'shell' ? 'shell' : 'main',
       [LABEL_VERSION]: VERSION,
       [LABEL_WORKDIR]: projectDir,
     },
     ...(capAdd.length > 0 ? { capAdd } : {}),
     ...(securityOpt.length > 0 ? { securityOpt } : {}),
-    name: `ccpod-${config.profileName}-${hash}${mode === 'shell' ? '-shell' : ''}`,
+    // Unique: sharing one would end the second command with the first.
+    name:
+      mode === 'shell' ? `${defaultName}-shell-${randomSuffix()}` : mainName,
     networkMode: networkName ?? 'bridge',
     openStdin: opts.stdin ?? tty,
     // A shell container must not publish the main container's ports, or it
@@ -297,7 +383,7 @@ export function buildContainerSpec(
     ...(mode === 'shell'
       ? {
           cmd: opts.cmd ?? ['/bin/bash'],
-          execTarget: `ccpod-${config.profileName}-${hash}`,
+          execTarget: mainName,
         }
       : config.claudeArgs.length > 0
         ? { cmd: ['claude', ...config.claudeArgs] }

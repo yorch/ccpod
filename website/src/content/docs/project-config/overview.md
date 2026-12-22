@@ -11,7 +11,7 @@ A profile is global to your machine. A **project config** lives in a repo and ov
 - Expose extra ports (published on `127.0.0.1` only).
 - Set extra env vars.
 - Add sidecar services that only this project needs (if the profile allows it).
-- Append to (or replace) `CLAUDE.md`.
+- Add a `CLAUDE.md` to the profile's, or replace the profile's with it.
 - Pass extra flags to `claude` on every run (`claudeArgs`).
 
 ## What a project can't do
@@ -24,7 +24,7 @@ A `.ccpod.yml` ships with the code you are about to run in a sandbox, so it is *
 - **`env:`** may not use `${VAR}` interpolation, may not set sensitive keys (credentials/endpoints, proxies, TLS trust, `PATH`/`LD_*`-style hijack vars, `CCPOD_*`, `DOCKER_*`), and bare names that forward a host variable are ignored unless the profile lists them in `allowProjectEnvForward`.
 - **`profile:`** needs your one-time approval the first time a project picks a profile (remembered in `~/.ccpod/trusted-projects.json`); `--profile` skips the prompt.
 - **`.claude/`** is not copied into the user-level config. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt.
-- **`CLAUDE.md`** is read only if it is a regular file, or a symlink that resolves to a regular file inside the project; other symlinks are ignored with a warning.
+- **`CLAUDE.md`** is read only if it is a regular file, or a symlink that resolves to a regular file inside the project; other symlinks are ignored with a warning. Claude reads it from `/workspace`, so a relative symlink works there; for an absolute one, ccpod adds the content to the user-level `CLAUDE.md` instead.
 
 ## Example
 
@@ -64,10 +64,10 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `merge` | `deep` \| `override` | How to combine ccpod settings with the profile. `deep` (default): project adds to/appends profile values. `override`: project sections fully replace the profile's (omitted fields revert to schema defaults; `ports.list` is always concatenated). See [Merge Strategies](../merge/). |
 | `claudeArgs` | string[] | Extra CLI flags passed to `claude`. Deep: appended after profile args. Override: replaces. |
 | `init` | string[] | Shell commands run in `/workspace` as `node` before Claude starts. Deep: appended after profile commands. Override: replaces. Ignored when profile has `isolation: true`. |
-| `config.claudeMd` | `append` \| `override` | How to combine `CLAUDE.md` files. |
+| `config.claudeMd` | `append` \| `override` | `append`: Claude gets the profile's `CLAUDE.md` and the project's. `override`: only the project's, if it has one. |
 | `network` | — | Not honored. Network policy is profile-owned; a project `network:` block is ignored with a warning. See [Network Policy](../../features/network/). |
 | `ports` | object | Extra port mappings (`list`, `autoDetectMcp`). |
-| `services` | object | Extra sidecars; merged by key. **Ignored unless the profile sets `allowProjectServices: true`.** |
+| `services` | object | Extra sidecars; one with the name of a profile sidecar replaces it. **Ignored unless the profile sets `allowProjectServices: true`.** |
 | `env` | string[] | Extra env entries. Each is `KEY=value` (literal), or a bare `KEY` (forward host var — **ignored unless the profile lists `KEY` in `allowProjectEnvForward`**). Unlike profile and `--env`, project entries may **not** use `${VAR}` interpolation — a malicious project repo could otherwise exfiltrate host secrets. See [profile env reference](../../profiles/configuration/#env). |
 
 > **Note:** If the profile has [`isolation: true`](../../profiles/configuration/#isolation), this entire file is ignored — the profile config is used as-is regardless of what `.ccpod.yml` contains.

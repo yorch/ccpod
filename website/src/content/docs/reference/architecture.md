@@ -52,7 +52,7 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 3. Merge
 
-`src/config/merger.ts` combines profile + project per the documented [merge strategies](../../project-config/merge/). `CLAUDE.md` files are handled separately by `mergeClaudes()` (append vs. override).
+`src/config/merger.ts` combines profile + project per the documented [merge strategies](../../project-config/merge/). `CLAUDE.md` is handled separately by `planClaudeMd()` (`src/config/claude-md.ts`): ccpod writes the profile's file, and Claude reads the project's itself.
 
 ### 4. Auth
 
@@ -60,7 +60,7 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 5. Write merged config
 
-`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. The project's `.claude/` is not part of it. The project `CLAUDE.md` is read only when it resolves to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
+`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). Files over 1 MiB are identified by size and mtime instead of content. The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. The project's `.claude/` is not part of it. The project `CLAUDE.md` is read only when it resolves to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
 
 ### 6. Build container spec
 
@@ -85,13 +85,13 @@ The base image (`ghcr.io/yorch/ccpod`) ships an entrypoint that assembles `~/.cl
 /ccpod/config       → copied into ~/.claude (settings, CLAUDE.md, skills, hooks)
 /ccpod/credentials  → copied (overlays config defaults if same filename)
 /ccpod/plugins      → symlinked as ~/.claude/plugins
-/ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/)
+/ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/, history.jsonl)
                       only when state: persistent
 ```
 
 Then it delta-installs any plugins listed in `CCPOD_PLUGINS_TO_INSTALL` (the full declared `plugins:` list from the profile — the entrypoint skips those recorded in `installed_plugins.json` and prints the ones that fail) and `exec`s the Claude binary.
 
-If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rules (ACCEPT loopback/established, DNS to the `/etc/resolv.conf` nameservers only, the auth proxy port, and resolved allowed hosts, DROP all else) before launching Claude. The container must have `--cap-add NET_ADMIN` for this — ccpod adds it automatically when `network.policy: restricted`, together with `--security-opt no-new-privileges`.
+If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rules (by default: ACCEPT loopback/established, DNS to the `/etc/resolv.conf` nameservers only, the auth proxy port, and resolved allowed hosts, DROP all else) before launching Claude. With `network.filter: hostname` it starts a filtering proxy instead and lets only that reach DNS and the outside; see [Network Policy](../../features/network/#filter-by-host-name). The container must have `--cap-add NET_ADMIN` for this — ccpod adds it automatically when `network.policy: restricted`, together with `--security-opt no-new-privileges`.
 
 ## Module map
 
@@ -113,6 +113,7 @@ If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rul
 | `src/mcp/parser.ts` | Parse `.mcp.json`, extract HTTP/SSE ports. |
 | `src/image/manager.ts` | Pull or `docker build` the image. |
 | `src/auth/resolver.ts` | Resolve auth block to env/creds. |
+| `src/auth/detector.ts` | Find auth sources on the host for the setup wizard. |
 
 ## Container labels
 
@@ -122,7 +123,8 @@ All ccpod-managed containers get these labels for discovery (used by `ccpod ps` 
 |---|---|
 | `ccpod.profile` | profile name |
 | `ccpod.project` | First 16 hex chars of SHA-256 over the resolved (realpath) project path |
-| `ccpod.type` | `main` or sidecar service name |
+| `ccpod.type` | `main`, `shell` or sidecar service name |
+| `ccpod.session` | name given with `ccpod run --session`, or `run-<id>` for a headless run; absent on the default session |
 | `ccpod.version` | ccpod binary version |
 
 ## Security invariants
@@ -131,7 +133,7 @@ All ccpod-managed containers get these labels for discovery (used by `ccpod ps` 
 - `--file` paths are rejected if absolute or starting with `..`.
 - Merged config dirs are written mode `0o700`, files `0o600`.
 - `SSH_AUTH_SOCK` is rejected if it contains `:`.
-- `DOCKER_SOCKET_PATH` env var lets ops override the hardcoded socket path for non-standard setups.
+- `DOCKER_SOCKET_PATH` env var selects the socket for non-standard setups, before any auto-detection.
 
 ## See also
 

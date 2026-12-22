@@ -7,6 +7,7 @@ import {
   mock,
   spyOn,
 } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,10 +32,13 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 
 // Mock image manager to avoid real docker calls.
 const ensureImageMock = mock(async () => {});
+const assertHostnameFilterSupportMock = mock(async (_image: string) => {});
 mock.module('../../../../src/image/manager.ts', () => ({
+  assertHostnameFilterSupport: assertHostnameFilterSupportMock,
   buildImage: mock(async () => {}),
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
+  warnOutdatedImage: mock(async () => {}),
 }));
 
 // Mock writer to avoid filesystem writes. Keep the real exports (e.g.
@@ -123,6 +127,36 @@ describe('setupContainer error handling (M7)', () => {
     }
   });
 
+  it('does not start on an image that cannot filter by host name', async () => {
+    const run = async (name: string, network: object) => {
+      const dir = join(tmpDir, 'profiles', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'profile.yml'),
+        yamlStringify({
+          config: { path: '/tmp', source: 'local' },
+          image: { use: 'some-image' },
+          name,
+          network,
+          services: { db: { image: 'db' } },
+        }),
+      );
+      return setupContainer({ profile: name }, tmpDir);
+    };
+    assertHostnameFilterSupportMock.mockImplementation(async (image) => {
+      throw new Error(`no support in ${image}`);
+    });
+    try {
+      await expect(
+        run('by-name', { filter: 'hostname', policy: 'restricted' }),
+      ).rejects.toThrow('no support in some-image');
+      expect(startSidecarsMock).not.toHaveBeenCalled();
+      await run('by-address', { policy: 'restricted' });
+    } finally {
+      assertHostnameFilterSupportMock.mockImplementation(async () => {});
+    }
+  });
+
   it('rejects invalid merged service dependencies before image or Docker effects', async () => {
     for (const [name, services, message] of [
       [
@@ -195,6 +229,39 @@ describe('setupContainer error handling (M7)', () => {
     ).rejects.toThrow(/prior interactive login/);
   });
 
+  it('needs the long-lived token for run, but not for shell', async () => {
+    const profileDir = join(tmpDir, 'profiles', 'tok');
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(
+      join(profileDir, 'profile.yml'),
+      yamlStringify({
+        auth: { tokenEnv: 'CCPOD_TEST_TOKEN', type: 'oauth-token' },
+        config: { path: '/tmp', source: 'local' },
+        name: 'tok',
+      }),
+    );
+    const args = { envArgs: ['ANTHROPIC_API_KEY=other'], profile: 'tok' };
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(setupContainer(args, tmpDir)).rejects.toThrow(
+        /CCPOD_TEST_TOKEN is not set/,
+      );
+      const shell = await setupContainer(
+        { ...args, allowMissingAuth: true },
+        tmpDir,
+      );
+      expect(shell.config.env).toEqual({});
+      process.env.CCPOD_TEST_TOKEN = 'sk-ant-oat01-x';
+      const run = await setupContainer(args, tmpDir);
+      expect(run.config.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x',
+      });
+    } finally {
+      delete process.env.CCPOD_TEST_TOKEN;
+      warn.mockRestore();
+    }
+  });
+
   it('rejects invalid profile name via validateProfileArg', async () => {
     // validateProfileArg calls process.exit(1) — spy on it to throw instead
     const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
@@ -244,6 +311,54 @@ describe('setupContainer and the project', () => {
     const project = writeFiles({ isolation: true });
     const { config } = await setupContainer({ profile: 'p' }, project);
     expect(config.claudeArgs).toEqual(['--setting-sources', 'user']);
+  });
+
+  it('mounts the repository of a worktree unless isolated or turned off', async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        { cwd, stdio: 'pipe' },
+      );
+    const main = join(tmpDir, 'main');
+    const project = join(tmpDir, 'wt');
+    mkdirSync(main);
+    git(main, 'init', '-q');
+    git(main, 'commit', '-q', '--allow-empty', '-m', 'first');
+    git(main, 'worktree', 'add', '-q', project);
+    const gitconfig = join(tmpDir, 'gitconfig');
+    writeFileSync(gitconfig, '[user]\nname = Host\n');
+    const savedGlobal = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gitconfig;
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const setup = async (profile: object) => {
+      writeFiles(profile);
+      const { config } = await setupContainer({ profile: 'p' }, project);
+      return {
+        identity: config.git?.env.includes('CCPOD_GIT_USER_NAME=Host'),
+        mounted: (config.git?.binds.length ?? 0) > 0,
+      };
+    };
+    try {
+      expect(await setup({})).toEqual({ identity: true, mounted: true });
+      expect(await setup({ isolation: true })).toEqual({
+        identity: true,
+        mounted: false,
+      });
+      expect(await setup({ git: { worktree: true }, isolation: true })).toEqual(
+        { identity: true, mounted: true },
+      );
+      expect(
+        await setup({ git: { identity: false, worktree: false } }),
+      ).toEqual({ identity: false, mounted: false });
+    } finally {
+      warn.mockRestore();
+      if (savedGlobal === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = savedGlobal;
+      }
+    }
   });
 
   it('publishes a host port once, the profile winning over .mcp.json', async () => {

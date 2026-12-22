@@ -7,6 +7,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -14,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isInsideDir } from './project-files.ts';
 
 // Parent directory for all merged-config output. On a shared host /tmp is
 // world-writable, so the deterministic `ccpod-<hash>` path could be pre-seeded
@@ -38,7 +41,15 @@ function secureParentDir(): string {
   return dir;
 }
 
-function hashDir(dir: string, hash: ReturnType<typeof createHash>): void {
+// Larger files are identified by size and mtime: reading them all would be felt
+// on every start (about 150 ms per 100 MB).
+const CONTENT_HASH_MAX_BYTES = 1024 * 1024;
+
+function hashDir(
+  dir: string,
+  hash: ReturnType<typeof createHash>,
+  isTopLevel = true,
+): void {
   if (!existsSync(dir)) {
     return;
   }
@@ -52,10 +63,30 @@ function hashDir(dir: string, hash: ReturnType<typeof createHash>): void {
       continue;
     }
     if (stat.isDirectory()) {
-      hash.update(`${entry}/`);
-      hashDir(p, hash);
+      hash.update(`${JSON.stringify(entry)}{`);
+      hashDir(p, hash, false);
+      hash.update('}');
+    } else if (
+      isTopLevel &&
+      (RESERVED_ASSETS.has(entry) || CREDENTIAL_ASSETS.has(entry))
+    ) {
+      // Never copied, so only its presence matters (a new credentials file
+      // must reach the warning in copyAssets).
+      hash.update(JSON.stringify([entry]));
     } else {
-      hash.update(`${entry}:${stat.mtimeMs}:${stat.size}`);
+      // The mode is copied too: a hook that turns executable is a change.
+      const byContent = stat.isFile() && stat.size <= CONTENT_HASH_MAX_BYTES;
+      hash.update(
+        JSON.stringify([
+          entry,
+          stat.mode,
+          stat.size,
+          byContent ? null : stat.mtimeMs,
+        ]),
+      );
+      if (byContent) {
+        hash.update(createHash('sha256').update(readFileSync(p)).digest());
+      }
     }
   }
 }
@@ -74,10 +105,16 @@ function copyTreeSkipSymlinks(src: string, dest: string): void {
   if (stat.isDirectory()) {
     mkdirSync(dest, { recursive: true });
     for (const entry of readdirSync(src)) {
+      if (IGNORED_ASSETS.has(entry)) {
+        continue;
+      }
       copyTreeSkipSymlinks(join(src, entry), join(dest, entry));
     }
-  } else {
+  } else if (stat.isFile()) {
     copyFileSync(src, dest);
+  } else {
+    // Opening a FIFO would wait for ever.
+    console.warn(`Warning: ${src} is not a regular file and was not copied.`);
   }
 }
 
@@ -85,11 +122,13 @@ const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
-const CACHE_FORMAT_VERSION = 5;
+const CACHE_FORMAT_VERSION = 8;
 
-// VCS metadata: useless to Claude, and a git-sourced profile's .git/config can
-// hold a token embedded in the remote URL.
-const IGNORED_ASSETS = new Set(['.git']);
+// VCS metadata, at any depth (a vendored skill repository has its own): useless
+// to Claude, and .git/config can hold a token embedded in the remote URL. The
+// notice marker is ccpod's own (a profile without a config/ dir is its own
+// config dir).
+const IGNORED_ASSETS = new Set(['.git', '.ccpod-state-notice']);
 
 // Credential files must never be copied into the (container-visible) config
 // dir; auth is handled by `auth.type`.
@@ -126,6 +165,15 @@ export function writeMergedConfig<T extends object>(
   mergedSettings: T,
   initCommands: string[] = [],
 ): string {
+  const parentDir = secureParentDir();
+  if (
+    existsSync(profileConfigDir) &&
+    isInsideDir(realpathSync(profileConfigDir), realpathSync(parentDir))
+  ) {
+    throw new Error(
+      `The profile's config directory ${profileConfigDir} contains the system temp directory; point config.path at a directory of its own.`,
+    );
+  }
   const content = JSON.stringify({
     cacheFormatVersion: CACHE_FORMAT_VERSION,
     claudeMd: mergedClaudeMd,
@@ -134,7 +182,6 @@ export function writeMergedConfig<T extends object>(
     settings: mergedSettings,
   });
   const hash = createHash('sha256').update(content).digest('hex').slice(0, 16);
-  const parentDir = secureParentDir();
   const outDir = join(parentDir, `ccpod-${hash}`);
 
   // The private per-uid parent already blocks cross-user pre-seeding; still
@@ -194,7 +241,7 @@ function touch(path: string): void {
   }
 }
 
-// Every change to settings or an asset mtime yields a new content-addressed
+// Every change to settings or an asset yields a new content-addressed
 // `ccpod-<hash>` dir, so old ones pile up. Remove ones unused for two weeks
 // (a reused dir is touched on every run) and abandoned `tmp-*` build dirs.
 // A running container keeps its bind mount alive even if the path is removed.

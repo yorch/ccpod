@@ -1,5 +1,15 @@
-import { describe, expect, it, mock, spyOn } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ContainerSpec } from '../../../src/container/builder.ts';
 import type { RunnerDeps } from '../../../src/container/runner.ts';
 import {
@@ -735,7 +745,6 @@ describe('shellContainer', () => {
     const controller = new AbortController();
     const ownedId = '9'.repeat(64);
     const { deps, execMock, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: 'No such container', stdout: '' },
       { exitCode: 0, stderr: '', stdout: ownedId },
       { exitCode: 0, stderr: '', stdout: '' },
     ]);
@@ -777,7 +786,6 @@ describe('shellContainer', () => {
     const controller = new AbortController();
     const ownedId = '8'.repeat(64);
     const { deps, execMock, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: 'No such container', stdout: '' },
       { exitCode: 0, stderr: '', stdout: ownedId },
       { exitCode: 0, stderr: '', stdout: 'running' },
       { exitCode: 0, stderr: '', stdout: '' },
@@ -818,7 +826,6 @@ describe('shellContainer', () => {
     const ownedId = 'f'.repeat(64);
     const { deps, execMock, spawnMock } = makeDeps([
       { exitCode: 1, stderr: 'No such container', stdout: '' }, // exec target
-      { exitCode: 1, stderr: 'No such container', stdout: '' }, // shell target
       { exitCode: 0, stderr: '', stdout: ownedId },
       { exitCode: 0, stderr: '', stdout: 'running' },
       { exitCode: 0, stderr: '', stdout: '' }, // stop
@@ -886,54 +893,43 @@ describe('shellContainer', () => {
     ]);
   });
 
-  it('execs into running container with spec.cmd', async () => {
-    const { deps, spawnMock } = makeDeps([
-      { exitCode: 0, stderr: '', stdout: 'running' },
+  it('starts a container of its own when the session is not running', async () => {
+    const ownedId = '6'.repeat(64);
+    const { deps, execMock, spawnMock } = makeDeps([
+      { exitCode: 0, stderr: '', stdout: 'exited' }, // exec target
+      { exitCode: 0, stderr: '', stdout: ownedId }, // create
+      { exitCode: 1, stderr: 'No such container', stdout: '' }, // auto-removed
     ]);
 
-    await shellContainer(makeSpec({ cmd: ['/bin/bash'] }), deps);
+    await shellContainer(
+      makeSpec({
+        autoRemove: true,
+        cmd: ['/bin/bash'],
+        execTarget: 'main',
+        name: 'own',
+      }),
+      deps,
+    );
 
-    const spawnArgs = (spawnMock.mock.calls[0] as [string[]])[0];
-    expect(spawnArgs[0]).toBe('exec');
-    expect(spawnArgs).toContain('-it');
-    expect(spawnArgs).toContain('/bin/bash');
+    const create = (execMock.mock.calls[1] as [string[]])[0];
+    expect(create[0]).toBe('create');
+    expect(create).toContain('--rm');
+    expect(create[create.indexOf('--name') + 1]).toBe('own');
+    expect(create.at(-1)).toBe('/bin/bash');
+    expect(execMock.mock.calls).toHaveLength(3);
+    expect(spawnMock.mock.calls[0]?.[0]?.at(-1)).toBe(ownedId);
   });
 
-  it('removes stopped container and starts fresh with spec.cmd', async () => {
-    const { deps, spawnMock } = makeDeps([
-      { exitCode: 0, stderr: '', stdout: 'exited' },
-      { exitCode: 0, stderr: '', stdout: '' },
-    ]);
-
-    await shellContainer(makeSpec({ cmd: ['/bin/bash'] }), deps);
-
-    const spawnArgs = (spawnMock.mock.calls[0] as [string[]])[0];
-    expect(spawnArgs[0]).toBe('run');
-    expect(spawnArgs[spawnArgs.length - 1]).toBe('/bin/bash');
-  });
-
-  it('starts new container when not found', async () => {
-    const { deps, spawnMock } = makeDeps([
-      { exitCode: 1, stderr: 'No such container', stdout: '' },
-    ]);
-
-    await shellContainer(makeSpec({ cmd: ['/bin/bash'] }), deps);
-
-    const spawnArgs = (spawnMock.mock.calls[0] as [string[]])[0];
-    expect(spawnArgs[0]).toBe('run');
-    expect(spawnArgs[spawnArgs.length - 1]).toBe('/bin/bash');
-  });
-
-  it('does not create a proxy-backed shell if a selected reuse target disappeared', async () => {
+  it('does not create a container if the selected target disappeared', async () => {
     const { deps, execMock, spawnMock } = makeDeps([
       { exitCode: 0, stderr: '', stdout: 'running' },
       { exitCode: 1, stderr: 'No such container', stdout: '' },
     ]);
-    const spec = makeSpec({ name: 'shell', proxyAuth: true });
+    const spec = makeSpec({ execTarget: 'main', name: 'shell' });
 
-    expect(await findRunningShellTarget(spec, deps)).toBe('shell');
+    expect(await findRunningShellTarget(spec, deps)).toBe('main');
     await expect(
-      shellContainer(spec, deps, undefined, { allowProxyCreate: false }),
+      shellContainer(spec, deps, undefined, { allowCreate: false }),
     ).rejects.toThrow(/retry the command/);
 
     expect(execMock.mock.calls.some(([args]) => args[0] === 'create')).toBe(
@@ -1019,6 +1015,206 @@ describe('forceRemoveOwnedContainers', () => {
         args.includes('--cidfile'),
       ),
     ).toBe(true);
+  });
+});
+
+describe('forced exit of a container that can hold a login', () => {
+  it('asks it to stop instead of killing it before the login is saved', async () => {
+    const ownedId = 'd'.repeat(64);
+    const { deps, spawnMock } = makeDeps([
+      { exitCode: 1, stderr: 'No such container', stdout: '' },
+      { exitCode: 0, stderr: '', stdout: ownedId }, // create
+      { exitCode: 0, stderr: '', stdout: 'exited' },
+    ]);
+    const removed: string[] = [];
+    const stopped: string[] = [];
+    spawnMock.mockImplementation(async () => {
+      forceRemoveOwnedContainers(
+        (id) => removed.push(id),
+        (id) => stopped.push(id),
+      );
+      return 0;
+    });
+    await runContainer(
+      makeSpec({ tty: false }),
+      deps,
+      new AbortController().signal,
+    );
+    expect(removed).toEqual([]);
+    expect(stopped).toEqual([ownedId]);
+  });
+});
+
+describe('interrupting a headless run', () => {
+  // Runs until `stopOn` is sent, then ends with exit code 0.
+  async function interrupt(reason: string, tty: boolean): Promise<string[][]> {
+    const controller = new AbortController();
+    const ownedId = '7'.repeat(64);
+    let state = '';
+    let finish: (code: number) => void = () => {};
+    const calls: string[][] = [];
+    const deps: RunnerDeps = {
+      dockerExec: (async (args: string[]) => {
+        calls.push(args);
+        if (args[0] === 'inspect') {
+          return state === ''
+            ? { exitCode: 1, stderr: 'No such container', stdout: '' }
+            : { exitCode: 0, stderr: '', stdout: state };
+        }
+        if (args[0] === 'kill' || args[0] === 'stop') {
+          state = 'exited';
+          finish(0);
+        }
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: args[0] === 'create' ? ownedId : '',
+        };
+      }) as RunnerDeps['dockerExec'],
+      dockerSpawn: (() =>
+        new Promise<number>((resolve) => {
+          state = 'running';
+          finish = resolve;
+          setTimeout(() => controller.abort(reason), 0);
+        })) as RunnerDeps['dockerSpawn'],
+    };
+    const code = await runContainer(
+      makeSpec({ proxyAuth: true, tty }),
+      deps,
+      controller.signal,
+    );
+    // Claude exits 0 on Ctrl-C; `ccpod run ... && next` must not go on.
+    expect(code).toBe(130);
+    return calls.filter(([c]) => c === 'kill' || c === 'wait' || c === 'stop');
+  }
+
+  it('passes Ctrl-C on as SIGINT and gives it time before stopping', async () => {
+    const calls = await interrupt('SIGINT', false);
+    expect(calls.map(([c]) => c)).toEqual(['kill', 'wait', 'stop']);
+    expect(calls[0]).toContain('INT');
+  });
+
+  it('stops at once for other signals and for a terminal session', async () => {
+    for (const [reason, tty] of [
+      ['SIGTERM', false],
+      ['SIGINT', true],
+    ] as const) {
+      expect((await interrupt(reason, tty)).map(([c]) => c)).toEqual(['stop']);
+    }
+  });
+});
+
+describe('ports of parallel sessions', () => {
+  const HASH = 'deadbeefdeadbeef';
+  const spec = (overrides: Partial<ContainerSpec> = {}) =>
+    makeSpec({
+      labels: { 'ccpod.project': HASH },
+      name: 'mine',
+      portBindings: {
+        '80/tcp': [{ HostPort: '8080' }],
+        '3000/tcp': [{ HostPort: '3000' }, { HostIp: '::1', HostPort: '3001' }],
+      },
+      ...overrides,
+    });
+
+  // `others`: containers of the project, as [name, state, created, host port].
+  function world(others: [string, string, Date, string][]) {
+    const run: string[][] = [];
+    const deps: RunnerDeps = {
+      dockerExec: (async (args: string[]) => {
+        const ok = (stdout: string) => ({ exitCode: 0, stderr: '', stdout });
+        if (args[0] === 'ps') {
+          expect(args).toContain(`label=ccpod.project=${HASH}`);
+          return ok(
+            others.map(([n, s]) => [`id-${n}`, n, s].join('\t')).join('\n'),
+          );
+        }
+        if (args[0] === 'inspect' && args.includes('id-other')) {
+          return ok(
+            others
+              .map(([n, s, created, port]) =>
+                [
+                  `/${n}`,
+                  s,
+                  JSON.stringify(created),
+                  JSON.stringify({ '9/tcp': [{ HostIp: '', HostPort: port }] }),
+                ].join('\t'),
+              )
+              .join('\n'),
+          );
+        }
+        if (args[0] === 'create') {
+          run.push(args);
+          return ok('a'.repeat(64));
+        }
+        return run.length === 0
+          ? { exitCode: 1, stderr: 'No such container', stdout: '' }
+          : ok('exited');
+      }) as RunnerDeps['dockerExec'],
+      dockerSpawn: (async (args: string[]) => {
+        if (args[0] === 'run') {
+          run.push(args);
+        }
+        return 0;
+      }) as RunnerDeps['dockerSpawn'],
+    };
+    return { deps, run };
+  }
+  const published = (args: string[] = []) =>
+    args.filter((_, i) => args[i - 1] === '-p');
+
+  let home: string;
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.CCPOD_TEST_DIR;
+    home = mkdtempSync(join(tmpdir(), 'ccpod-ports-'));
+    process.env.CCPOD_TEST_DIR = home;
+  });
+  afterEach(() => {
+    if (previous === undefined) {
+      delete process.env.CCPOD_TEST_DIR;
+    } else {
+      process.env.CCPOD_TEST_DIR = previous;
+    }
+    rmSync(home, { force: true, recursive: true });
+  });
+
+  for (const tty of [true, false]) {
+    it(`leaves out a port another session has (tty: ${tty})`, async () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const { deps, run } = world([['other', 'running', new Date(), '3000']]);
+        await runContainer(
+          spec({ tty }),
+          deps,
+          tty ? undefined : new AbortController().signal,
+        );
+        expect(published(run[0]).sort()).toEqual(['8080:80', '::1:3001:3000']);
+        expect(String(warn.mock.calls[0]?.[0])).toContain(
+          'port 3000 is already published by other',
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  }
+
+  it('publishes everything when the other containers do not hold the port', async () => {
+    const { deps, run } = world([
+      ['other', 'created', new Date(Date.now() - 3_600_000), '3000'],
+      ['stopped', 'exited', new Date(), '3001'],
+    ]);
+    // `exited` is never inspected; drop it from the fake answer as well.
+    const exec = deps.dockerExec;
+    deps.dockerExec = (async (args: string[]) => {
+      expect(args).not.toContain('id-stopped');
+      const result = await exec(args);
+      return args[0] === 'inspect'
+        ? { ...result, stdout: result.stdout.split('\n')[0] ?? '' }
+        : result;
+    }) as RunnerDeps['dockerExec'];
+    await runContainer(spec(), deps);
+    expect(published(run[0])).toHaveLength(3);
   });
 });
 

@@ -163,7 +163,11 @@ describe('sidecars', () => {
       await dockerExec(['commit', `${profile}-seed`, image]);
       await dockerExec(['rm', '-f', `${profile}-seed`]);
       try {
-        await startSidecars(services, network, profile, project);
+        // Two runs at once: one starts the service, the other finds it.
+        await Promise.all([
+          startSidecars(services, network, profile, project),
+          startSidecars(services, network, profile, project),
+        ]);
         const [first] = await listCcpodContainers({ profile });
         await startSidecars(services, network, profile, project);
         const after = await listCcpodContainers({ profile });

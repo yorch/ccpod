@@ -1,7 +1,7 @@
-import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import type { GlobalConfig } from '../../../global/config.ts';
 import { loadGlobalConfig } from '../../../global/config.ts';
+import { exitWithError } from '../../errors.ts';
 import { KNOWN_KEYS } from './set.ts';
 
 export default defineCommand({
@@ -17,13 +17,14 @@ export default defineCommand({
     name: 'get',
   },
   run({ args }) {
-    const key = args.key as string;
+    const key = args.key;
 
     if (!Object.hasOwn(KNOWN_KEYS, key)) {
-      console.error(
-        `${chalk.red('error:')} unknown config key '${key}'. Known keys: ${Object.keys(KNOWN_KEYS).join(', ')}`,
+      exitWithError(
+        new Error(
+          `unknown config key '${key}'. Known keys: ${Object.keys(KNOWN_KEYS).join(', ')}`,
+        ),
       );
-      process.exit(1);
     }
 
     const config = loadGlobalConfig();

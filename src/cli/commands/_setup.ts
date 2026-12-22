@@ -2,28 +2,38 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { readHostOAuthCredentials } from '../../auth/keychain.ts';
-import { resolveAuth, resolveEnvForwarding } from '../../auth/resolver.ts';
+import {
+  dropOutrankingAuthEnv,
+  resolveAuth,
+  resolveEnvForwarding,
+  warnOutrankingSettings,
+} from '../../auth/resolver.ts';
+import { planClaudeMd } from '../../config/claude-md.ts';
 import {
   getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
 } from '../../config/loader.ts';
-import {
-  mergeClaudes,
-  mergeConfigs,
-  mergeSettings,
-} from '../../config/merger.ts';
+import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
 import { readProjectFileIfExists } from '../../config/project-files.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
+import { OFFICIAL_IMAGE } from '../../constants.ts';
 import { computeProjectHash } from '../../container/builder.ts';
+import { resolveGitIdentityEnv } from '../../container/git-config.ts';
+import { resolveGitMount } from '../../container/git-mount.ts';
 import {
   sidecarNetworkName,
   startSidecars,
   validateServiceDependencies,
 } from '../../container/sidecars.ts';
 import { computeLocalImageTag } from '../../image/hash.ts';
-import { ensureImage, ensureLocalImage } from '../../image/manager.ts';
+import {
+  assertHostnameFilterSupport,
+  ensureImage,
+  ensureLocalImage,
+  warnOutdatedImage,
+} from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
 import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
@@ -33,11 +43,17 @@ import {
   profileExists,
   resolveProfileDockerfile,
 } from '../../profile/manager.ts';
+import {
+  claimStateNotice,
+  sharesStateByDefault,
+} from '../../profile/state-isolation.ts';
 import type { ResolvedConfig } from '../../types/index.ts';
 import { ensureProjectProfileTrusted } from '../project-trust.ts';
 import { validateProfileArg } from '../validate.ts';
 
 interface ContainerSetupArgs {
+  /** Warn instead of failing when the profile's token is unusable. */
+  allowMissingAuth?: boolean;
   claudeArgs?: string[];
   envArgs?: string[];
   noState?: boolean;
@@ -101,6 +117,18 @@ export async function setupContainer(
     state: stateOverride,
   });
   validateServiceDependencies(partial.services);
+  if (
+    process.stderr.isTTY &&
+    partial.state === 'persistent' &&
+    sharesStateByDefault(profileName, profile) &&
+    claimStateNotice(profileName)
+  ) {
+    console.error(
+      chalk.yellow(
+        `Note: profile '${profileName}' shares one conversation history between all its projects. To keep them apart, run 'ccpod state isolate'${args.profile ? ` --profile ${profileName}` : ''}; to keep it shared, do nothing. (Shown once.)`,
+      ),
+    );
+  }
 
   const mcpJson =
     partial.autoDetectMcp && !profile.isolation ? parseMcpJson(cwd) : null;
@@ -114,18 +142,29 @@ export async function setupContainer(
       }))
     : [];
 
-  const authEnv = resolveAuth(profile.auth);
+  let authEnv: Record<string, string> = {};
+  try {
+    authEnv = resolveAuth(profile.auth);
+  } catch (err) {
+    if (!args.allowMissingAuth) {
+      throw err;
+    }
+    console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+  }
 
   if (args.requireAuth) {
     await assertHeadlessAuth(profile.auth, profileName, authEnv);
   }
 
   const env = {
-    ...resolveEnvForwarding(
-      profile.env,
-      profile.isolation ? [] : (projectConfig?.env ?? []),
-      args.envArgs ?? [],
-      profile.allowProjectEnvForward,
+    ...dropOutrankingAuthEnv(
+      profile.auth,
+      resolveEnvForwarding(
+        profile.env,
+        profile.isolation ? [] : (projectConfig?.env ?? []),
+        args.envArgs ?? [],
+        profile.allowProjectEnvForward,
+      ),
     ),
     ...authEnv,
   };
@@ -145,17 +184,13 @@ export async function setupContainer(
       ? readProjectFileIfExists(configSourceDir, path)
       : readIfExists(path);
   };
-  const profileClaudeMd = readConfigFile('CLAUDE.md');
-  const projectClaudeMd = profile.isolation
-    ? null
-    : readProjectFileIfExists(cwd, join(cwd, 'CLAUDE.md'));
-  const claudeMdMode = profile.isolation
-    ? 'append'
-    : (projectConfig?.config?.claudeMd ?? 'append');
-  const mergedClaudeMd =
-    profileClaudeMd || projectClaudeMd
-      ? mergeClaudes(profileClaudeMd ?? '', projectClaudeMd ?? '', claudeMdMode)
-      : '';
+  const claudeMd = planClaudeMd({
+    claudeArgs: partial.claudeArgs,
+    isolation: profile.isolation,
+    mode: projectConfig?.config?.claudeMd,
+    profileMd: readConfigFile('CLAUDE.md'),
+    projectDir: cwd,
+  });
 
   // The project's .claude/ is not merged in: Claude reads it from /workspace
   // itself. Copying it to user level would apply its env, hooks and permissions
@@ -167,15 +202,28 @@ export async function setupContainer(
       join(configSourceDir, 'settings.json'),
     ),
   );
+  warnOutrankingSettings(profile.auth, mergedSettings);
   const mergedConfigDir = writeMergedConfig(
     configSourceDir,
-    mergedClaudeMd,
+    claudeMd.userLevel,
     mergedSettings,
     partial.init,
   );
 
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
+  if (image === OFFICIAL_IMAGE) {
+    await warnOutdatedImage(image);
+  }
+  if (partial.network.filter === 'hostname') {
+    await assertHostnameFilterSupport(image);
+  }
+
+  const gitMount = resolveGitMount(
+    cwd,
+    profile.git.worktree ?? !profile.isolation,
+  );
+  const gitIdentity = profile.git.identity ? resolveGitIdentityEnv(cwd) : [];
 
   const config: ResolvedConfig = {
     ...partial,
@@ -186,6 +234,10 @@ export async function setupContainer(
       ...(args.claudeArgs ?? []),
     ],
     env,
+    git: {
+      binds: gitMount?.binds ?? [],
+      env: [...(gitMount?.env ?? []), ...gitIdentity],
+    },
     image,
     mergedConfigDir,
     ports: dedupePorts([...partial.ports, ...mcpPorts]),
@@ -235,7 +287,7 @@ async function assertHeadlessAuth(
 
 // Returns the image reference to run: the configured image, or a locally
 // built tag when the profile points at a Dockerfile.
-async function resolveImage(
+export async function resolveImage(
   partial: Pick<ResolvedConfig, 'image' | 'dockerfile'>,
   profileName: string,
   rebuild: boolean,

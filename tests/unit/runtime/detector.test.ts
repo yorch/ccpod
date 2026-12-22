@@ -69,6 +69,18 @@ describe('detectRuntime', () => {
     expect(detectRuntime().name).toBe('orbstack');
   });
 
+  it('lets an existing DOCKER_SOCKET_PATH win over every guess', () => {
+    saveEnv('HOME', 'DOCKER_SOCKET_PATH');
+    const home = makeFakeHome();
+    process.env.HOME = home;
+    touchFile(join(home, '.orbstack/run/docker.sock'));
+    const custom = join(home, 'custom.sock');
+    touchFile(custom);
+    process.env.DOCKER_SOCKET_PATH = custom;
+
+    expect(detectRuntime()).toEqual({ name: 'docker', socketPath: custom });
+  });
+
   it('detects Docker via home-based socket', () => {
     saveEnv('HOME');
     const home = makeFakeHome();

@@ -10,7 +10,7 @@ import { dockerSpawn } from '../../runtime/docker.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { resolveProfileName } from '../profile-arg.ts';
-import { validateProfileArg } from '../validate.ts';
+import { validateProfileArg, validateSessionArg } from '../validate.ts';
 
 const TAIL_RE = /^(?:all|[0-9]{1,7})$/;
 const SERVICE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
@@ -19,12 +19,14 @@ export function logsFilter(
   cwd: string,
   all: boolean,
   service?: string,
+  session?: string,
 ) {
   return {
     all: true,
     profile,
     ...(!all ? { project: computeProjectHash(cwd) } : {}),
     ...(service ? { service } : {}),
+    ...(session ? { session } : {}),
   };
 }
 export function dockerLogsArgs(
@@ -86,6 +88,10 @@ export default defineCommand({
       description: 'Only show this named sidecar service',
       type: 'string',
     },
+    session: {
+      description: 'Only show the session of this name (run --session)',
+      type: 'string',
+    },
     tail: {
       default: '100',
       description: 'Number of lines (0-1000000) or all',
@@ -99,6 +105,7 @@ export default defineCommand({
   async run({ args }) {
     rejectExtraPositionals(args);
     validateProfileArg(args.profile);
+    validateSessionArg(args.session);
     if (
       !TAIL_RE.test(args.tail) ||
       (args.tail !== 'all' && Number(args.tail) > 1_000_000)
@@ -110,6 +117,13 @@ export default defineCommand({
     if (args.service && !SERVICE_RE.test(args.service)) {
       exitWithError(new Error('Invalid service name'));
     }
+    if (args.service && args.session) {
+      exitWithError(
+        new Error(
+          '--service and --session are mutually exclusive: sidecars are shared by all sessions',
+        ),
+      );
+    }
     const profile = resolveProfileName(args.profile);
     let containers: CcpodContainer[];
     try {
@@ -119,6 +133,7 @@ export default defineCommand({
           findProjectRoot(process.cwd()),
           args.all,
           args.service,
+          args.session,
         ),
       );
     } catch (err) {

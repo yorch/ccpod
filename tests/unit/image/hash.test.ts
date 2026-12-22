@@ -87,13 +87,15 @@ describe('computeDockerfileHash', () => {
     expect(hash).toBe(expected);
   });
 
-  it('changes the hash when entrypoint.sh next to the Dockerfile changes', () => {
+  it('changes the hash when a script next to the Dockerfile changes', () => {
     writeFileSync(join(testDir, 'Dockerfile'), 'FROM node:24');
     const none = computeDockerfileHash('Dockerfile', testDir);
     writeFileSync(join(testDir, 'entrypoint.sh'), '#!/bin/sh\necho a');
     const a = computeDockerfileHash('Dockerfile', testDir);
     writeFileSync(join(testDir, 'entrypoint.sh'), '#!/bin/sh\necho b');
     const b = computeDockerfileHash('Dockerfile', testDir);
-    expect(new Set([none, a, b]).size).toBe(3);
+    writeFileSync(join(testDir, 'egress-proxy.mjs'), '// a');
+    const c = computeDockerfileHash('Dockerfile', testDir);
+    expect(new Set([none, a, b, c]).size).toBe(4);
   });
 });

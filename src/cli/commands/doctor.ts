@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { DEFAULT_TOKEN_ENV } from '../../auth/resolver.ts';
 import {
   findProjectConfig,
   loadProfileConfig,
@@ -14,6 +15,7 @@ import {
   profileExists,
   resolveProfileDockerfile,
 } from '../../profile/manager.ts';
+import { sharesStateByDefault } from '../../profile/state-isolation.ts';
 import { detectRuntime } from '../../runtime/detector.ts';
 import { dockerExec } from '../../runtime/docker.ts';
 import { rejectExtraPositionals } from '../args.ts';
@@ -178,6 +180,24 @@ export async function collectChecks(
         ? `credential source present: ${source} (contents not checked)`
         : `credential availability unknown; set ${profile.auth.keyEnv} or configure auth.keyFile`,
     );
+  } else if (profile.auth.type === 'oauth-token') {
+    const tokenEnv = profile.auth.tokenEnv ?? DEFAULT_TOKEN_ENV;
+    const tokenFile = profile.auth.tokenFile?.replace(
+      /^~\/\.ccpod/,
+      getCcpodHome(),
+    );
+    const source = process.env[tokenEnv]
+      ? `env ${tokenEnv}`
+      : tokenFile && existsSync(tokenFile)
+        ? `file ${tokenFile}`
+        : undefined;
+    add(
+      'auth',
+      source ? 'ok' : 'warn',
+      source
+        ? `long-lived token present: ${source} (contents not checked)`
+        : `no token found; run 'claude setup-token' and set ${tokenEnv} or auth.tokenFile`,
+    );
   } else if (profile.auth.type === 'oauth') {
     const credentialFile = `${getCcpodHome()}/credentials/${profileName}/.credentials.json`;
     add(
@@ -192,6 +212,14 @@ export async function collectChecks(
       'auth',
       'warn',
       'host OAuth credential availability unknown (not inspected)',
+    );
+  }
+
+  if (sharesStateByDefault(profileName, profile)) {
+    add(
+      'state',
+      'warn',
+      `history is shared by all projects of '${profileName}'; run ccpod state isolate, or set stateIsolation: per-profile to keep it so`,
     );
   }
 
@@ -275,7 +303,7 @@ export default defineCommand({
       );
     }
     if (doctorExitCode(checks) !== 0) {
-      process.exit(1);
+      process.exitCode = 1;
     }
   },
 });

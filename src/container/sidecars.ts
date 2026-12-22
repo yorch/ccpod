@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
+import { NETWORK_PREFIX, SIDECAR_PREFIX } from '../constants.ts';
+import { getCcpodHome } from '../profile/manager.ts';
 import { dockerExec } from '../runtime/docker.ts';
 import {
   DOCKER_ID_RE,
@@ -10,6 +12,7 @@ import {
   isNoSuchContainer,
 } from '../runtime/docker-errors.ts';
 import type { ServiceConfig } from '../types/index.ts';
+import { withProcessLock } from '../util/process-lock.ts';
 import { VERSION } from '../version.ts';
 import {
   LABEL_PROFILE,
@@ -20,6 +23,8 @@ import {
 } from './builder.ts';
 
 const SIDECAR_ROLLBACK_TIMEOUT_MS = 5000;
+// Another run may be waiting for several services to become ready.
+const SIDECAR_LOCK_WAIT_MS = 10 * 60_000;
 
 // Scoped to the profile as well: services are reachable by name, so two
 // profiles that both declare `db` must not share a network.
@@ -27,7 +32,7 @@ export function sidecarNetworkName(
   profileName: string,
   projectHash: string,
 ): string {
-  return `ccpod-net-${profileName}-${projectHash}`;
+  return `${NETWORK_PREFIX}${profileName}-${projectHash}`;
 }
 
 function sidecarContainerName(
@@ -35,7 +40,7 @@ function sidecarContainerName(
   projectHash: string,
   serviceName: string,
 ): string {
-  return `ccpod-svc-${profileName}-${projectHash}-${serviceName}`;
+  return `${SIDECAR_PREFIX}${profileName}-${projectHash}-${serviceName}`;
 }
 
 export function validateServiceDependencies(
@@ -96,7 +101,27 @@ export async function startSidecars(
 
   // Complete graph validation before network inspection/creation (any Docker effects).
   const orderedServices = validateServiceDependencies(services);
-  await ensureNetwork(networkName);
+  // Two sessions started at once share these containers. The second one waits
+  // and then finds them running.
+  await withProcessLock(
+    networkName,
+    () => startOrdered(orderedServices, networkName, profileName, projectHash),
+    {
+      label: 'sidecar start',
+      optional: true,
+      root: join(getCcpodHome(), 'locks'),
+      waitMs: SIDECAR_LOCK_WAIT_MS,
+    },
+  );
+}
+
+async function startOrdered(
+  orderedServices: [string, ServiceConfig][],
+  networkName: string,
+  profileName: string,
+  projectHash: string,
+): Promise<void> {
+  const createdNetwork = await ensureNetwork(networkName);
 
   const createdIds: string[] = [];
   try {
@@ -128,7 +153,12 @@ export async function startSidecars(
         timeoutMs: SIDECAR_ROLLBACK_TIMEOUT_MS,
       }).catch(() => {});
     }
-    // The shared network is intentionally left in place; it may be shared by a sibling run.
+    // Only a network made just now: nothing else can be on it yet.
+    if (createdNetwork) {
+      await dockerExec(['network', 'rm', networkName], undefined, {
+        timeoutMs: SIDECAR_ROLLBACK_TIMEOUT_MS,
+      }).catch(() => {});
+    }
     throw err;
   }
 }
@@ -140,10 +170,11 @@ export async function removeSidecarNetwork(networkName: string): Promise<void> {
   }
 }
 
-async function ensureNetwork(name: string): Promise<void> {
+/** Returns whether this call created the network. */
+async function ensureNetwork(name: string): Promise<boolean> {
   const { exitCode } = await dockerExec(['network', 'inspect', name]);
   if (exitCode === 0) {
-    return;
+    return false;
   }
   const { exitCode: createCode, stderr } = await dockerExec([
     'network',
@@ -151,11 +182,11 @@ async function ensureNetwork(name: string): Promise<void> {
     name,
   ]);
   if (createCode === 0) {
-    return;
+    return true;
   }
   const { exitCode: recheck } = await dockerExec(['network', 'inspect', name]);
   if (recheck === 0) {
-    return;
+    return false;
   }
   throw new Error(`Failed to create network ${name}: ${stderr}`);
 }

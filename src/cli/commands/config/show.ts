@@ -3,7 +3,12 @@ import { join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { stringify as yamlStringify } from 'yaml';
-import { explainProjectEnvEntry } from '../../../auth/resolver.ts';
+import {
+  DEFAULT_TOKEN_ENV,
+  explainProjectEnvEntry,
+  outranksOAuthToken,
+} from '../../../auth/resolver.ts';
+import { planClaudeMd } from '../../../config/claude-md.ts';
 import {
   explainConfig,
   redactLiteral,
@@ -15,13 +20,14 @@ import {
   loadProfileConfig,
   loadProjectConfig,
 } from '../../../config/loader.ts';
-import { mergeClaudes, mergeConfigs } from '../../../config/merger.ts';
-import { readProjectFileIfExists } from '../../../config/project-files.ts';
+import { mergeConfigs } from '../../../config/merger.ts';
 import {
   getProfileDir,
   resolveProfileDockerfile,
 } from '../../../profile/manager.ts';
+import type { ResolvedConfig } from '../../../types/index.ts';
 import { rejectExtraPositionals } from '../../args.ts';
+import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
 
 export default defineCommand({
@@ -72,6 +78,11 @@ export default defineCommand({
           return;
         }
       }
+      if (outranksOAuthToken(profile.auth, key)) {
+        envDisplay[key] =
+          '<ignored: Claude would prefer it to the oauth-token>';
+        return;
+      }
       if (eqIdx !== -1) {
         envDisplay[key] = redactLiteral(entry.slice(eqIdx + 1));
       } else {
@@ -92,10 +103,14 @@ export default defineCommand({
         init: profile.allowProjectInit,
         services: profile.allowProjectServices,
       },
-      auth: merged.auth,
+      auth: shownAuth(merged.auth),
       autoDetectMcp: merged.autoDetectMcp,
       claudeArgs: merged.claudeArgs,
       env: envDisplay,
+      git: {
+        identity: profile.git.identity,
+        worktree: profile.git.worktree ?? !profile.isolation,
+      },
       image:
         merged.image === 'build'
           ? `build (${resolveProfileDockerfile(merged.dockerfile ?? 'Dockerfile', profileName)})`
@@ -123,11 +138,11 @@ export default defineCommand({
             `  ${error.path.replace(/[^\x20-\x7e]/g, '?')}: ${error.reason} (runtime setup rejects this entry)`,
         )
         .join('\n');
-      console.error(
-        `${chalk.red('error:')} Project config contains runtime-rejected entries:\n${details}`,
+      exitWithError(
+        new Error(
+          `Project config contains runtime-rejected entries:\n${details}`,
+        ),
       );
-      process.exit(1);
-      return;
     }
 
     if (args.json) {
@@ -156,21 +171,37 @@ export default defineCommand({
     );
 
     const profileMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
-    const projectMd = profile.isolation
-      ? null
-      : readProjectFileIfExists(cwd, join(cwd, 'CLAUDE.md'));
+    const claudeMd = planClaudeMd({
+      claudeArgs: merged.claudeArgs,
+      isolation: profile.isolation,
+      mode: projectConfig?.config?.claudeMd,
+      profileMd,
+      projectDir: cwd,
+    });
 
-    if (profileMd || projectMd) {
-      const mode = projectConfig?.config?.claudeMd ?? 'append';
-      const merged = mergeClaudes(profileMd ?? '', projectMd ?? '', mode);
+    if (profileMd || claudeMd.project) {
+      const { userLevel } = claudeMd;
       console.log(
         chalk.bold('CLAUDE.md') +
-          chalk.dim(` (${mode} mode, ${merged.length} chars)`),
+          chalk.dim(
+            ` (${claudeMd.mode} mode, ${userLevel.length} chars at user level)`,
+          ),
       );
-      const preview = merged.split('\n').slice(0, 8).join('\n');
-      console.log(chalk.dim(preview));
-      if (merged.split('\n').length > 8) {
-        console.log(chalk.dim('...'));
+      if (claudeMd.project) {
+        console.log(
+          chalk.dim(
+            claudeMd.project.native
+              ? `Project: ${join(cwd, 'CLAUDE.md')} (Claude reads it itself)`
+              : `Project: ${join(cwd, 'CLAUDE.md')} is an absolute symlink, which does not exist in the container; its content is included below`,
+          ),
+        );
+      }
+      if (userLevel) {
+        const lines = userLevel.split('\n');
+        console.log(chalk.dim(lines.slice(0, 8).join('\n')));
+        if (lines.length > 8) {
+          console.log(chalk.dim('...'));
+        }
       }
       console.log();
     }
@@ -179,4 +210,15 @@ export default defineCommand({
 
 function readIfExists(path: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
+
+// keyEnv has a schema default, which means nothing for the other types.
+function shownAuth(auth: ResolvedConfig['auth']): ResolvedConfig['auth'] {
+  return auth.type === 'oauth-token'
+    ? {
+        tokenEnv: auth.tokenEnv ?? DEFAULT_TOKEN_ENV,
+        ...(auth.tokenFile ? { tokenFile: auth.tokenFile } : {}),
+        type: auth.type,
+      }
+    : auth;
 }

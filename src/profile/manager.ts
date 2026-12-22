@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -79,12 +80,25 @@ export function getCredentialsDir(profileName: string): string {
   return dir;
 }
 
-const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
+export const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 // Per-project state dirs record which project they belong to. The dir name is
 // only a hash of the project path, so without this `ccpod prune` cannot tell a
 // state dir whose project is gone from one whose container merely stopped.
 export const PROJECT_MARKER_FILE = '.ccpod-project';
+
+/**
+ * With shared state, containers can write to the directory that holds the
+ * per-project ones. A link planted there would be mounted, read-write, by the
+ * next session that has its own state.
+ */
+export function assertNotLinked(dir: string): void {
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(
+      `${dir} is a symbolic link, possibly planted by a container; check where it points and remove it.`,
+    );
+  }
+}
 
 export function getStateDir(
   profileName: string,
@@ -100,6 +114,9 @@ export function getStateDir(
     projectHash !== undefined
       ? join(baseDir(), 'state', profileName, projectHash)
       : join(baseDir(), 'state', profileName);
+  if (projectHash !== undefined) {
+    assertNotLinked(dir);
+  }
   mkdirSync(dir, { mode: 0o700, recursive: true });
   chmodSync(dir, 0o700);
   if (projectHash !== undefined && projectDir !== undefined) {

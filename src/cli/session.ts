@@ -10,14 +10,16 @@ export interface SessionArgs {
   env?: string[];
   profile?: string;
   rebuild?: boolean;
+  /** Join this `run --session` container instead of the default one. */
+  session?: string;
   /** False when the user passed --no-state. */
   state?: boolean;
 }
 
 /**
  * Run `cmd` (default: an interactive bash) in the project's container:
- * `docker exec` into the running main/shell container if there is one,
- * otherwise a separate `-shell` container. Returns the command's exit code.
+ * `docker exec` into the running session if there is one, otherwise a container
+ * of its own that is removed afterwards. Returns the command's exit code.
  */
 export async function runSession(
   args: SessionArgs,
@@ -33,6 +35,8 @@ export async function runSession(
 
   const { config, networkName } = await setupContainer(
     {
+      // The container may be running already, or the command not need Claude.
+      allowMissingAuth: true,
       claudeArgs: [],
       envArgs: args.env ?? [],
       noState: args.state === false,
@@ -47,6 +51,7 @@ export async function runSession(
     mode: 'shell' as const,
     stdin: true,
     ...(cmd ? { cmd } : {}),
+    ...(args.session ? { session: args.session } : {}),
   };
   const baseSpec = buildContainerSpec(
     config,
@@ -58,18 +63,24 @@ export async function runSession(
   // Install before target inspection so cancellation cannot slip through the
   // inspect/create gap. Reused containers discard this signal and are never
   // stopped by a shell/exec caller.
-  let forwarding =
-    config.auth.type === 'proxy' ? installSignalForwarding(true) : undefined;
+  let forwarding: ReturnType<typeof installSignalForwarding> | undefined =
+    installSignalForwarding();
   let reuse: string | null;
   try {
     reuse = await findRunningShellTarget(baseSpec);
   } catch (error) {
-    forwarding?.detach();
+    forwarding.detach();
     throw error;
   }
+  if (args.session && !reuse) {
+    forwarding.detach();
+    throw new Error(
+      `Session '${args.session}' is not running. Start it with: ccpod run --session ${args.session}`,
+    );
+  }
   if (reuse) {
-    const cancelled = forwarding?.signal.aborted ?? false;
-    forwarding?.detach();
+    const cancelled = forwarding.signal.aborted;
+    forwarding.detach();
     forwarding = undefined;
     if (cancelled) {
       throw new Error('Container startup cancelled');
@@ -97,10 +108,9 @@ export async function runSession(
         : baseSpec;
       console.log(chalk.dim('Starting container...'));
       return shellContainer(spec, undefined, forwarding?.signal, {
-        // If the earlier target check found a reusable proxy container, no new
-        // auth proxy was started. Fail if that target disappears rather than
-        // creating a container that cannot authenticate.
-        allowProxyCreate: Boolean(proxy),
+        // The target found above may be gone by now. Fail then, rather than
+        // start a container without signal handling or an auth proxy.
+        allowCreate: !reuse,
       });
     });
   } finally {

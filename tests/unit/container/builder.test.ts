@@ -1,12 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -55,6 +49,23 @@ describe('buildContainerSpec', () => {
   it('produces deterministic container name from profile + project hash', () => {
     const spec = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
     expect(spec.name).toBe(`ccpod-testprof-${PROJECT_HASH}`);
+  });
+
+  it('adds the git mounts and variables, and lets forwarded env set neither', () => {
+    const spec = buildContainerSpec(
+      makeConfig({
+        env: { CCPOD_GIT_DIR: 'evil' },
+        git: {
+          binds: ['/r/.git:/ccpod/git/.git:rw'],
+          env: ['CCPOD_GIT_DIR=a'],
+        },
+      }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(spec.binds).toContain('/r/.git:/ccpod/git/.git:rw');
+    expect(spec.env).toContain('CCPOD_GIT_DIR=a');
+    expect(spec.secretEnv).toEqual({});
   });
 
   it('includes workspace, config, and credentials binds', () => {
@@ -120,17 +131,6 @@ describe('buildContainerSpec', () => {
     expect(
       spec.binds.some((b) => b.includes(`/state/testprof/${PROJECT_HASH}`)),
     ).toBe(false);
-  });
-
-  it('SSH dir mount when mountSshDir=true', () => {
-    const spec = buildContainerSpec(
-      makeConfig({ ssh: { agentForward: false, mountSshDir: true } }),
-      PROJECT_DIR,
-      true,
-    );
-    expect(spec.binds.some((b) => b.includes('/.ssh:/home/node/.ssh:ro'))).toBe(
-      true,
-    );
   });
 
   it('no SSH dir bind when mountSshDir=false', () => {
@@ -278,7 +278,77 @@ describe('buildContainerSpec', () => {
       'CCPOD_ALLOWED_HOSTS=api.anthropic.com,example.com',
     );
     expect(allowed('oauth')).toContain('platform.claude.com');
+    expect(allowed('oauth-token')).toBe(allowed('api-key'));
     expect(allowed('proxy')).toBe('CCPOD_ALLOWED_HOSTS=example.com');
+  });
+
+  it('passes the long-lived token as a secret, never as a flag', () => {
+    const spec = buildContainerSpec(
+      makeConfig({
+        auth: { type: 'oauth-token' },
+        env: { CLAUDE_CODE_OAUTH_TOKEN: 'SECRET' },
+      }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(spec.env).toContain('CCPOD_TOKEN_AUTH=1');
+    expect(spec.env.join()).not.toContain('SECRET');
+    expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe('SECRET');
+  });
+
+  describe('network.filter: hostname', () => {
+    const envOf = (overrides: Partial<ResolvedConfig> = {}) => {
+      const spec = buildContainerSpec(
+        makeConfig({
+          network: {
+            allow: ['*.example.com', 'db'],
+            filter: 'hostname',
+            policy: 'restricted',
+          },
+          services: { cache: { image: 'redis' }, db: { image: 'postgres' } },
+          ...overrides,
+        }),
+        PROJECT_DIR,
+        true,
+      );
+      return { env: spec.env, secretEnv: spec.secretEnv };
+    };
+
+    it('passes host names apart from the sidecars allowed by address', () => {
+      const { env } = envOf();
+      expect(env).toContain('CCPOD_NETWORK_POLICY=restricted');
+      expect(env).toContain('CCPOD_NETWORK_FILTER=hostname');
+      expect(env).toContain(
+        'CCPOD_ALLOWED_HOSTNAMES=api.anthropic.com,*.example.com',
+      );
+      // An image that ignores the filter must not allow the rest by address.
+      expect(env).toContain('CCPOD_ALLOWED_HOSTS=db');
+    });
+
+    it('points clients at the proxy, except for local names', () => {
+      const { env } = envOf({ auth: { type: 'proxy' } });
+      for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
+        expect(env).toContain(`${name}=http://127.0.0.1:3118`);
+        expect(env).toContain(`${name.toLowerCase()}=http://127.0.0.1:3118`);
+      }
+      const noProxy = 'localhost,127.0.0.1,::1,cache,db,host.docker.internal';
+      expect(env).toContain(`NO_PROXY=${noProxy}`);
+      expect(env).toContain(`no_proxy=${noProxy}`);
+      expect(env).toContain('NODE_USE_ENV_PROXY=1');
+    });
+
+    it('drops proxy settings from the profile env, with a warning', () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const { secretEnv } = envOf({
+          env: { https_proxy: 'http://corp:1', KEEP: 'x', NO_PROXY: '*' },
+        });
+        expect(secretEnv).toEqual({ KEEP: 'x' });
+        expect(warn.mock.calls[0]?.[0]).toContain('https_proxy, NO_PROXY');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('starts in the subdirectory ccpod was run from', () => {
@@ -422,40 +492,9 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(full.securityOpt).toBeUndefined();
   });
 
-  it('skips SSH agent forwarding (with a warning) when SSH_AUTH_SOCK contains ":"', () => {
-    const prev = process.env.SSH_AUTH_SOCK;
-    const prevHost = process.env.DOCKER_HOST;
-    // detectRuntime honours an existing unix:// DOCKER_HOST.
-    process.env.DOCKER_HOST = `unix://${join(testDir, 'fake-docker.sock')}`;
-    writeFileSync(join(testDir, 'fake-docker.sock'), '');
-    const warn = console.warn;
-    const warnings: string[] = [];
-    console.warn = (...a: unknown[]) => {
-      warnings.push(a.join(' '));
-    };
-    try {
-      process.env.SSH_AUTH_SOCK = '/tmp/bad:sock';
-      const spec = buildContainerSpec(
-        makeConfig({ ssh: { agentForward: true, mountSshDir: false } }),
-        PROJECT_DIR,
-        true,
-      );
-      expect(spec.binds.some((b) => b.includes('bad:sock'))).toBe(false);
-      expect(spec.env.some((e) => e.startsWith('SSH_AUTH_SOCK='))).toBe(false);
-      expect(warnings.join('\n')).toContain('SSH_AUTH_SOCK');
-    } finally {
-      console.warn = warn;
-      if (prevHost === undefined) {
-        delete process.env.DOCKER_HOST;
-      } else {
-        process.env.DOCKER_HOST = prevHost;
-      }
-      if (prev === undefined) {
-        delete process.env.SSH_AUTH_SOCK;
-      } else {
-        process.env.SSH_AUTH_SOCK = prev;
-      }
-    }
+  it('mounts a project path containing ":"', () => {
+    const spec = buildContainerSpec(makeConfig(), '/tmp/a:b', true);
+    expect(spec.binds[0]).toBe('type=bind,"source=/tmp/a:b",target=/workspace');
   });
 
   it('injects proxy URL and sentinel key into secretEnv', () => {
@@ -477,6 +516,23 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(spec.secretEnv.ANTHROPIC_API_KEY).toBe('sk-ant-api03-x');
   });
 
+  it('a named session gets its own container and label', () => {
+    const config = makeConfig();
+    const main = buildContainerSpec(config, PROJECT_DIR, true);
+    const named = buildContainerSpec(config, PROJECT_DIR, true, undefined, {
+      session: 'a',
+    });
+    expect(named.name).toBe(`${main.name}-s-a`);
+    expect(named.labels['ccpod.session']).toBe('a');
+    expect(named.labels['ccpod.type']).toBe('main');
+    expect(main.labels['ccpod.session']).toBeUndefined();
+    const shell = buildContainerSpec(config, PROJECT_DIR, true, undefined, {
+      mode: 'shell',
+      session: 'a',
+    });
+    expect(shell.execTarget).toBe(named.name);
+  });
+
   it('shell mode uses a distinct name/label, bash cmd and exec target', () => {
     const main = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
     const shell = buildContainerSpec(
@@ -488,7 +544,10 @@ describe('buildContainerSpec — proxy auth mode', () => {
         mode: 'shell',
       },
     );
-    expect(shell.name).toBe(`${main.name}-shell`);
+    // Two at once must not share a container.
+    expect(shell.name).toMatch(new RegExp(`^${main.name}-shell-[0-9a-f]{8}$`));
+    expect(shell.autoRemove).toBe(true);
+    expect(main.autoRemove).toBeUndefined();
     expect(shell.execTarget).toBe(main.name);
     expect(shell.labels['ccpod.type']).toBe('shell');
     expect(shell.cmd).toEqual(['/bin/bash']);

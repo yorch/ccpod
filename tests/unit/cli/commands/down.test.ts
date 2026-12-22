@@ -24,6 +24,14 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
   dockerSpawn: dockerSpawnMock,
 }));
 
+let confirmed = false;
+const confirmMock = mock(async () => confirmed);
+const realPrompts = await import('@inquirer/prompts');
+mock.module('@inquirer/prompts', () => ({
+  ...realPrompts,
+  confirm: confirmMock,
+}));
+
 const { default: downCommand } = await import(
   '../../../../src/cli/commands/down.ts'
 );
@@ -111,6 +119,33 @@ describe('ccpod down --profile validation', () => {
 });
 
 describe('ccpod down scoping and failure handling', () => {
+  it('--session stops only that session and keeps the shared network', async () => {
+    const row = (id: string, type: string) =>
+      [id, id, 'exited', 'img', 'Exited', 'p', 'h', '/w', type].join('\t');
+    execResults = [
+      { exitCode: 0, stderr: '', stdout: row('a1', 'main') },
+      { exitCode: 0, stderr: '', stdout: '' }, // rm
+      { exitCode: 0, stderr: '', stdout: row('db', 'db') }, // still there
+    ];
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const writeSpy = spyOn(process.stdout, 'write').mockImplementation(
+      (() => true) as never,
+    );
+    try {
+      await downCommand.run?.({
+        args: { all: false, session: 'a' },
+        rawArgs: [],
+      } as never);
+      const calls = dockerExecMock.mock.calls.map(([a]) => a);
+      expect(calls[0]).toContain('label=ccpod.session=a');
+      expect(calls[1]).toEqual(['rm', 'a1']);
+      expect(calls.some(([c]) => c === 'network')).toBe(false);
+    } finally {
+      logSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+  });
+
   it('--all --profile X keeps the profile filter', async () => {
     execResults = [{ exitCode: 0, stderr: '', stdout: '' }];
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
@@ -211,6 +246,29 @@ describe('ccpod down scoping and failure handling', () => {
     }
   });
 
+  it('stops a container that started after it was listed', async () => {
+    execResults = [
+      {
+        exitCode: 0,
+        stderr: '',
+        stdout: 'abc\tccpod-work-1\tcreated\timg\tCreated\twork\tdead',
+      },
+      { exitCode: 1, stderr: 'container is running: stop it', stdout: '' },
+    ];
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await downCommand.run?.({ args: { all: false }, rawArgs: [] } as never);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(dockerExecMock.mock.calls.slice(1, 4).map((c) => c[0])).toEqual([
+        ['rm', 'abc'],
+        ['stop', '-t', '5', 'abc'],
+        ['rm', 'abc'],
+      ]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it('treats a stop that reports no such container as already gone', async () => {
     const row = [
       'abc123',
@@ -246,5 +304,51 @@ describe('ccpod down scoping and failure handling', () => {
       logSpy.mockRestore();
       writeSpy.mockRestore();
     }
+  });
+});
+
+describe('ccpod down --all confirmation', () => {
+  const row = (state: string) =>
+    ['abc', '/c1', state, 'img', 'Up', 'p', 'other', '/w', 'main'].join('\t');
+
+  async function down(
+    state: string,
+    opts: { force?: boolean; tty: boolean },
+  ): Promise<string[]> {
+    execResults = [{ exitCode: 0, stderr: '', stdout: `${row(state)}\n` }];
+    const tty = process.stdin.isTTY;
+    process.stdin.isTTY = opts.tty;
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const writeSpy = spyOn(process.stdout, 'write').mockImplementation(
+      (() => true) as never,
+    );
+    confirmMock.mockClear();
+    try {
+      await downCommand.run?.({
+        args: { all: true, force: opts.force ?? false },
+        rawArgs: [],
+      } as never);
+      return dockerExecMock.mock.calls.map(([args]) => args[0] as string);
+    } finally {
+      process.stdin.isTTY = tty;
+      logSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+  }
+
+  it('asks before stopping containers of other projects', async () => {
+    confirmed = false;
+    expect(await down('running', { tty: true })).toEqual(['ps']);
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    dockerExecMock.mockClear();
+    confirmed = true;
+    expect(await down('running', { tty: true })).toContain('stop');
+  });
+
+  it('does not ask with --force, without a TTY, or for stopped ones', async () => {
+    expect(await down('running', { force: true, tty: true })).toContain('stop');
+    expect(await down('running', { tty: false })).toContain('stop');
+    expect(await down('exited', { tty: true })).toContain('rm');
+    expect(confirmMock).not.toHaveBeenCalled();
   });
 });

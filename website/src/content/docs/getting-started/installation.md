@@ -51,6 +51,6 @@ If `DOCKER_HOST` is set, ccpod uses it: a remote `tcp://` or `ssh://` host, or a
 3. Colima (`~/.colima/default/docker.sock`, `~/.colima/docker.sock`)
 4. Podman (`$XDG_RUNTIME_DIR/podman/podman.sock`, `~/.local/share/containers/podman/machine/podman.sock`)
 
-You can override the default Docker socket path with `DOCKER_SOCKET_PATH` if you run a non-standard setup.
+Set `DOCKER_SOCKET_PATH` to use a specific Docker socket; it takes precedence over auto-detection.
 
 ## Next: [Quick Start](../quick-start/)

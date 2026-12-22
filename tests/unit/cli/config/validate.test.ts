@@ -32,11 +32,9 @@ describe('ccpod config validate', () => {
     const log = spyOn(console, 'log').mockImplementation((line) =>
       output.push(String(line)),
     );
-    const exit = spyOn(process, 'exit').mockImplementation((() => {
-      throw new Error('exit');
-    }) as never);
     try {
-      expect(() => command.run({ args: {} } as never)).toThrow('exit');
+      await command.run({ args: {} } as never);
+      expect(process.exitCode).toBe(1);
       const rendered = output.join('\n');
       expect(rendered).toContain('.ccpod.yml');
       expect(rendered).toContain('profile.yml');
@@ -46,7 +44,7 @@ describe('ccpod config validate', () => {
       );
     } finally {
       log.mockRestore();
-      exit.mockRestore();
+      process.exitCode = 0;
       rmSync(root, { force: true, recursive: true });
     }
   });
@@ -70,15 +68,13 @@ describe('ccpod config validate', () => {
     const log = spyOn(console, 'log').mockImplementation((line) =>
       output.push(String(line)),
     );
-    const exit = spyOn(process, 'exit').mockImplementation((() => {
-      throw new Error('exit');
-    }) as never);
     try {
-      expect(() => command.run({ args: {} } as never)).toThrow('exit');
+      await command.run({ args: {} } as never);
+      expect(process.exitCode).toBe(1);
       expect(output.join('\n')).toContain('Invalid port mapping');
     } finally {
       log.mockRestore();
-      exit.mockRestore();
+      process.exitCode = 0;
       rmSync(root, { force: true, recursive: true });
     }
   });
@@ -102,15 +98,13 @@ describe('ccpod config validate', () => {
     const log = spyOn(console, 'log').mockImplementation((line) =>
       output.push(String(line)),
     );
-    const exit = spyOn(process, 'exit').mockImplementation((() => {
-      throw new Error('exit');
-    }) as never);
     try {
-      expect(() => command.run({ args: {} } as never)).toThrow('exit');
+      await command.run({ args: {} } as never);
+      expect(process.exitCode).toBe(1);
       expect(output.join('\n')).toContain("did you mean 'policy'?");
     } finally {
       log.mockRestore();
-      exit.mockRestore();
+      process.exitCode = 0;
       rmSync(root, { force: true, recursive: true });
     }
   });

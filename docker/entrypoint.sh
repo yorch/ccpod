@@ -1,6 +1,11 @@
 #!/bin/sh
 set -e
 
+# PID 1 ignores a signal without a handler, so a Ctrl-C or stop request during
+# the setup below would have to wait for the kill.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 # Entrypoint runs as root for setup (iptables, file seeding), then drops to
 # the 'node' user (uid 1000) before exec'ing claude. This satisfies Claude
 # Code's refusal to run --dangerously-skip-permissions as root.
@@ -55,12 +60,28 @@ fi
 # SEED_DIR keeps what each file looked like at start, so the exit path can tell
 # whether this session changed it. Root-only: node must not be able to edit it.
 SEED_DIR="$(mktemp -d)"
+# Nothing asks for a login in these modes, so skip the onboarding (theme,
+# welcome, login method). The file exists already: Claude's installer creates it
+# in the image. $1: more jq to apply to it, $2: the value of $k in there.
+skip_onboarding() {
+  [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
+  jq --arg k "${2:-}" "{theme: \"dark\"} + . + {hasCompletedOnboarding: true} $1" \
+    "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
+    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json" || true
+}
 if [ -z "${CCPOD_PROXY_AUTH}" ]; then
   # /ccpod/credentials is writable by node (on Linux node is remapped to the
   # host uid), so never follow a symlink planted there.
   if [ -f /ccpod/credentials/.credentials.json ] && [ ! -L /ccpod/credentials/.credentials.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.credentials.json "${CLAUDE_DIR}/.credentials.json"
-    cp -P -f /ccpod/credentials/.credentials.json "${SEED_DIR}/.credentials.json"
+    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+      # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
+      # container, but not the MCP server logins next to it.
+      jq 'del(.claudeAiOauth)' /ccpod/credentials/.credentials.json \
+        > "${CLAUDE_DIR}/.credentials.json" 2>/dev/null || rm -f "${CLAUDE_DIR}/.credentials.json"
+    fi
+    [ ! -f "${CLAUDE_DIR}/.credentials.json" ] || \
+      cp -P -f "${CLAUDE_DIR}/.credentials.json" "${SEED_DIR}/.credentials.json"
   fi
   if [ -f /ccpod/credentials/.claude.json ] && [ ! -L /ccpod/credentials/.claude.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.claude.json "${NODE_HOME}/.claude.json"
@@ -79,16 +100,13 @@ if [ -z "${CCPOD_PROXY_AUTH}" ]; then
     fi
     cp -P -f "${NODE_HOME}/.claude.json" "${SEED_DIR}/.claude.json"
   fi
-elif [ -n "${ANTHROPIC_API_KEY}" ] && command -v jq >/dev/null 2>&1; then
-  # Nothing is persisted in proxy mode, so without this every start would repeat
-  # the onboarding (theme, welcome) and ask whether to use the per-run sentinel
-  # key. Claude identifies an approved key by its last 20 characters. The file
-  # exists already: Claude's installer creates it in the image.
-  [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
-  jq --arg k "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)" \
-    '{theme: "dark"} + . + {hasCompletedOnboarding: true, customApiKeyResponses: {approved: [$k], rejected: []}}' \
-    "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
-    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json"
+  [ -z "${CCPOD_TOKEN_AUTH}" ] || skip_onboarding ''
+elif [ -n "${ANTHROPIC_API_KEY}" ]; then
+  # Nothing is persisted in proxy mode, so every start would also ask whether to
+  # use the per-run sentinel key. Claude identifies an approved key by its last
+  # 20 characters.
+  skip_onboarding '+ {customApiKeyResponses: {approved: [$k], rejected: []}}' \
+    "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)"
 fi
 
 # 3. Plugins — symlink named volume so installs persist across runs
@@ -102,6 +120,49 @@ for dir in projects todos statsig file-history plans tasks; do
   rm -rf "${CLAUDE_DIR}/${dir}"
   ln -sf "/ccpod/state/${dir}" "${CLAUDE_DIR}/${dir}"
 done
+# Prompt history. Claude appends to it through the link, and leaves out its own
+# clean-up of old prompts when the file is one (that would replace it).
+rm -rf "${CLAUDE_DIR}/history.jsonl"
+ln -s /ccpod/state/history.jsonl "${CLAUDE_DIR}/history.jsonl"
+
+# 5. Git. System-level config is the lowest layer: the repo's own config, a
+# mounted ~/.gitconfig and init commands all override it.
+if command -v git >/dev/null 2>&1; then
+  # Empty environment and cwd /: root's git must not act on GIT_* variables the
+  # project may set (GIT_TRACE names a file to write to) or on its repository.
+  system_git_config() {
+    env -i PATH="${PATH}" git -C / config --file /etc/gitconfig "$@" 2>/dev/null
+  }
+  git_default() {
+    system_git_config --get "$1" >/dev/null || system_git_config "$1" "$2" || \
+      echo "ccpod: warning: could not set git $1" >&2
+  }
+  [ -z "${CCPOD_GIT_USER_NAME}" ] || git_default user.name "${CCPOD_GIT_USER_NAME}"
+  [ -z "${CCPOD_GIT_USER_EMAIL}" ] || git_default user.email "${CCPOD_GIT_USER_EMAIL}"
+  # Worktrees of this repo elsewhere on the host look deleted from in here.
+  git_default gc.worktreePruneExpire never
+  # With the other worktrees mounted read-only, gc fails and leaves a gc.log
+  # that also stops the host's automatic gc.
+  [ -z "${CCPOD_GIT_DIR}" ] || git_default gc.auto 0
+fi
+# The project is a worktree or submodule: its repository is mounted below
+# /ccpod/git, at the same place relative to the project as on the host. Link the
+# project there too, for paths from the repository to it (core.worktree).
+if [ -n "${CCPOD_GIT_PROJECT}" ] && [ ! -e "/ccpod/git/${CCPOD_GIT_PROJECT}" ]; then
+  mkdir -p "$(dirname "/ccpod/git/${CCPOD_GIT_PROJECT}")"
+  ln -s /workspace "/ccpod/git/${CCPOD_GIT_PROJECT}"
+fi
+# Submodules inside the project have `../../..` paths to the repository, which
+# end at / in here. Only these two directories: a complete repository at /.git
+# would be picked up by git everywhere in the container.
+if [ -n "${CCPOD_GIT_DIR}" ]; then
+  for dir in modules worktrees; do
+    if [ -d "/ccpod/git/${CCPOD_GIT_DIR}/${dir}" ] && [ ! -e "/${CCPOD_GIT_DIR}/${dir}" ]; then
+      mkdir -p "/${CCPOD_GIT_DIR}"
+      ln -s "/ccpod/git/${CCPOD_GIT_DIR}/${dir}" "/${CCPOD_GIT_DIR}/${dir}"
+    fi
+  done
+fi
 
 # Fix ownership so the node user can read/write everything. /ccpod/credentials
 # is deliberately excluded: only root reads/writes it (cp in above, cp out at
@@ -110,7 +171,63 @@ done
 # host uid on Linux, so chown-ing the state bind mount is a no-op there.)
 chown -R node:node "${CLAUDE_DIR}" "${NODE_HOME}" /ccpod/plugins /ccpod/state 2>/dev/null || true
 
-# 5. Run user-defined init commands (as node user, in /workspace)
+# 5b. SSH: let `node` use what the host shared.
+if [ -f /etc/ssh/ssh_known_hosts2 ] && ! "${GOSU}" node test -r /etc/ssh/ssh_known_hosts2; then
+  # A 0600 file of another uid (root on the host): give ssh a readable copy.
+  cat /etc/ssh/ssh_known_hosts2 >> /etc/ssh/ssh_known_hosts && \
+    chmod 644 /etc/ssh/ssh_known_hosts
+fi
+if [ -n "${SSH_AUTH_SOCK}" ] && [ ! -S "${SSH_AUTH_SOCK}" ]; then
+  echo "ccpod: warning: the host offers no SSH agent (with Colima, start it with --ssh-agent)" >&2
+elif [ -n "${SSH_AUTH_SOCK}" ] && [ "$(stat -c %u "${SSH_AUTH_SOCK}")" != "$(id -u node)" ]; then
+  # Another uid owns the socket (always root on Docker Desktop, or root on a
+  # Linux host). Opening its mode would not do: ssh-agent itself refuses other
+  # users. So root relays. `env -i`, because NODE_OPTIONS could load code that
+  # `node` can write; the path is also known to src/container/runner.ts.
+  if command -v node >/dev/null 2>&1; then
+    rm -f /run/ccpod-ssh-agent.sock
+    (cd / && umask 177 && exec env -i "$(command -v node)" -e '
+      const net = require("net"), fs = require("fs");
+      const [from, to, uid, gid] = process.argv.slice(1);
+      // Ctrl-C in the terminal reaches the whole process group.
+      for (const s of ["SIGINT", "SIGQUIT", "SIGHUP"]) process.on(s, () => {});
+      net.createServer({ allowHalfOpen: true }, (client) => {
+        const agent = net.connect({ path: from, allowHalfOpen: true });
+        client.on("error", () => agent.destroy()).pipe(agent);
+        agent.on("error", () => client.destroy()).pipe(client);
+      }).listen(to, () => fs.chownSync(to, +uid, +gid));
+    ' "${SSH_AUTH_SOCK}" /run/ccpod-ssh-agent.sock "$(id -u node)" "$(id -g node)") </dev/null >/dev/null 2>&1 &
+    _n=0
+    until [ "$(stat -c %u /run/ccpod-ssh-agent.sock 2>/dev/null)" = "$(id -u node)" ] || [ "$_n" -ge 50 ]; do
+      sleep 0.1
+      _n=$((_n + 1))
+    done
+    export SSH_AUTH_SOCK=/run/ccpod-ssh-agent.sock
+  else
+    echo "ccpod: warning: the SSH agent belongs to another user and this image has no node to relay it; ssh cannot use it" >&2
+  fi
+fi
+
+# What to filter by under a restricted network. Anything unexpected means that
+# ccpod asked for something this image does not know: do not run with less.
+HOSTNAME_FILTER=0
+case "${CCPOD_NETWORK_POLICY}:${CCPOD_NETWORK_FILTER:-address}" in
+  restricted:hostname) HOSTNAME_FILTER=1 ;;
+  *:address) ;;
+  *)
+    echo "ccpod: FATAL: unsupported network filter '${CCPOD_NETWORK_FILTER}' (policy '${CCPOD_NETWORK_POLICY}')." >&2
+    exit 1
+    ;;
+esac
+# The egress proxy only starts in step 8. Until then the network is open, as it
+# is for init commands and plugin installs under any policy.
+if [ "${HOSTNAME_FILTER}" = "1" ]; then
+  EGRESS_URL="${HTTP_PROXY}"
+  EGRESS_NO_PROXY="${NO_PROXY}"
+  unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy
+fi
+
+# 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
   echo "ccpod: running init commands..." >&2
@@ -122,7 +239,7 @@ if [ -f /ccpod/config/post-init.sh ]; then
   }
 fi
 
-# 6. Delta-install missing plugins (comma-separated list from env)
+# 7. Delta-install missing plugins (comma-separated list from env)
 if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
   for plugin in $(printf '%s' "${CCPOD_PLUGINS_TO_INSTALL}" | tr ',' '\n'); do
     # Installed plugins are the keys of this file: "name@marketplace".
@@ -137,9 +254,25 @@ if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
         echo "ccpod: warning: could not install plugin ${plugin}" >&2
     fi
   done
+  # The install is kept in the volume, but `enabledPlugins` lives in this
+  # container's settings.json. Enable what the profile declares, unless its own
+  # settings say otherwise. As node: it owns the file and could have replaced it.
+  _filter='
+    (($want | split(",")) as $want | [$have[0].plugins // {} | keys[] | . as $key
+      | select($want | any(. == $key or . == ($key | sub("@[^@]*$"; ""))))
+      | {($key): true}] | add // {}) as $on
+    | .enabledPlugins = $on + (.enabledPlugins // {})'
+  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node sh -c '
+    cd "$1" || exit 1
+    [ -f plugins/installed_plugins.json ] || exit 0
+    [ -f settings.json ] || echo "{}" > settings.json
+    new=$(jq --arg want "$2" --slurpfile have plugins/installed_plugins.json "$3" settings.json) &&
+      printf "%s\n" "$new" > settings.json
+  ' sh "${CLAUDE_DIR}" "${CCPOD_PLUGINS_TO_INSTALL}" "${_filter}" || \
+    echo "ccpod: warning: could not enable the profile's plugins" >&2
 fi
 
-# 7. Network restriction — apply iptables rules before launching claude (requires root)
+# 8. Network restriction — apply iptables rules before launching claude (requires root)
 if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   # Fail CLOSED: a restricted profile must never silently run wide open. If the
   # firewall cannot be enforced, abort rather than expose the credential-bearing
@@ -188,23 +321,65 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     "$_ipt" -A OUTPUT -p tcp -d "$1" --dport 53 -j ACCEPT 2>/dev/null || true
   }
 
-  # Allow loopback and established connections (both families).
-  iptables -A OUTPUT -o lo -j ACCEPT || fail_closed "loopback rule"
-  iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
-    iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
-    fail_closed "established/related rule"
-  if [ "$HAVE_IP6" = "1" ]; then
-    ip6tables -A OUTPUT -o lo -j ACCEPT || fail_closed "IPv6 loopback rule"
-    ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
-      ip6tables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
-      fail_closed "IPv6 established/related rule"
-  fi
+  # Append a rule to both families.
+  both() {
+    iptables -A OUTPUT "$@" || return 1
+    [ "$HAVE_IP6" = "0" ] || ip6tables -A OUTPUT "$@"
+  }
 
-  # Allow DNS only to the container's configured resolvers, not to any host —
-  # an open :53 to the world is a ready-made exfiltration channel.
-  for ns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
-    allow_dns "$ns"
-  done
+  if [ "$HOSTNAME_FILTER" = "1" ]; then
+    # Only the egress proxy gets out, told apart by a uid nothing else has.
+    EGRESS_UID=64901
+    [ "$(id -u node)" != "$EGRESS_UID" ] || EGRESS_UID=64902
+    # DNS for the proxy, and for root: that is this script, and Docker's own
+    # resolver, which forwards queries from inside the container.
+    for uid in 0 "$EGRESS_UID"; do
+      both -p udp --dport 53 -m owner --uid-owner "$uid" -j ACCEPT && \
+        both -p tcp --dport 53 -m owner --uid-owner "$uid" -j ACCEPT && \
+        iptables -A OUTPUT -d 127.0.0.11 -m owner --uid-owner "$uid" -j ACCEPT || \
+        fail_closed "DNS rule"
+    done
+    # Resolvers on loopback, such as Docker's on user-defined networks, would
+    # pass the next rule. Block the address, for node: Docker rewrites the port
+    # before this table sees it.
+    for ns in 127.0.0.11 $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
+      case "$ns" in 127.*|::1) ;; *) continue ;; esac
+      _ipt=$(ipt_bin "$ns"); [ -n "$_ipt" ] || continue
+      "$_ipt" -A OUTPUT -d "$ns" -j REJECT 2>/dev/null || \
+        "$_ipt" -A OUTPUT -d "$ns" -j DROP || fail_closed "resolver rule"
+    done
+    both -o lo -j ACCEPT || fail_closed "loopback rule"
+    # Answers only: connections opened before the firewall end here.
+    both -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j ACCEPT || \
+      fail_closed "established/related rule"
+    both -p tcp -m owner --uid-owner "$EGRESS_UID" -j ACCEPT || fail_closed "egress proxy rule"
+    # The kernel finishes closed connections (last data, FIN) without an owner.
+    both -p tcp -m owner ! --socket-exists -m conntrack --ctstate ESTABLISHED -j ACCEPT || \
+      fail_closed "closing connections rule"
+    if [ "$HAVE_IP6" = "1" ]; then
+      for _type in neighbour-solicitation neighbour-advertisement; do
+        ip6tables -A OUTPUT -p ipv6-icmp --icmpv6-type "$_type" -j ACCEPT 2>/dev/null || true
+      done
+    fi
+  else
+    # Allow loopback and established connections (both families).
+    iptables -A OUTPUT -o lo -j ACCEPT || fail_closed "loopback rule"
+    iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+      iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
+      fail_closed "established/related rule"
+    if [ "$HAVE_IP6" = "1" ]; then
+      ip6tables -A OUTPUT -o lo -j ACCEPT || fail_closed "IPv6 loopback rule"
+      ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+        ip6tables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT || \
+        fail_closed "IPv6 established/related rule"
+    fi
+
+    # Allow DNS only to the container's configured resolvers, not to any host —
+    # an open :53 to the world is a ready-made exfiltration channel.
+    for ns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null); do
+      allow_dns "$ns"
+    done
+  fi
 
   # Proxy auth mode: allow the host-side auth proxy on its single port only,
   # not the whole host gateway (every host service listening on 0.0.0.0 would
@@ -226,7 +401,9 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   fi
 
   # Allow declared hosts (resolve domains to IPs at startup), dispatching each
-  # resolved address to the matching IPv4/IPv6 table.
+  # resolved address to the matching IPv4/IPv6 table. With hostname filtering
+  # these are only the allowed sidecars; the proxy handles the rest.
+  set -f # `*.example.com` must not match files in the project
   for host in $(printf '%s' "${CCPOD_ALLOWED_HOSTS:-}" | tr ',' '\n'); do
     [ -z "$host" ] && continue
     case "$host" in
@@ -240,6 +417,8 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
           echo "ccpod: warning: cannot resolve allowed host '$host'; it stays blocked" >&2
         for ip in $_ips; do
           allow_dst "$ip"
+          # node has no DNS then.
+          [ "$HOSTNAME_FILTER" = "0" ] || printf '%s %s\n' "$ip" "$host" >> /etc/hosts
         done
         ;;
       *)
@@ -248,6 +427,10 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
         ;;
     esac
   done
+  set +f
+
+  # Fail fast rather than time out in tools that ignore the proxy settings.
+  [ "$HOSTNAME_FILTER" = "0" ] || both -j REJECT 2>/dev/null || true
 
   # Drop all other outbound — the load-bearing rules; if they do not install,
   # we are not actually restricted.
@@ -256,7 +439,39 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     ip6tables -A OUTPUT -j DROP || fail_closed "IPv6 default-deny rule"
   fi
 
-  echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
+  if [ "$HOSTNAME_FILTER" = "1" ]; then
+    EGRESS_LOG=/run/ccpod/egress.log
+    EGRESS_PORT="${EGRESS_URL##*:}"
+    EGRESS_SCRIPT=/usr/local/lib/ccpod/egress-proxy.mjs
+    case "${EGRESS_PORT}" in
+      ''|*[!0-9]*) fail_closed "cannot determine the egress proxy port from HTTP_PROXY" ;;
+    esac
+    [ -f "$EGRESS_SCRIPT" ] || fail_closed "the image has no egress proxy"
+    NODE_BIN="$(command -v node)" || fail_closed "the image has no Node.js for the egress proxy"
+    mkdir -p "${EGRESS_LOG%/*}" && : > "$EGRESS_LOG" && \
+      chmod 755 "${EGRESS_LOG%/*}" && chmod 644 "$EGRESS_LOG" || fail_closed "egress proxy log"
+    # A clean environment, and its own session so Ctrl-C does not reach it.
+    (cd / && exec setsid env -i CCPOD_EGRESS_PORT="$EGRESS_PORT" UV_THREADPOOL_SIZE=16 \
+      CCPOD_ALLOWED_HOSTNAMES="${CCPOD_ALLOWED_HOSTNAMES}" \
+      "$GOSU" "${EGRESS_UID}:${EGRESS_UID}" "$NODE_BIN" "$EGRESS_SCRIPT" \
+      </dev/null >>"$EGRESS_LOG" 2>&1) &
+    EGRESS_PID=$!
+    _tries=0
+    until grep -qx ready "$EGRESS_LOG"; do
+      _tries=$((_tries + 1))
+      if [ "$_tries" -gt 150 ] || ! kill -0 "$EGRESS_PID" 2>/dev/null; then
+        cat "$EGRESS_LOG" >&2
+        fail_closed "the egress proxy did not start"
+      fi
+      sleep 0.1
+    done
+    export HTTP_PROXY="$EGRESS_URL" http_proxy="$EGRESS_URL" \
+      HTTPS_PROXY="$EGRESS_URL" https_proxy="$EGRESS_URL" \
+      NO_PROXY="$EGRESS_NO_PROXY" no_proxy="$EGRESS_NO_PROXY"
+    echo "ccpod: restricted network active, filtering by host name (allowed: ${CCPOD_ALLOWED_HOSTNAMES:-none}${CCPOD_ALLOWED_HOSTS:+; sidecars: ${CCPOD_ALLOWED_HOSTS}}; refusals: ${EGRESS_LOG})" >&2
+  else
+    echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
+  fi
 fi
 
 # Save both auth files for the next container. Only what this session changed is
@@ -278,6 +493,11 @@ save_auth() {
   if cmp -s "$_src" "${SEED_DIR}/${_name}"; then
     return 0
   fi
+  # Cut short, or emptied: no reason to drop what the host has. (Without jq,
+  # .claude.json is copied as it is.)
+  if command -v jq >/dev/null 2>&1 && ! jq -e 'type == "object"' "$_src" >/dev/null 2>&1; then
+    return 0
+  fi
   # What the host has now, which another container may have changed meanwhile.
   _cur="${SEED_DIR}/current"
   echo '{}' > "$_cur"
@@ -287,6 +507,11 @@ save_auth() {
   _seed="${SEED_DIR}/${_name}"
   [ -f "$_seed" ] || echo '{}' > "$_seed"
   if [ "${_name}" = ".credentials.json" ]; then
+    # A /login in a token session must not become the profile's saved login.
+    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+      jq 'del(.claudeAiOauth)' "$_src" > "${SEED_DIR}/no-login" 2>/dev/null || return 0
+      _src="${SEED_DIR}/no-login"
+    fi
     # Per section (Claude login, MCP logins): keep the host's unless this session
     # changed it, and never replace a Claude login by one that expires earlier.
     if jq -n --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
@@ -305,21 +530,58 @@ save_auth() {
         return 0
       fi
     fi
-  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile d "$_cur" '
-      ($s[0]) as $s | ($d[0] // {}) as $d |
-      if $p == "" then $s + {ccpodProjects: ($d.ccpodProjects // {})}
-      else $s + {projects: ($d.projects // {}),
-                 ccpodProjects: (($d.ccpodProjects // {}) + {($p): ($s.projects // {})})}
+  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
+      # Per key, like the logins above: what this session changed, else what the
+      # host has. Another session may have added a trust decision or MCP server.
+      def merge($s; $b; $d):
+        if $s == $b then $d
+        elif ($s | type) == "object" and ($d | type) == "object" then
+          (if ($b | type) == "object" then $b else {} end) as $b |
+          reduce (($s + $d) | keys[]) as $k ({};
+            merge($s[$k]; $b[$k]; $d[$k]) as $v |
+            if $v == null then . else .[$k] = $v end)
+        else $s end;
+      ($s[0]) as $s | ($b[0] // {}) as $b | ($d[0] // {}) as $d |
+      if $p == "" then
+        merge($s; $b; $d | del(.ccpodProjects)) + {ccpodProjects: ($d.ccpodProjects // {})}
+      else
+        merge($s | del(.projects); $b | del(.projects); $d | del(.projects, .ccpodProjects)) +
+        {projects: ($d.projects // {}),
+         ccpodProjects: (($d.ccpodProjects // {}) +
+           {($p): merge($s.projects // {}; $b.projects // {}; $d.ccpodProjects[$p] // $b.projects // {})})}
       end' > "${SEED_DIR}/merged" 2>/dev/null; then
     _src="${SEED_DIR}/merged"
   fi
-  (umask 077; cp -P -f --remove-destination "$_src" "$_dst" 2>/dev/null) || return 0
+  # Renamed into place: a container starting right now must not see half a file.
+  _tmp="${_dst}.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  (umask 077; cp -P -f --remove-destination "$_src" "$_tmp" 2>/dev/null) || {
+    rm -f "$_tmp"
+    return 0
+  }
   # Written by root: give it to whoever owns the directory on the host.
-  chown -h --reference=/ccpod/credentials "$_dst" 2>/dev/null || true
+  chown -h --reference=/ccpod/credentials "$_tmp" 2>/dev/null || true
+  mv -fT "$_tmp" "$_dst" 2>/dev/null || rm -f "$_tmp"
+}
+# If a Claude version replaced the history link by a file after all, bring what
+# is new in it back to the state. As node, which can write to both places.
+save_history() {
+  if [ -f "${CLAUDE_DIR}/history.jsonl" ] && [ ! -L "${CLAUDE_DIR}/history.jsonl" ]; then
+    "${GOSU}" node sh -c 'touch "$2" && awk "FILENAME == ARGV[1] { seen[\$0]; next } !(\$0 in seen)" "$2" "$1" > "$1.new" && cat "$1.new" >> "$2"' \
+      sh "${CLAUDE_DIR}/history.jsonl" /ccpod/state/history.jsonl || true
+  fi
 }
 save_all_auth() {
-  save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
-  save_auth "${NODE_HOME}/.claude.json" .claude.json
+  [ ! -d /ccpod/state ] || (
+    flock -w 5 9 2>/dev/null || true
+    save_history
+  ) 9< /ccpod/state
+  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d /ccpod/credentials ] || return 0
+  (
+    # Sessions that end together must not both merge into the same old file.
+    flock -w 5 9 2>/dev/null || true
+    save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
+    save_auth "${NODE_HOME}/.claude.json" .claude.json
+  ) 9< /ccpod/credentials
 }
 
 # Drop to node user. An interactive shell runs in the foreground so bash gets TTY
@@ -327,6 +589,7 @@ save_all_auth() {
 # exit). Without a TTY the path below is used, because it forwards signals: this
 # script is PID 1, and the command would never see them.
 if [ "${CCPOD_SHELL_MODE}" = "1" ] && [ -t 0 ]; then
+  trap - INT TERM HUP
   STATUS=0
   HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
   save_all_auth
@@ -336,9 +599,26 @@ fi
 # A backgrounded child gets stdin=/dev/null in a non-interactive sh; keep the
 # real stdin via fd 3 (`<&0` alone does not work).
 exec 3<&0
-HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" <&3 3<&- &
+# It also ignores SIGINT there, and so would everything it starts. Undo that,
+# and give the command its own process group, so that a Ctrl-C can go to all of
+# it like in a terminal. Absolute paths: see GOSU.
+set -- "${GOSU}" node "$@"
+if [ ! -t 0 ] && _setsid="$(command -v setsid)"; then
+  set -- "${_setsid}" "$@"
+fi
+if env --default-signal=INT,QUIT true 2>/dev/null; then
+  set -- "$(command -v env)" --default-signal=INT,QUIT "$@"
+fi
+HOME="${NODE_HOME}" PATH="${USER_PATH}" "$@" <&3 3<&- &
 CHILD_PID=$!
-trap "kill -TERM $CHILD_PID 2>/dev/null" TERM INT HUP
+trap 'kill -TERM "$CHILD_PID" 2>/dev/null' TERM HUP
+if [ -t 0 ]; then
+  # The terminal has already sent it to the command as well.
+  trap : INT
+else
+  # Once: `docker start --attach` and ccpod may both pass on the same Ctrl-C.
+  trap '[ -n "${INTERRUPTED}" ] || kill -INT "-$CHILD_PID" 2>/dev/null || kill -INT "$CHILD_PID" 2>/dev/null; INTERRUPTED=1' INT
+fi
 # `wait` returns early (>128) when a trapped signal arrives while the child is
 # still alive; keep waiting so we copy back credentials only after it exits.
 # STATUS is overwritten on every pass so the final value is the child's own.

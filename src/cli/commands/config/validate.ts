@@ -144,7 +144,7 @@ export default defineCommand({
       console.log(chalk.green('✓ All checks passed.'));
     } else {
       console.log(chalk.red('✗ Some checks failed.'));
-      process.exit(1);
+      process.exitCode = 1;
     }
     console.log();
   },

@@ -13,7 +13,7 @@ Merging happens across three independent axes — each has its own control:
 | `CLAUDE.md` content | `config.claudeMd` in `.ccpod.yml` | yes |
 | project `.claude/` (settings, skills, hooks) | — | no — not merged; Claude Code reads it itself |
 
-They are separate flags because the assets have different merge semantics: CLAUDE.md is text (append vs. replace), and ccpod settings vary per asset type.
+They are separate flags because the assets have different merge semantics: CLAUDE.md is text (add to or replace the profile's), and ccpod settings vary per asset type.
 
 ## Strategy switches
 
@@ -32,9 +32,9 @@ When the profile sets `isolation: true`, **all project config is ignored** — m
 | Asset | Rule |
 |---|---|
 | `.claude/` (`settings.json`, `skills/`, `hooks`, agents, commands) | Not merged. The profile's become Claude's user-level config; Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt. Claude Code then applies its own precedence (project settings over user settings). |
-| `CLAUDE.md` | Profile content first, then project appended. Set `config.claudeMd: override` to replace. |
+| `CLAUDE.md` | The profile's becomes Claude's user-level `CLAUDE.md`. Claude Code reads the project's itself from `/workspace`, after the profile's, also when you start in a subdirectory. With `config.claudeMd: override` the profile's is left out if the project has a `CLAUDE.md`. |
 | `plugins` | The install list lives in the profile only. |
-| `services` | Merged by key — only if the profile sets `allowProjectServices: true`; otherwise project services are ignored. |
+| `services` | Combined by service name — only if the profile sets `allowProjectServices: true`; otherwise project services are ignored. A project service with the name of a profile service replaces it whole; ccpod warns about the settings lost. See [Sidecar Services](../../features/sidecars/#when-to-use-a-profile-sidecar-vs-a-project-sidecar). |
 | `env` | Union of both lists. Project bare names (host-var forwarding) need `allowProjectEnvForward` in the profile. |
 | `ports.list` | Concatenated; project ports bind to `127.0.0.1` only. If the profile and the project publish the same host port, the profile's entry is used. |
 | `network` | Ignored. The policy and allow-list are profile-owned; a project that declares `network:` gets a warning. See [Network Policy](../../features/network/). |
