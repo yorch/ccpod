@@ -1,24 +1,18 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
-import { profileConfigSchema, projectConfigSchema } from './schema.ts';
+import { parseProfileFile, parseProjectFile } from './parse.ts';
 
 export function loadProfileConfig(profileDir: string): ProfileConfig {
   const profilePath = join(profileDir, 'profile.yml');
   if (!existsSync(profilePath)) {
     throw new Error(`Profile not found: ${profilePath}`);
   }
-  const raw = parseYaml(readFileSync(profilePath, 'utf8'));
-  if (raw === null || raw === undefined) {
-    throw new Error(`profile.yml is empty: ${profilePath}`);
-  }
-  const profile = profileConfigSchema.parse(raw);
-  // config.path is used as a raw filesystem path downstream; without this a
-  // `~/...` value is treated as a relative path and silently yields no config.
+  const { config: profile, unknownKeys } = parseProfileFile(profilePath);
+  warnUnknownKeys(profilePath, unknownKeys);
   if (profile.config.path) {
-    profile.config.path = expandTilde(profile.config.path);
+    profile.config.path = resolveConfigPath(profile.config.path, profileDir);
   }
   // The directory name is the profile's identity everywhere else (lookup,
   // credentials, state). Container names, labels, the plugins volume and the
@@ -35,9 +29,47 @@ export function loadProfileConfig(profileDir: string): ProfileConfig {
   return profile;
 }
 
-// Expands a leading `~` (alone or followed by `/`). `~user` forms are left as-is.
-function expandTilde(p: string): string {
-  return p.replace(/^~(?=\/|$)/, homedir());
+/**
+ * Absolute form of a profile's `config.path`: `{{profile_dir}}` and a leading
+ * `~` are expanded, and a relative path is anchored at the profile directory.
+ * Never the cwd: that is the project checkout, which could then supply the
+ * trusted profile config itself.
+ */
+export function resolveConfigPath(path: string, profileDir: string): string {
+  return resolve(
+    profileDir,
+    path
+      .replaceAll('{{profile_dir}}', profileDir)
+      .replace(/^~(?=\/|$)/, homedir()),
+  );
+}
+
+/** Directory holding the profile's CLAUDE.md, settings.json, skills, ... */
+export function getConfigSourceDir(
+  profile: Pick<ProfileConfig, 'config'>,
+  profileDir: string,
+): string {
+  if (profile.config.source === 'local' && profile.config.path) {
+    return resolveConfigPath(profile.config.path, profileDir);
+  }
+  const configDir = join(profileDir, 'config');
+  // Older profiles without `path` keep their files next to profile.yml.
+  return profile.config.source === 'git' || existsSync(configDir)
+    ? configDir
+    : profileDir;
+}
+
+// Several commands load the same file more than once; report each typo once.
+const warnedKeys = new Set<string>();
+
+function warnUnknownKeys(path: string, unknownKeys: string[]): void {
+  for (const message of unknownKeys) {
+    const line = `Warning: ${path}: ${message}; ignoring it.`;
+    if (!warnedKeys.has(line)) {
+      warnedKeys.add(line);
+      console.warn(line);
+    }
+  }
 }
 
 // Stop walking up at the user's home directory. A .ccpod.yml found above $HOME
@@ -93,6 +125,7 @@ export function loadProjectConfig(projectDir: string): ProjectConfig | null {
   if (!configPath) {
     return null;
   }
-  const raw = parseYaml(readFileSync(configPath, 'utf8')) ?? {};
-  return projectConfigSchema.parse(raw);
+  const { config, unknownKeys } = parseProjectFile(configPath);
+  warnUnknownKeys(configPath, unknownKeys);
+  return config;
 }

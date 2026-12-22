@@ -188,3 +188,20 @@ describe('extractHttpMcpPorts', () => {
     expect(warnings.some((w) => /out of valid range/.test(w))).toBe(true);
   });
 });
+
+describe('extractHttpMcpPorts hosts', () => {
+  it('publishes loopback servers only', () => {
+    const http = (url: string) => ({ type: 'http' as const, url });
+    expect(
+      extractHttpMcpPorts({
+        mcpServers: {
+          a: http('http://localhost:3001'),
+          b: http('http://127.0.0.1:3002'),
+          c: http('http://[::1]:3003'),
+          docker: http('http://host.docker.internal:4000'),
+          remote: http('https://mcp.example.com:8443'),
+        },
+      }),
+    ).toEqual([3001, 3002, 3003]);
+  });
+});

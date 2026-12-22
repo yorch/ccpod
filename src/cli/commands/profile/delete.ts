@@ -8,7 +8,7 @@ import {
   volumeExists,
 } from '../../../plugins/volume.ts';
 import { deleteProfile, profileExists } from '../../../profile/manager.ts';
-import { exitWithError } from '../../errors.ts';
+import { exitWithError, profileNotFound } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
@@ -28,14 +28,12 @@ export default defineCommand({
   meta: { description: 'Delete a profile', name: 'delete' },
   async run({ args }) {
     if (!args.name) {
-      console.error('Profile name required.');
-      process.exit(1);
+      exitWithError(new Error('Profile name required.'));
     }
     validateProfileArg(args.name);
 
     if (!profileExists(args.name)) {
-      console.error(`Profile '${args.name}' not found.`);
-      process.exit(1);
+      exitWithError(profileNotFound(args.name));
     }
 
     // A container using this profile's credentials/state must not be left

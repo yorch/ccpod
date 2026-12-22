@@ -153,7 +153,11 @@ async function verifyGitCheckout(
       if (!reason) {
         let origin: string | undefined;
         try {
-          origin = (await git.raw(['remote', 'get-url', 'origin'])).trim();
+          // Not `remote get-url`: it applies the user's `url.*.insteadOf`
+          // rewrites, so it would never match config.repo for them.
+          origin = (
+            await git.raw(['config', '--get', 'remote.origin.url'])
+          ).trim();
         } catch {
           reason = 'could not verify checkout origin';
         }

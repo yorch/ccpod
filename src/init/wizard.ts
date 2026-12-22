@@ -19,6 +19,7 @@ import {
   readHostOAuthCredentials,
 } from '../auth/keychain.ts';
 import {
+  keyFileSchema,
   type ProfileConfigInput,
   profileConfigSchema,
 } from '../config/schema.ts';
@@ -30,6 +31,7 @@ import {
   getProfileDir,
   listProfiles,
   profileExists,
+  retireConfigDir,
 } from '../profile/manager.ts';
 import { detectRuntime } from '../runtime/detector.ts';
 import {
@@ -221,10 +223,21 @@ export async function runWizard(profileName = 'default'): Promise<void> {
       message: '     Env var name',
     });
     authConfig = { keyEnv, type: 'api-key' };
+    if (!process.env[keyEnv]) {
+      console.log(
+        chalk.yellow(
+          `     ${keyEnv} is not set in this shell; export it before 'ccpod run'.`,
+        ),
+      );
+    }
   } else if (authMethod === 'file') {
     const keyFile = await input({
       default: `~/.ccpod/credentials/${profileName}/api_key`,
       message: '     Key file path',
+      validate: (v) => {
+        const parsed = keyFileSchema.safeParse(v);
+        return parsed.success || (parsed.error.issues[0]?.message ?? false);
+      },
     });
     authConfig = { keyFile, type: 'api-key' };
   } else {
@@ -240,7 +253,7 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   if (mode === 'quick') {
     const written = await writeProfile(profileName, totalSteps, {
       auth: authConfig,
-      config: buildEmptyConfig(profileName),
+      config: buildEmptyConfig(),
       createConfigDir: true,
       image: { use: OFFICIAL_IMAGE },
       network: { allow: [], policy: 'full' },
@@ -270,12 +283,13 @@ export async function runWizard(profileName = 'default'): Promise<void> {
   let configConfig: ProfileConfigInput['config'];
   let createConfigDir = false;
   if (configSource === 'empty') {
-    configConfig = buildEmptyConfig(profileName);
+    configConfig = buildEmptyConfig();
     createConfigDir = true;
   } else if (configSource === 'local') {
     const path = await input({
-      message: '     Config directory path',
-      validate: (v) => v.trim() !== '' || 'Path cannot be empty',
+      message: '     Config directory path (absolute or ~/...)',
+      validate: (v) =>
+        /^(~?\/|~$)/.test(v.trim()) || 'Enter an absolute path or ~/...',
     });
     configConfig = { path: path.trim(), source: 'local' };
   } else {
@@ -317,7 +331,7 @@ export async function runWizard(profileName = 'default'): Promise<void> {
         value: 'ephemeral',
       },
       {
-        name: 'Persistent — history survives container removal (Docker volume)',
+        name: 'Persistent — history survives container removal (~/.ccpod/state)',
         value: 'persistent',
       },
     ],
@@ -570,8 +584,10 @@ export function writeKeychainCredentials(
   }
 }
 
-function buildEmptyConfig(profileName: string): ProfileConfigInput['config'] {
-  return { path: join(getProfileDir(profileName), 'config'), source: 'local' };
+// The `{{profile_dir}}` placeholder (rather than an absolute path) keeps the
+// profile valid after `profile export` to another machine or a rename.
+function buildEmptyConfig(): ProfileConfigInput['config'] {
+  return { path: '{{profile_dir}}/config', source: 'local' };
 }
 
 async function writeProfile(
@@ -623,10 +639,18 @@ async function writeProfile(
   profileConfigSchema.parse(parse(profileYaml));
 
   ensureCcpodDirs();
+  if (opts.config?.source === 'git') {
+    // git-sync refuses a config/ that is not a checkout, which is what an
+    // earlier non-git setup of this profile leaves behind.
+    const backup = retireConfigDir(profileDir);
+    if (backup) {
+      console.log(chalk.dim(`Previous local config kept at ${backup}`));
+    }
+  }
   writeValidatedProfile(
     profileDir,
     profile,
-    opts.createConfigDir ? opts.config?.path : undefined,
+    opts.createConfigDir ? join(profileDir, 'config') : undefined,
   );
 
   console.log(chalk.green(`\n✓ Profile '${profileName}' created.`));

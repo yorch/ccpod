@@ -583,3 +583,14 @@ describe('mergeSettings', () => {
     expect(a).toEqual({ x: { y: [1] } });
   });
 });
+
+describe('mergeSettings nulls', () => {
+  it('does not let a null erase a lower layer', () => {
+    expect(
+      mergeSettings(
+        { permissions: { deny: ['Read(.env)'] } },
+        { permissions: null },
+      ),
+    ).toEqual({ permissions: { deny: ['Read(.env)'] } });
+  });
+});

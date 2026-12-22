@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { exportProfile } from '../../../profile/exporter.ts';
+import { exitWithError } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
@@ -17,8 +18,7 @@ export default defineCommand({
   },
   run({ args }) {
     if (!args.name) {
-      console.error('Profile name required.');
-      process.exit(1);
+      exitWithError(new Error('Profile name required.'));
     }
     validateProfileArg(args.name);
     try {
@@ -35,10 +35,7 @@ export default defineCommand({
       );
       process.stdout.write(`${encoded}\n`);
     } catch (err) {
-      console.error(
-        chalk.red(err instanceof Error ? err.message : String(err)),
-      );
-      process.exit(1);
+      exitWithError(err);
     }
   },
 });

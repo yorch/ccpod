@@ -178,7 +178,7 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
     '# ephemeral:  conversation history and todos lost when container is removed',
   );
   s.push(
-    '# persistent: stored in a named Docker volume; survives container removal',
+    '# persistent: stored on the host in ~/.ccpod/state; survives container removal',
   );
   s.push(`state: ${profile.state ?? 'ephemeral'}`);
   s.push('');

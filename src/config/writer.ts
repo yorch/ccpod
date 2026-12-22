@@ -63,6 +63,9 @@ function hashDir(dir: string, hash: ReturnType<typeof createHash>): void {
     return;
   }
   for (const entry of readdirSync(dir).sort()) {
+    if (IGNORED_ASSETS.has(entry)) {
+      continue;
+    }
     const p = join(dir, entry);
     const stat = lstatSync(p);
     if (stat.isSymbolicLink()) {
@@ -102,7 +105,11 @@ const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
-const CACHE_FORMAT_VERSION = 3;
+const CACHE_FORMAT_VERSION = 4;
+
+// VCS metadata: useless to Claude, and a git-sourced profile's .git/config can
+// hold a token embedded in the remote URL.
+const IGNORED_ASSETS = new Set(['.git']);
 
 // Credential files must never be copied into the (container-visible) config
 // dir; auth is handled by `auth.type`. Skipped from both profile and project.
@@ -117,7 +124,7 @@ function copyAssets(srcDir: string, destDir: string, warnCreds = false): void {
     // post-init.sh is generated from the (trust-gated) init commands. A copied
     // post-init.sh would let an untrusted project run commands regardless of
     // allowProjectInit.
-    if (RESERVED_ASSETS.has(entry)) {
+    if (RESERVED_ASSETS.has(entry) || IGNORED_ASSETS.has(entry)) {
       continue;
     }
     if (CREDENTIAL_ASSETS.has(entry)) {

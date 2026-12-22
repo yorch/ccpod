@@ -1,18 +1,18 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { parse as parseYaml } from 'yaml';
-import { findProjectConfig } from '../../../config/loader.ts';
-import { mergeConfigs } from '../../../config/merger.ts';
+import { explainConfig } from '../../../config/explain.ts';
 import {
-  PROFILE_NAME_REGEX,
-  profileConfigSchema,
-  projectConfigSchema,
-} from '../../../config/schema.ts';
+  findProjectConfig,
+  resolveConfigPath,
+} from '../../../config/loader.ts';
+import { mergeConfigs } from '../../../config/merger.ts';
+import { parseProfileFile, parseProjectFile } from '../../../config/parse.ts';
+import { PROFILE_NAME_REGEX } from '../../../config/schema.ts';
 import { validateServiceDependencies } from '../../../container/sidecars.ts';
 import { getProfileDir } from '../../../profile/manager.ts';
+import type { ProfileConfig, ProjectConfig } from '../../../types/index.ts';
 import { rejectExtraPositionals } from '../../args.ts';
 import { formatCliError } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
@@ -31,25 +31,20 @@ export default defineCommand({
     validateProfileArg(args.profile);
     let allOk = true;
     let projectConfigPath: string | null = null;
-    let projectConfig: ReturnType<typeof projectConfigSchema.parse> | undefined;
-    let projectRaw: unknown;
+    let projectConfig: ProjectConfig | undefined;
 
     try {
       projectConfigPath = findProjectConfig(cwd);
       if (projectConfigPath) {
-        projectRaw = parseYaml(readFileSync(projectConfigPath, 'utf8'));
-        const result = projectConfigSchema.safeParse(projectRaw);
-        if (result.success) {
-          projectConfig = result.data;
-          report(`.ccpod.yml (${projectConfigPath})`, true);
-        } else {
-          report(
-            `.ccpod.yml (${projectConfigPath})`,
-            false,
-            result.error.message,
-          );
-          allOk = false;
-        }
+        const parsed = parseProjectFile(projectConfigPath);
+        projectConfig = parsed.config;
+        const ok = parsed.unknownKeys.length === 0;
+        report(
+          `.ccpod.yml (${projectConfigPath})`,
+          ok,
+          parsed.unknownKeys.join('; '),
+        );
+        allOk &&= ok;
       }
     } catch (error) {
       report(
@@ -81,29 +76,25 @@ export default defineCommand({
 
     const profileDir = getProfileDir(profileName);
     const profilePath = join(profileDir, 'profile.yml');
-    let profileConfig: ReturnType<typeof profileConfigSchema.parse> | undefined;
+    let profileConfig: ProfileConfig | undefined;
     try {
       if (!existsSync(profilePath)) {
         throw new Error('File not found');
       }
-      const raw = parseYaml(readFileSync(profilePath, 'utf8'));
-      const result = profileConfigSchema.safeParse(raw);
-      if (!result.success) {
-        report(`profile.yml (${profilePath})`, false, result.error.message);
-        allOk = false;
-      } else {
-        profileConfig = result.data;
-        report(`profile.yml (${profilePath})`, true);
-      }
+      const parsed = parseProfileFile(profilePath);
+      profileConfig = parsed.config;
+      const ok = parsed.unknownKeys.length === 0;
+      report(`profile.yml (${profilePath})`, ok, parsed.unknownKeys.join('; '));
+      allOk &&= ok;
     } catch (error) {
       report(`profile.yml (${profilePath})`, false, errorMessage(error));
       allOk = false;
     }
 
     if (profileConfig?.config.source === 'local' && profileConfig.config.path) {
-      const sourcePath = profileConfig.config.path.replace(
-        /^~(?=\/|$)/,
-        homedir(),
+      const sourcePath = resolveConfigPath(
+        profileConfig.config.path,
+        profileDir,
       );
       if (existsSync(sourcePath)) {
         console.log(
@@ -135,6 +126,12 @@ export default defineCommand({
       try {
         const merged = mergeConfigs(profileConfig, projectConfig ?? null);
         validateServiceDependencies(merged.services);
+        const rejected = explainConfig(profileConfig, projectConfig ?? null);
+        if (rejected.errors.length > 0) {
+          throw new Error(
+            rejected.errors.map((e) => `${e.path}: ${e.reason}`).join('; '),
+          );
+        }
         report('merged config (ports, service dependencies)', true);
       } catch (error) {
         report('merged config', false, formatCliError(error));

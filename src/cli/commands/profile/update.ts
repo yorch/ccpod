@@ -1,8 +1,12 @@
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
-import { loadProfileConfig } from '../../../config/loader.ts';
+import {
+  getConfigSourceDir,
+  loadProfileConfig,
+} from '../../../config/loader.ts';
 import { syncGitConfig } from '../../../profile/git-sync.ts';
 import { getProfileDir, profileExists } from '../../../profile/manager.ts';
+import { exitWithError, profileNotFound } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
@@ -19,14 +23,12 @@ export default defineCommand({
   },
   async run({ args }) {
     if (!args.name) {
-      console.error('Profile name required');
-      process.exit(1);
+      exitWithError(new Error('Profile name required.'));
     }
     validateProfileArg(args.name);
 
     if (!profileExists(args.name)) {
-      console.error(`Profile '${args.name}' not found.`);
-      process.exit(1);
+      exitWithError(profileNotFound(args.name));
     }
 
     const profileDir = getProfileDir(args.name);
@@ -35,8 +37,7 @@ export default defineCommand({
     if (profile.config.source === 'git') {
       const repo = profile.config.repo;
       if (!repo) {
-        console.error('Profile has source=git but no repo URL.');
-        process.exit(1);
+        exitWithError(new Error('Profile has source=git but no repo URL.'));
       }
       console.log(chalk.dim(`Syncing ${repo}...`));
       // Force sync by using "always" strategy regardless of lock
@@ -49,16 +50,13 @@ export default defineCommand({
           { strict: true },
         );
       } catch (err) {
-        console.error(
-          `${chalk.red('error:')} ${err instanceof Error ? err.message : String(err)}`,
-        );
-        process.exit(1);
+        exitWithError(err);
       }
       console.log(chalk.green(`✓ '${args.name}' config synced.`));
     } else {
       // Local source — just verify the path exists
       const { existsSync } = await import('node:fs');
-      const path = profile.config.path ?? profileDir;
+      const path = getConfigSourceDir(profile, profileDir);
       if (existsSync(path)) {
         console.log(
           chalk.green(`✓ '${args.name}' local config path exists: ${path}`),

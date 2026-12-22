@@ -12,8 +12,10 @@ import { join } from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
 import {
   findProjectConfig,
+  getConfigSourceDir,
   loadProfileConfig,
   loadProjectConfig,
+  resolveConfigPath,
 } from '../../../src/config/loader.ts';
 
 let tmpDir: string;
@@ -66,10 +68,15 @@ describe('loadProfileConfig', () => {
     expect(loadProfileConfig(dir).config.path).toBe(homedir());
   });
 
-  it('leaves absolute, relative, and ~user config.path values unchanged', () => {
-    for (const path of ['/tmp/cfg', 'rel/cfg', '~other/cfg']) {
+  it('leaves absolute config.path values unchanged', () => {
+    const dir = writeNamedProfile('p', { path: '/tmp/cfg' });
+    expect(loadProfileConfig(dir).config.path).toBe('/tmp/cfg');
+  });
+
+  it('resolves relative config.path values against the profile dir, never cwd', () => {
+    for (const path of ['rel/cfg', '~other/cfg']) {
       const dir = writeNamedProfile('p', { path });
-      expect(loadProfileConfig(dir).config.path).toBe(path);
+      expect(loadProfileConfig(dir).config.path).toBe(join(dir, path));
     }
   });
 
@@ -188,5 +195,27 @@ describe('empty yaml files', () => {
     mkdirSync(dir);
     writeFileSync(join(dir, '.ccpod.yml'), '# nothing\n');
     expect(() => loadProjectConfig(dir)).not.toThrow();
+  });
+});
+
+describe('getConfigSourceDir', () => {
+  it('uses config/ for git and for local profiles that have one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ccpod-src-'));
+    try {
+      const local = { config: { source: 'local' as const } };
+      const git = { config: { source: 'git' as const } };
+      expect(getConfigSourceDir(local, dir)).toBe(dir);
+      expect(getConfigSourceDir(git, dir)).toBe(join(dir, 'config'));
+      mkdirSync(join(dir, 'config'));
+      expect(getConfigSourceDir(local, dir)).toBe(join(dir, 'config'));
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it('expands {{profile_dir}}', () => {
+    expect(resolveConfigPath('{{profile_dir}}/config', '/p/x')).toBe(
+      '/p/x/config',
+    );
   });
 });

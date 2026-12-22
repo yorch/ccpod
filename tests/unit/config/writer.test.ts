@@ -365,3 +365,15 @@ describe('writeMergedConfig', () => {
     expect(existsSync(join(dir, 'keep.txt'))).toBe(true);
   });
 });
+
+describe('VCS metadata', () => {
+  it('is neither copied nor part of the content hash', () => {
+    const profileDir = makeTempDir();
+    mkdirSync(join(profileDir, '.git'));
+    writeFileSync(join(profileDir, '.git', 'config'), 'url = https://tok@host');
+    const first = run(profileDir, 'x', {});
+    expect(existsSync(join(first, '.git'))).toBe(false);
+    writeFileSync(join(profileDir, '.git', 'FETCH_HEAD'), 'changed');
+    expect(run(profileDir, 'x', {})).toBe(first);
+  });
+});

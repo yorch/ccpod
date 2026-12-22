@@ -138,12 +138,12 @@ function isGitUrl(input: string): boolean {
   if (RAW_HOSTS.includes(url.hostname)) {
     return false;
   }
-  // `github.com/<owner>/<repo>/raw/...` is a raw file URL even though it lives
-  // under github.com. `/blob/...` is similar (it points at the rendered file
-  // view, not a clone target).
+  // `<host>/<owner>/<repo>/raw/...` is a raw file URL even though it lives on
+  // a git host. `/blob/...` is similar (it points at the rendered file view,
+  // not a clone target). GitLab spells both with a `/-/` and allows subgroups.
   if (
-    url.hostname === 'github.com' &&
-    /^\/[^/]+\/[^/]+\/(raw|blob)\//.test(url.pathname)
+    /^\/[^/]+\/[^/]+\/(raw|blob)\//.test(url.pathname) ||
+    /\/-\/(raw|blob)\//.test(url.pathname)
   ) {
     return false;
   }
@@ -178,6 +178,7 @@ export function detectSource(input: string): InstallSource {
   if (
     input.startsWith('/') ||
     input.startsWith('./') ||
+    input.startsWith('../') ||
     input.startsWith('~/') ||
     input === '~'
   ) {
@@ -191,6 +192,11 @@ export function detectSource(input: string): InstallSource {
   }
   if (/^[a-zA-Z0-9_.-]+@[a-zA-Z0-9.-]+:/.test(input)) {
     return { type: 'git', url: input };
+  }
+  // Base64 has no '.', so a name like `profile.yml` can only be a path; a
+  // slash-only name (`profiles/work`) is a path when it exists.
+  if (input.includes('.') || existsSync(input)) {
+    return { path: input, type: 'file' };
   }
   return { data: input, type: 'base64' };
 }

@@ -19,6 +19,7 @@ import {
   listProfiles,
   profileExists,
   resolveProfileDockerfile,
+  retireConfigDir,
   updateProfileDockerfile,
   updateProfileImage,
 } from '../../../src/profile/manager.ts';
@@ -228,5 +229,30 @@ describe('resolveProfileDockerfile', () => {
     expect(resolveProfileDockerfile('/opt/Dockerfile', 'work')).toBe(
       '/opt/Dockerfile',
     );
+  });
+});
+
+describe('retireConfigDir', () => {
+  const profileDir = () => join(testBase, 'profiles', 'p');
+
+  it('moves hand-written files aside instead of deleting them', () => {
+    mkdirSync(join(profileDir(), 'config'), { recursive: true });
+    writeFileSync(join(profileDir(), 'config', 'CLAUDE.md'), 'mine');
+    const backup = retireConfigDir(profileDir());
+    expect(existsSync(join(profileDir(), 'config'))).toBe(false);
+    expect(readFileSync(join(backup ?? '', 'CLAUDE.md'), 'utf8')).toBe('mine');
+  });
+
+  it('deletes a git checkout (a cache) and an empty directory', () => {
+    mkdirSync(join(profileDir(), 'config', '.git'), { recursive: true });
+    expect(retireConfigDir(profileDir())).toBeUndefined();
+    expect(existsSync(join(profileDir(), 'config'))).toBe(false);
+    mkdirSync(join(profileDir(), 'config'));
+    expect(retireConfigDir(profileDir())).toBeUndefined();
+    expect(existsSync(join(profileDir(), 'config'))).toBe(false);
+  });
+
+  it('does nothing when there is no config directory', () => {
+    expect(retireConfigDir(profileDir())).toBeUndefined();
   });
 });

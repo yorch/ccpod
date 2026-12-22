@@ -310,3 +310,18 @@ describe('summarizeProfileRisks (extended)', () => {
     }
   });
 });
+
+describe('detectSource paths and raw URLs', () => {
+  it('treats parent-relative and dotted names as files', () => {
+    for (const path of ['../team/profile.yml', 'profile.yml']) {
+      expect(detectSource(path)).toEqual({ path, type: 'file' });
+    }
+  });
+
+  it('treats GitLab raw and blob links as files to fetch, not repos', () => {
+    for (const view of ['raw', 'blob']) {
+      const url = `https://gitlab.com/group/sub/repo/-/${view}/main/profile.yml`;
+      expect(detectSource(url).type).toBe('url');
+    }
+  });
+});

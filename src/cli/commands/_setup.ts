@@ -3,7 +3,11 @@ import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { readHostOAuthCredentials } from '../../auth/keychain.ts';
 import { resolveAuth, resolveEnvForwarding } from '../../auth/resolver.ts';
-import { loadProfileConfig, loadProjectConfig } from '../../config/loader.ts';
+import {
+  getConfigSourceDir,
+  loadProfileConfig,
+  loadProjectConfig,
+} from '../../config/loader.ts';
 import {
   mergeClaudes,
   mergeConfigs,
@@ -126,10 +130,12 @@ export async function setupContainer(
     ...authEnv,
   };
 
-  const configSourceDir =
-    profile.config.source === 'local'
-      ? (profile.config.path ?? profileDir)
-      : join(profileDir, 'config');
+  const configSourceDir = getConfigSourceDir(profile, profileDir);
+  if (!existsSync(configSourceDir)) {
+    console.warn(
+      `Warning: profile config directory ${configSourceDir} does not exist; running without the profile's CLAUDE.md, settings.json and skills.`,
+    );
+  }
 
   const profileClaudeMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
   const projectClaudeMd = profile.isolation
@@ -249,10 +255,16 @@ function readJsonIfExists(path: string, projectRoot?: string): object | null {
   if (raw === null) {
     return null;
   }
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as object;
+    parsed = JSON.parse(raw);
   } catch {
     console.warn(`Warning: ${path} is not valid JSON — ignoring it.`);
     return null;
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    console.warn(`Warning: ${path} is not a JSON object — ignoring it.`);
+    return null;
+  }
+  return parsed;
 }
