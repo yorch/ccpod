@@ -12,9 +12,8 @@ mock.module('../../../src/runtime/docker.ts', () => ({
   dockerExec: dockerExecMock,
 }));
 
-const { listVolumeEntries, removeVolume, volumeExists } = await import(
-  '../../../src/plugins/volume.ts'
-);
+const { ensureVolume, listVolumeEntries, removeVolume, volumeExists } =
+  await import('../../../src/plugins/volume.ts');
 
 const failed = (stderr: string) => ({ exitCode: 1, stderr, stdout: '' });
 const unreachable = failed('Cannot connect to the Docker daemon');
@@ -33,6 +32,34 @@ describe('plugins volume', () => {
 
     result = unreachable;
     await expect(volumeExists('v')).rejects.toThrow(/Cannot connect/);
+  });
+
+  it('creates a labelled volume, also when another session just did', async () => {
+    const volume = { labels: { a: '1', b: '/x, y=z' }, name: 'v' };
+    await ensureVolume(volume);
+    expect(dockerExecMock.mock.calls[0]?.[0]).toEqual([
+      'volume',
+      'create',
+      '--label',
+      'a=1',
+      '--label',
+      'b=/x, y=z',
+      'v',
+    ]);
+
+    result = failed('Error: volume with name v already exists');
+    await ensureVolume(volume);
+
+    result = unreachable;
+    await expect(ensureVolume(volume)).rejects.toThrow(/Cannot connect/);
+  });
+
+  it('says what to do about a volume that a container still uses', async () => {
+    result = failed('remove v: volume is in use - [abc]');
+    await expect(removeVolume('v')).rejects.toThrow(/ccpod down/);
+
+    result = unreachable;
+    await expect(removeVolume('v')).rejects.not.toThrow(/ccpod down/);
   });
 
   it('throws when a volume cannot be removed', async () => {

@@ -50,6 +50,21 @@ psql postgres://postgres:dev@postgres:5432/app
 redis-cli -h redis
 ```
 
+## With a restricted network
+
+Under [`network.policy: restricted`](../network/), which the setup wizard suggests for new profiles, the Claude container can reach the sidecars of the **profile**, on every port. Sidecars that a **project** declares start, but stay blocked, and ccpod prints a warning with the name to add:
+
+```yaml
+# ~/.ccpod/profiles/<name>/profile.yml
+allowProjectServices: true
+network:
+  policy: restricted
+  allow:
+    - postgres     # the service name in the project's .ccpod.yml
+```
+
+The reason: a sidecar has unrestricted network access of its own, so a repo could pass data out through one. A project service that replaces a profile service of the same name counts as the project's. Project service names with a dot are refused under a restricted network, because they could stand for an internet host on your list.
+
 ## Lifecycle
 
 | Command | Effect |

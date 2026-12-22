@@ -91,10 +91,10 @@ The `~/.claude/` directory has three distinct categories requiring different per
 
 | ID | Requirement |
 |---|---|
-| F-30 | Plugin state in named Docker volume: `ccpod-plugins-<profile>` |
+| F-30 | Plugin state in a named Docker volume per project: `ccpod-plugins-<profile>.<projectHash>` (`ccpod-plugins-<profile>` with `pluginIsolation: per-profile`) |
 | F-31 | On container start: diff declared plugins vs installed → delta-install only |
 | F-32 | Fast on subsequent runs (no reinstall if nothing changed) |
-| F-33 | `ccpod plugins update --reset [--profile <name>]` — flush volume and reinstall all |
+| F-33 | `ccpod plugins update --reset [--all] [--profile <name>]` — flush volume and reinstall all |
 
 ### Container Image
 
@@ -214,7 +214,7 @@ ports:
     - "3000:3000"
   autoDetectMcp: true                 # default true; expose ports from .mcp.json HTTP/SSE entries
 
-plugins: []                         # plugin slugs delta-installed into ccpod-plugins-<profile>
+plugins: []                         # plugin slugs delta-installed into the project's plugins volume
 # plugins:
 #   - mcp-server-brave-search
 

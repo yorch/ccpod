@@ -1,15 +1,15 @@
 ---
 const features = [
   {
-    body: 'A profile bundles your Claude config, plugins, CLAUDE.md, MCPs, and image into a single versionable unit.',
+    body: 'A profile holds your Claude settings, skills, hooks, CLAUDE.md, plugin list and image. Keep the config in git and use it with every repo.',
     title: 'Portable profiles',
   },
   {
-    body: 'Every ccpod run boots a clean container from an image you choose. Pin a version tag such as :1.2.3 to keep it fixed across machines and teammates.',
-    title: 'Reproducible sessions',
+    body: 'Each session starts in a new container from an image you choose. The default tag moves; pin one such as :1.2.3 to fix the tools in it. Claude Code still updates itself.',
+    title: 'Fresh containers',
   },
   {
-    body: '.ccpod.yml sits in your repo and merges with the profile: deep-merge settings, append CLAUDE.md, add sidecars.',
+    body: 'A .ccpod.yml in the repo adds ports and variables and, if your profile allows it, sidecars. Claude reads the repo’s own CLAUDE.md and .claude/ as usual.',
     title: 'Project-level overrides',
   },
   {
@@ -17,11 +17,11 @@ const features = [
     title: 'Sidecar services',
   },
   {
-    body: 'HTTP/SSE MCP servers from .mcp.json are exposed without manual port flags.',
+    body: 'Ports of local HTTP and SSE MCP servers in .mcp.json are published on 127.0.0.1 for you.',
     title: 'MCP auto-detection',
   },
   {
-    body: 'Works with Docker, OrbStack, Colima, and Podman. ccpod auto-detects the socket.',
+    body: 'Finds Docker, OrbStack, Colima or Podman by itself. With Podman, SSH agent forwarding is not available.',
     title: 'Runtime-agnostic',
   },
 ];

@@ -171,6 +171,9 @@ export const profileConfigSchema = z
       })
       .default({ allow: [], filter: 'address', policy: 'full' }),
     permissions: z.enum(['conservative', 'moderate', 'permissive']).optional(),
+    pluginIsolation: z
+      .enum(['per-profile', 'per-project'])
+      .default('per-project'),
     plugins: z.array(z.string()).default([]),
     ports: portsConfigSchema,
     services: z.record(serviceNameSchema, serviceConfigSchema).default({}),

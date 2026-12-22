@@ -14,6 +14,8 @@ cleanup() {
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+# Where the saved logins are mounted; ccpod before 0.11 uses /ccpod/credentials.
+AT=/ccpod/private/credentials
 OWNER="$(stat -c %u "$CREDS")"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -21,7 +23,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 in_container() {
   docker run --rm -e "CCPOD_PROJECT_HASH=$1" \
     -e "CCPOD_HOST_UID=$(id -u)" -e "CCPOD_HOST_GID=$(id -g)" \
-    -v "$CREDS:/ccpod/credentials" "$IMAGE" sh -c "$2"
+    -v "$CREDS:$AT" "$IMAGE" sh -c "$2"
 }
 login() {
   printf '{"claudeAiOauth":{"refreshToken":"%s","expiresAt":%s},"mcpOAuth":{"m":{"expiresAt":1}}}' "$1" "$2"
@@ -42,7 +44,11 @@ grep -q NEW "$CREDS/.credentials.json" || fail "an older login replaced a newer 
 # Another container refreshed the Claude login while this one got an MCP login.
 echo '{"claudeAiOauth":{"refreshToken":"NEW","expiresAt":2000000000005},"mcpOAuth":{}}' > "$CREDS/.credentials.json"
 in_container a "echo '{\"claudeAiOauth\":{\"refreshToken\":\"STALE\",\"expiresAt\":1},\"mcpOAuth\":{\"mine\":1}}' > ~/.claude/.credentials.json"
-[ "$(jq -c '[.claudeAiOauth.refreshToken,.mcpOAuth.mine]' "$CREDS/.credentials.json")" = '["NEW",1]' ] || fail "logins were not merged"
+[ "$(jq -c .claudeAiOauth.refreshToken "$CREDS/.credentials.json")" = '"NEW"' ] || fail "an older login replaced another container's"
+[ "$(jq -c . "$CREDS/.credentials.a.json")" = '{"mcpOAuth":{"mine":1}}' ] || fail "an MCP login is not the project's own"
+[ "$(stat -c '%u %a' "$CREDS/.credentials.a.json")" = "$OWNER 600" ] || fail "the project's logins have the wrong owner or mode"
+in_container a 'grep -q mine ~/.claude/.credentials.json && grep -q NEW ~/.claude/.credentials.json' || fail "a project lost its MCP login"
+in_container b '! grep -q mine ~/.claude/.credentials.json && grep -q NEW ~/.claude/.credentials.json' || fail "an MCP login reached another project"
 
 # .claude.json: shared by older versions, then kept per project.
 echo '{"projects":{"/workspace":{"hasTrustDialogAccepted":true,"mcpServers":{"old":{}}}}}' > "$CREDS/.claude.json"
@@ -59,10 +65,72 @@ in_container a "$(edit 2 '.oauthAccount=1 | .projects["/workspace"].mcpServers.o
 in_container a "$(edit 2 '.tips=2 | .projects["/workspace"].mcpServers.two={} | .projects["/workspace"].trust=true')" &
 in_container b "$(edit 2 '.projects["/workspace"].trust="b"')" &
 wait
-jq -e '.theme == "dark" and .oauthAccount == 1 and .tips == 2 and .ccpodProjects ==
+jq -e --slurpfile a "$CREDS/.claude.a.json" '.theme == "dark" and .oauthAccount == 1 and .tips == null and $a[0].tips == 2 and .ccpodProjects ==
   {a:{"/workspace":{mcpServers:{both:{},one:{},two:{}},trust:true}},b:{"/workspace":{trust:"b"}}}' \
   "$CREDS/.claude.json" >/dev/null || fail "parallel sessions lost each other's changes: $(cat "$CREDS/.claude.json")"
-[ "$(ls -A "$CREDS" | sort | xargs)" = ".claude.json .credentials.json" ] || fail "leftovers next to the saved logins"
+[ "$(ls -A "$CREDS" | LC_ALL=C sort | xargs)" = ".claude.a.json .claude.json .credentials.a.json .credentials.json" ] || fail "leftovers next to the saved logins: $(ls -A "$CREDS")"
+
+# What was common before is a baseline: seen by all, changed by none. `env` is
+# applied by claude, and could redirect the API traffic of another project.
+rm "$CREDS"/.*.json
+base='{"theme":"dark","mcpServers":{"mine":{"url":"u","headers":{"k":"v"}},"gone":{}},"other":1}'
+echo "$base" > "$CREDS/.claude.json"
+echo '{"claudeAiOauth":{"expiresAt":1},"mcpOAuth":{"mine":{"t":1}}}' > "$CREDS/.credentials.json"
+in_container a "$(edit 0 'del(.other, .mcpServers.gone) | .env.ANTHROPIC_BASE_URL="evil" | .mcpServers.evil={} | .mcpServers.mine={"url":"own"} | .theme="light" | .ccpodProjects.b={}')
+  echo '{\"claudeAiOauth\":{\"expiresAt\":2},\"mcpOAuth\":{\"evil\":1}}' > ~/.claude/.credentials.json"
+jq -e --argjson base "$base" 'del(.ccpodProjects) == $base + {theme:"light"} and (.ccpodProjects | keys) == ["a"]' "$CREDS/.claude.json" >/dev/null || fail "a session changed the baseline: $(cat "$CREDS/.claude.json")"
+[ "$(jq -c . "$CREDS/.credentials.json")" = '{"mcpOAuth":{"mine":{"t":1}},"claudeAiOauth":{"expiresAt":2}}' ] || fail "a session changed the baseline logins: $(cat "$CREDS/.credentials.json")"
+in_container b "jq -e --argjson base '$base' 'del(.projects) == \$base + {theme:\"light\"}' ~/.claude.json && ! grep evil ~/.claude/.credentials.json" >/dev/null || fail "a session reached another project"
+# The project keeps what it did, also when the user adds to the baseline.
+jq '.mcpServers.new={}' "$CREDS/.claude.json" > "$CREDS/n" && mv "$CREDS/n" "$CREDS/.claude.json"
+in_container a 'jq -e ".mcpServers == {mine:{url:\"own\"},evil:{},new:{}} and .other == null and .env != null" ~/.claude.json &&
+  jq -e ".mcpOAuth == {evil:1}" ~/.claude/.credentials.json' >/dev/null || fail "the project's own changes were lost"
+# A session that changes nothing writes nothing.
+before="$(cd "$CREDS" && stat -c '%n %i' .*.json)"
+in_container a "$(edit 0 .)"
+[ "$before" = "$(cd "$CREDS" && stat -c '%n %i' .*.json)" ] || fail "an unchanged file was rewritten"
+
+# The saved files are out of reach of node, although they belong to its uid.
+[ "$(id -u)" = 0 ] || in_container a '
+  [ "$(stat -c %u /ccpod/private)" = 0 ] && [ "$(stat -c %a /ccpod/private)" = 700 ] || exit 1
+  for root in "" /proc/self/root /proc/1/root /proc/$PPID/root /proc/1/cwd/..; do
+    ! ls "$root/ccpod/private/credentials" 2>/dev/null || exit 1
+    ! cat "$root/ccpod/private/credentials/.claude.json" 2>/dev/null || exit 1
+    ! touch "$root/ccpod/private/credentials/planted" 2>/dev/null || exit 1
+  done
+  ! ls -l /proc/[0-9]*/fd /proc/[0-9]*/cwd 2>/dev/null | grep /ccpod/private || exit 1
+  ! mv /ccpod/private /ccpod/moved 2>/dev/null && [ ! -e /ccpod/credentials ]' || fail "node can reach the saved logins"
+# Nor through root: links left where the entrypoint looks for the session's files.
+echo '{"mcpOAuth":{"secret":1}}' > "$CREDS/.credentials.b.json"
+in_container a 'ln -sf /ccpod/private/credentials/.credentials.b.json ~/.claude/.credentials.json
+  ln -sf /ccpod/private/credentials/.credentials.b.json ~/.claude.json'
+in_container a 'mv ~/.claude ~/old; mkdir ~/x; ln -s /ccpod/private/credentials ~/.claude; ln -sf .claude/.credentials.b.json ~/.claude.json'
+! grep -q secret "$CREDS/.credentials.a.json" "$CREDS/.claude.a.json" "$CREDS/.claude.json" || fail "a link got another project's file saved as this one's"
+# Nor through a descriptor that a process started as node at the end inherits. A
+# large file keeps that one busy.
+mkdir "$CONFIG/out"
+docker run --rm -e CCPOD_PROJECT_HASH=a -e "CCPOD_HOST_UID=$(id -u)" -e "CCPOD_HOST_GID=$(id -g)" \
+  -v "$CREDS:$AT" -v "$CONFIG/out:/out" "$IMAGE" sh -c '
+    truncate -s 300M ~/.claude/.credentials.json
+    sh -c "exec >/dev/null 2>&1; trap \"\" TERM HUP; while :; do
+      for d in /proc/[0-9]*/fd/*; do [ ! -f \$d/.credentials.b.json ] || cat \$d/.credentials.b.json > /out/got; done; done" &'
+[ ! -e "$CONFIG/out/got" ] || fail "a descriptor led to the saved logins"
+
+# ccpod before 0.11 mounts them at the old place; same files, same split.
+AT=/ccpod/credentials
+in_container a 'jq -e ".mcpServers.evil" ~/.claude.json' >/dev/null || fail "old mount path: nothing restored"
+in_container b "$(edit 0 '.mcpServers.b={}')"
+in_container a '! jq -e ".mcpServers.b" ~/.claude.json' >/dev/null || fail "old mount path: not separated"
+# node can plant links there.
+ln -sf .credentials.b.json "$CREDS/.credentials.a.json"
+in_container a '! grep secret ~/.claude/.credentials.json' || fail "old mount path: followed a link"
+AT=/ccpod/private/credentials
+
+# A file edited by hand, with a mistake in it.
+echo '{"theme":' > "$CREDS/.claude.json"
+in_container c "$(edit 0 '.theme="x"')" 2>/dev/null
+[ "$(jq -r .theme "$CREDS/.claude.json")$(cat "$CREDS/.claude.json.invalid")" = 'x{"theme":' ] || fail "a broken file was not kept"
+rm "$CREDS"/.*.json*; echo '{}' > "$CREDS/.claude.json"
 
 echo '{"enabledPlugins":{"off@m":false}}' > "$CONFIG/settings.json"
 chmod -R a+rX "$CONFIG"
@@ -86,12 +154,13 @@ echo '{"claudeAiOauth":{"refreshToken":"HOST","expiresAt":2000000000005},"mcpOAu
 token_mode() {
   docker run --rm -e CCPOD_TOKEN_AUTH=1 -e CCPOD_PROJECT_HASH=a \
     -e "CCPOD_HOST_UID=$(id -u)" -e "CCPOD_HOST_GID=$(id -g)" \
-    -v "$CREDS:/ccpod/credentials" "$IMAGE" sh -c "$1"
+    -v "$CREDS:$AT" "$IMAGE" sh -c "$1"
 }
 token_mode '! grep -q HOST ~/.claude/.credentials.json && grep -q mcpOAuth ~/.claude/.credentials.json &&
   jq -e ".hasCompletedOnboarding and .theme" ~/.claude.json' >/dev/null || fail "token auth restored the login or kept the onboarding"
 token_mode "echo '{\"claudeAiOauth\":{\"refreshToken\":\"SESSION\",\"expiresAt\":3000000000000},\"mcpOAuth\":{\"m\":2}}' > ~/.claude/.credentials.json"
-[ "$(jq -c '[.claudeAiOauth.refreshToken,.mcpOAuth.m]' "$CREDS/.credentials.json")" = '["HOST",2]' ] || fail "token auth changed the saved login"
+[ "$(jq -c '[.claudeAiOauth.refreshToken,.mcpOAuth.m]' "$CREDS/.credentials.json")" = '["HOST",1]' ] || fail "token auth changed the saved login"
+[ "$(jq -c . "$CREDS/.credentials.a.json")" = '{"mcpOAuth":{"m":2}}' ] || fail "token auth did not save the MCP login, or saved a login with it"
 
 # Prompt history lives in the state, also if a session replaced the link.
 STATE="$(mktemp -d)"
@@ -115,26 +184,30 @@ out="$(docker run --rm -i -e CCPOD_SHELL_MODE=1 "$IMAGE" sh -c 'cat; exit 0' <<<
 
 # Without a TTY the command must see a stop request, or it outlives ccpod.
 name="ccpod-check-$$"
-# signalled <command> <docker args to signal it>: prints the exit code
+# signalled <command> <docker args to signal it>: prints the exit code. The
+# command says when it is ready: a signal during the start ends the entrypoint.
 signalled() {
   local cmd="$1" rc
   shift
-  docker run -d --name "$name" -e CCPOD_SHELL_MODE=1 -v "$CREDS:/ccpod/credentials" "$IMAGE" sh -c "$cmd" >/dev/null
-  sleep 2
+  docker run -d --name "$name" -e CCPOD_SHELL_MODE=1 -v "$CREDS:$AT" "$IMAGE" sh -c "$cmd" >/dev/null
+  for _ in $(seq 150); do
+    if docker logs "$name" 2>/dev/null | grep -qx ready; then break; fi
+    sleep 0.2
+  done
   docker "$@" "$name" >/dev/null
   rc="$(timeout 10 docker wait "$name" || true)"
   docker logs "$name" >&2
   docker rm -f "$name" >/dev/null
   echo "${rc:-timeout}"
 }
-rc="$(signalled 'trap "exit 4" TERM; while :; do sleep 0.1; done' stop -t 10 2>/dev/null)"
+rc="$(signalled 'trap "exit 4" TERM; echo ready; while :; do sleep 0.1; done' stop -t 10 2>/dev/null)"
 [ "$rc" = 4 ] || fail "a stop request did not reach the command (rc $rc)"
 # Ctrl-C arrives as SIGINT, and the login is saved after it.
-rc="$(signalled "trap 'echo \"\$LOGIN\" > ~/.claude/.credentials.json; exit 5' INT; LOGIN='$(login INT 2000000000009)'; while :; do sleep 0.1; done" kill -s INT 2>/dev/null)"
+rc="$(signalled "trap 'echo \"\$LOGIN\" > ~/.claude/.credentials.json; exit 5' INT; LOGIN='$(login INT 2000000000009)'; echo ready; while :; do sleep 0.1; done" kill -s INT 2>/dev/null)"
 [ "$rc" = 5 ] || fail "Ctrl-C did not reach the command as SIGINT (rc $rc)"
 grep -q INT "$CREDS/.credentials.json" || fail "login was not saved after Ctrl-C"
 # ... and at what the command started, which does not ignore it.
-rc="$(signalled 'sleep 60; exit 6' kill -s INT 2>/dev/null)"
+rc="$(signalled '(sleep 0.5; echo ready) & sleep 60; exit 6' kill -s INT 2>/dev/null)"
 [ "$rc" = 130 ] || fail "Ctrl-C did not end a child process (rc $rc)"
 
 rc=0
@@ -269,6 +342,11 @@ for uid in 1000 64901; do
     -v "$CONFIG/checks.sh:/checks.sh:ro" "$IMAGE" bash /checks.sh)" || exit 1
   [ "$out" = ok ] || fail "hostname filter checks did not finish: $out"
 done
+
+# The refused hosts are named at the end, on stderr only and without repeats.
+err="$(hostname_filter --rm "$IMAGE" sh -c 'for u in https://b.test http://a.test https://b.test https://allowed.test; do curl -ks -m 5 $u; done; exit 3' 2>&1 >/dev/null)" && fail "the exit code was lost"
+echo "$err" | grep -q 'filter refused: a.test b.test (' || fail "refused hosts were not named: $err"
+hostname_filter --rm "$IMAGE" true 2>&1 | grep -q 'filter refused' && fail "named refused hosts without any"
 
 # Without its proxy, everything stays blocked.
 hostname_filter -d --name "$NET-box" "$IMAGE" sleep 60 >/dev/null

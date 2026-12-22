@@ -63,11 +63,15 @@ WORKDIR /workspace
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY egress-proxy.mjs /usr/local/lib/ccpod/egress-proxy.mjs
 RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/lib/ccpod \
-  && chmod 644 /usr/local/lib/ccpod/egress-proxy.mjs
+  && chmod 644 /usr/local/lib/ccpod/egress-proxy.mjs \
+  && mkdir -p /ccpod/private && chmod 700 /ccpod/private
 
 # ccpod refuses to start a `network.filter: hostname` profile on an image
 # without this label: older entrypoints would filter by address instead.
 LABEL ccpod.network-filters="address,hostname"
+# Tells ccpod to mount the saved logins below /ccpod/private, which this
+# entrypoint reads and `node` cannot enter.
+LABEL ccpod.credentials="private"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["claude"]

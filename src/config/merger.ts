@@ -115,6 +115,37 @@ function warnReplacedServices(
   }
 }
 
+// A sidecar has a network of its own, without the restrictions, so a project
+// must not get access to one by declaring it. For the profile's own services
+// the profile owner has declared both.
+function withServiceAccess(
+  network: ProfileConfig['network'],
+  services: Record<string, ServiceConfig>,
+  projectServices: Record<string, ServiceConfig>,
+): ProfileConfig['network'] {
+  if (network.policy !== 'restricted') {
+    return network;
+  }
+  for (const name of Object.keys(projectServices)) {
+    // `pypi.org` would be on the list, but mean the internet host.
+    if (name.includes('.')) {
+      throw new Error(
+        `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
+      );
+    }
+    if (!network.allow.includes(name)) {
+      console.warn(
+        `Warning: the profile restricts the network, so the container cannot reach the project's service '${name}'. ` +
+          `To allow it, add '${name}' to network.allow in the profile. Sidecars themselves have unrestricted network access.`,
+      );
+    }
+  }
+  const own = Object.keys(services).filter(
+    (name) => !Object.hasOwn(projectServices, name),
+  );
+  return { ...network, allow: [...new Set([...network.allow, ...own])] };
+}
+
 function portError(serviceName: string, spec: string, detail: string): Error {
   return new Error(
     `Project service '${serviceName}' port '${spec}' ${detail}; ` +
@@ -217,7 +248,7 @@ export function mergeConfigs(
     dockerfile: profile.image.dockerfile,
     env: {},
     image: profile.image.dockerfile ? 'build' : profile.image.use,
-    network: profile.network,
+    pluginIsolation: profile.pluginIsolation,
     plugins: profile.plugins,
     profileName: profile.name,
     ssh: profile.ssh,
@@ -231,6 +262,7 @@ export function mergeConfigs(
       autoDetectMcp: profile.ports.autoDetectMcp,
       claudeArgs: profile.claudeArgs,
       init: profile.init,
+      network: withServiceAccess(profile.network, profile.services, {}),
       ports: parsePorts(profile.ports.list ?? []),
       services: profile.services,
     };
@@ -309,7 +341,15 @@ export function mergeConfigs(
       ? projectInit
       : [...profile.init, ...projectInit];
 
-  return { ...base, autoDetectMcp, claudeArgs, init, ports, services };
+  return {
+    ...base,
+    autoDetectMcp,
+    claudeArgs,
+    init,
+    network: withServiceAccess(profile.network, services, projectServices),
+    ports,
+    services,
+  };
 }
 
 function parsePorts(

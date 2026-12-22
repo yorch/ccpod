@@ -70,6 +70,38 @@ function makeDeps(
 }
 
 describe('runContainer', () => {
+  it('creates the plugins volume before the container, in every path', async () => {
+    const pluginsVolume = { labels: { l: 'x' }, name: 'vol' };
+    const create = ['volume', 'create', '--label', 'l=x', 'vol'];
+    const id = 'a'.repeat(64);
+    const results = [
+      { exitCode: 1, stderr: 'no such object', stdout: '' },
+      { exitCode: 0, stderr: '', stdout: '' },
+      { exitCode: 0, stderr: '', stdout: id },
+      { exitCode: 1, stderr: 'no such object', stdout: '' },
+    ];
+    for (const proxyAuth of [false, true]) {
+      const { deps, execMock, spawnMock } = makeDeps(results);
+      let atSpawn: string[][] = [];
+      spawnMock.mockImplementation(async () => {
+        atSpawn = execMock.mock.calls.map((c) => c[0] as string[]);
+        return 0;
+      });
+      await runContainer(makeSpec({ pluginsVolume, proxyAuth }), deps);
+      expect(atSpawn[1]).toEqual(create);
+      expect(atSpawn[2]?.[0]).toBe(proxyAuth ? 'create' : undefined);
+    }
+    // Without the volume there would be an unlabelled one: do not go on.
+    const { deps, spawnMock } = makeDeps([
+      results[0] as ExecResult,
+      { exitCode: 1, stderr: 'boom', stdout: '' },
+    ]);
+    await expect(
+      runContainer(makeSpec({ pluginsVolume }), deps),
+    ).rejects.toThrow('boom');
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it('does not launch when cancellation arrives during inspect', async () => {
     const controller = new AbortController();
     const { deps, spawnMock } = makeDeps();

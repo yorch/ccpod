@@ -31,6 +31,9 @@ mock.module('../../../src/auth/keychain.ts', () => ({
 }));
 
 const { runWizard } = await import('../../../src/init/wizard.ts');
+const { defaultAllowedHosts } = await import(
+  '../../../src/init/allowed-hosts.ts'
+);
 const { loadProfileConfig } = await import('../../../src/config/loader.ts');
 
 let dir: string;
@@ -50,24 +53,31 @@ afterEach(() => {
 });
 
 describe('runWizard', () => {
-  it('quick mode asks for auth only and creates the config dir', async () => {
-    answers.push('quick', 'env', 'MY_KEY', true);
+  it('quick mode asks for auth and network, and creates the config dir', async () => {
+    answers.push('quick', 'env', 'MY_KEY', 'hostname', true);
     await runWizard('quick');
-    expect(log.mock.calls.join('\n')).toContain('ssh.agentForward: false');
+    expect(log.mock.calls.join('\n')).toContain('ssh.agentForward: true and');
     const profileDir = join(dir, 'profiles', 'quick');
-    expect(asked).toHaveLength(4);
-    expect(asked[1]).toBe('[2/3] Auth method');
+    expect(asked).toHaveLength(5);
+    expect(asked[1]).toBe('[2/4] Auth method');
     expect(existsSync(join(profileDir, 'config'))).toBe(true);
     const profile = loadProfileConfig(profileDir);
     expect(profile.auth).toEqual({ keyEnv: 'MY_KEY', type: 'api-key' });
     expect(profile.config.path).toBe(join(profileDir, 'config'));
     expect(profile.stateIsolation).toBe('per-project');
+    expect(profile.pluginIsolation).toBe('per-project');
+    expect(profile.ssh).toEqual({ agentForward: false, mountSshDir: false });
+    expect(profile.network).toEqual({
+      allow: defaultAllowedHosts(profile.auth),
+      filter: 'hostname',
+      policy: 'restricted',
+    });
   });
 
   it('full mode writes every answer', async () => {
     answers.push(
       ...['full', 'proxy', 'git', ' https://example.com/r.git ', 'dev', 'pin'],
-      ...['restricted', 'persistent', false, true, true],
+      ...['address', 'persistent', false, true, true],
       ...['custom', ' my/image:1 ', true],
     );
     await runWizard('full');
@@ -85,16 +95,49 @@ describe('runWizard', () => {
       },
       image: { use: 'my/image:1' },
       isolation: true,
-      network: { allow: [], policy: 'restricted' },
+      network: {
+        // WebFetch asks it about every site, also with proxy auth.
+        allow: expect.arrayContaining(['api.anthropic.com', 'github.com']),
+        filter: 'address',
+        policy: 'restricted',
+      },
       ssh: { agentForward: false, mountSshDir: true },
       state: 'persistent',
     });
   });
 
+  it('full mode offers every policy and warns where SSH cannot work', async () => {
+    const full = (network: string, ssh: boolean) => [
+      ...['full', 'env', 'MY_KEY', 'empty', network, 'ephemeral'],
+      ...[ssh, false, false, 'custom', 'my/image', true],
+    ];
+    answers.push(...full('hostname', true));
+    await runWizard('filtered');
+    expect(log.mock.calls.join('\n')).toContain('SSH will not work');
+    expect(log.mock.calls.join('\n')).toContain('needs an image built from');
+
+    log.mockClear();
+    answers.push(...full('full', false));
+    await runWizard('open');
+    expect(answers).toEqual([]);
+    expect(log.mock.calls.join('\n')).not.toContain('needs an image');
+    expect(loadProfileConfig(join(dir, 'profiles', 'open')).network).toEqual({
+      allow: [],
+      filter: 'address',
+      policy: 'full',
+    });
+  });
+
   it('writes a long-lived token profile', async () => {
-    answers.push('quick', 'token-env', 'CLAUDE_CODE_OAUTH_TOKEN', true);
+    answers.push('quick', 'token-env', 'CLAUDE_CODE_OAUTH_TOKEN', 'full', true);
     await runWizard('token');
-    answers.push('quick', 'token-file', '~/.ccpod/credentials/f/t', true);
+    answers.push(
+      'quick',
+      'token-file',
+      '~/.ccpod/credentials/f/t',
+      'full',
+      true,
+    );
     await runWizard('file');
     const auth = (name: string) =>
       loadProfileConfig(join(dir, 'profiles', name)).auth;
@@ -109,9 +152,9 @@ describe('runWizard', () => {
   });
 
   it("offers to copy another profile's auth", async () => {
-    answers.push('quick', 'env', 'MY_KEY', true);
+    answers.push('quick', 'env', 'MY_KEY', 'hostname', true);
     await runWizard('first');
-    answers.push('quick', 'profile:first', true);
+    answers.push('quick', 'profile:first', 'full', true);
     await runWizard('second');
     expect(loadProfileConfig(join(dir, 'profiles', 'second')).auth.keyEnv).toBe(
       'MY_KEY',

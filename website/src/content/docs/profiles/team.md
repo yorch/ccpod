@@ -21,6 +21,8 @@ your-org/claude-config
 
 Push it. Make sure teammates have read access.
 
+The repo holds the Claude config only. The image, plugin list and other settings in `profile.yml` are not synced: share those with `ccpod profile export` and `ccpod profile install`.
+
 ## 2. Define the profile
 
 Each teammate runs:
@@ -29,7 +31,7 @@ Each teammate runs:
 ccpod profile create team
 ```
 
-…and edits `~/.ccpod/profiles/team/profile.yml`:
+…and changes these parts of `~/.ccpod/profiles/team/profile.yml`. Keep the rest, such as `network`, `ssh` and `stateIsolation`: without them the profile gets an open network, your SSH agent and shared state.
 
 ```yaml
 name: team

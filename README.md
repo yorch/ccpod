@@ -2,9 +2,11 @@
 
 Run Claude Code inside Docker containers with portable, composable configuration.
 
-**Why:** Your Claude environment (settings, plugins, skills, CLAUDE.md, MCPs) is usually locked to one machine. ccpod wraps it in a **profile** — a versioned config that travels with you, your team, or your open-source project. Every `ccpod run` drops you into a clean, reproducible Claude session.
+**Why:** Your Claude setup (settings, skills, hooks, CLAUDE.md, plugins) usually lives on one machine. ccpod puts it in a **profile**, which you can sync from git and use with every repo. Each session starts in a fresh container with that setup, your project, and any local services you declare.
 
-Works with Docker, Podman, OrbStack, and Colima — auto-detected.
+A container keeps Claude away from the rest of your files, but it shares the host's kernel and is not a virtual machine. See [what it protects](https://ccpod.brnby.com/#what-the-container-protects) and [ccpod and the alternatives](https://ccpod.brnby.com/guides/alternatives/).
+
+Works with Docker, OrbStack, Colima and Podman (without SSH agent forwarding), auto-detected.
 
 📖 **Docs:** https://ccpod.brnby.com
 
@@ -39,7 +41,7 @@ The project directory (the one with `.ccpod.yml`, else the current one) is mount
 
 A profile defines the complete Claude environment for a session: Docker image, auth, settings, plugins, CLAUDE.md, SSH config, network policy, and sidecar services.
 
-Profiles live at `~/.ccpod/profiles/<name>/profile.yml`.
+Profiles live at `~/.ccpod/profiles/<name>/profile.yml`. The wizard suggests a network that is limited to package registries, GitHub, GitLab and what Claude needs, and keeps your SSH agent out of the container; both can be changed in the profile. Fields left out use the defaults shown below.
 
 ### Profile config (`~/.ccpod/profiles/<name>/profile.yml`)
 
@@ -69,13 +71,13 @@ auth:
 state: ephemeral             # "ephemeral" (default) | "persistent"
 
 ssh:
-  agentForward: true         # forward SSH_AUTH_SOCK
+  agentForward: true         # forward SSH_AUTH_SOCK (new profiles: false)
   mountSshDir: false         # mount ~/.ssh read-only
 
 network:
-  policy: full               # "full" (default) | "restricted"
+  policy: full               # "full" (default) | "restricted" (new profiles)
   allow: []                  # domains/IPs to allow in restricted mode
-  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only)
+  filter: address            # "address" (default) | "hostname" (stricter, HTTP(S) only; new profiles)
 
 ports:
   list:
@@ -161,12 +163,12 @@ ccpod profile create <name>
 ccpod profile list [--json]
 ccpod profile edit <name>        Edit profile.yml in $EDITOR (validated before saving)
 ccpod profile update <name>      Force-pull git-based config
-ccpod profile delete <name>      Remove config, credentials, state and plugins volume
+ccpod profile delete <name>      Remove config, credentials, state and plugins volumes
 ccpod profile install <source>   Install a profile from URL, git repo, or base64 blob
 ccpod profile export <name>      Print a portable base64-encoded profile blob
 
-ccpod plugins list [--profile <name>]
-ccpod plugins update [--profile <name>] [--reset]   Update installed plugins; --reset removes them all (reinstalled next run)
+ccpod plugins list [--profile <name>] [--all]       Plugins of this project; --all: of every project
+ccpod plugins update [--profile <name>] [--reset] [--all]   Update installed plugins; --reset removes them all (reinstalled next run)
 
 ccpod image init [--profile <name>]       Download Dockerfile for local customization
 ccpod image init --from <url>             Use a custom Dockerfile URL
@@ -225,7 +227,8 @@ Reset: `ccpod state clear [--profile <name>]` — deletes `~/.ccpod/state/<profi
       .ccpod-project        # marker holding the project path (used by prune)
 
 Docker named volumes (managed by ccpod):
-  ccpod-plugins-<profile>   # installed Claude plugins
+  ccpod-plugins-<profile>.<projectHash>   # installed Claude plugins, per project
+  ccpod-plugins-<profile>                 # shared, with pluginIsolation: per-profile
 ```
 
 ---
@@ -267,12 +270,12 @@ config:
   ref: main
 ```
 
-Everyone gets the same CLAUDE.md, settings, and plugins. Updates flow in daily (or on demand with `ccpod profile update team`).
+Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). The plugin list, image and other `profile.yml` settings are not in that repo; share them with `ccpod profile export` and `ccpod profile install`.
 
 ---
 
 ## Base image
 
-The official base image is `ghcr.io/yorch/ccpod` — built from `docker/Dockerfile` and published automatically on every push to `main` (`:main`, `:latest`) and on each release (`:1.2.3`, `:1.2`, `:latest`). The default `:latest` tag floats; set `image.use` to a version tag such as `ghcr.io/yorch/ccpod:1.2.3` for a reproducible image.
+The official base image is `ghcr.io/yorch/ccpod` — built from `docker/Dockerfile` and published automatically on every push to `main` (`:main`, `:latest`) and on each release (`:1.2.3`, `:1.2`, `:latest`). The default `:latest` tag floats; set `image.use` to a version tag such as `ghcr.io/yorch/ccpod:1.2.3` to fix the tools in it. Claude Code is not fixed by the tag: it updates itself in the container.
 
 To use a custom image, set `image.use` in your profile. To build locally from a Dockerfile, set `image.use: build` and `image.dockerfile: Dockerfile` (a relative path is resolved inside the profile directory, `~/.ccpod/profiles/<name>/`).

@@ -1,9 +1,9 @@
 ---
 title: ccpod Profiles — Portable Claude Environments
-description: A ccpod profile bundles your Claude container image, auth, settings, plugins, CLAUDE.md, MCP servers, and network policy into a portable, versionable unit.
+description: A ccpod profile bundles your Claude container image, auth, settings, plugins, CLAUDE.md, and network policy into a portable, versionable unit.
 ---
 
-A **profile** is the unit of portability in ccpod. It bundles everything that defines a Claude environment:
+A **profile** is the unit of portability in ccpod. It bundles what defines a Claude environment:
 
 - the container image
 - auth (API key or OAuth)
@@ -50,9 +50,9 @@ ccpod profile install <source>   # install from base64, URL, or git repo
     └── <name>/                  # auth tokens for this profile
 ```
 
-Plus per-profile storage managed automatically:
+Plus storage managed automatically:
 
-- `ccpod-plugins-<name>` Docker volume — installed Claude plugins
+- `ccpod-plugins-<name>.<projectHash>` Docker volumes — installed Claude plugins, one per project
 - `~/.ccpod/state/<name>/` host directory — history, projects, sessions (only when `state: persistent`)
 
 ## Next: [Configuration reference](../configuration/)

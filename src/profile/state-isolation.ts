@@ -19,6 +19,7 @@ import { parseDocument, parse as parseYaml } from 'yaml';
 import type { ProfileConfig } from '../types/index.ts';
 import {
   assertNotLinked,
+  claimNotice,
   getCcpodHome,
   getProfileDir,
   getStateDir,
@@ -50,15 +51,7 @@ export function sharesStateByDefault(
 
 /** True the first time it is called for a profile. */
 export function claimStateNotice(profileName: string): boolean {
-  try {
-    writeFileSync(join(getProfileDir(profileName), NOTICE_FILE), '', {
-      flag: 'wx',
-    });
-    return true;
-  } catch {
-    // Shown before, or a read-only profile that would show it every time.
-    return false;
-  }
+  return claimNotice(profileName, NOTICE_FILE);
 }
 
 function sharedEntries(stateDir: string): string[] {

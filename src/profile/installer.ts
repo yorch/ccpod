@@ -31,6 +31,7 @@ interface RiskyProfileFields {
   init: string[];
   network: { allow?: string[]; policy: string };
   permissions?: string;
+  pluginIsolation?: 'per-profile' | 'per-project';
   plugins?: string[];
   ports?: { list?: string[] };
   services: Record<string, { image: string }>;
@@ -95,6 +96,11 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.plugins && profile.plugins.length > 0) {
     out.push(`installs plugins: ${profile.plugins.join(', ')}`);
+  }
+  if (profile.pluginIsolation === 'per-profile') {
+    out.push(
+      'shares installed plugins between all projects (pluginIsolation: per-profile)',
+    );
   }
   if (profile.ports?.list && profile.ports.list.length > 0) {
     out.push(`publishes ports: ${profile.ports.list.join(', ')}`);

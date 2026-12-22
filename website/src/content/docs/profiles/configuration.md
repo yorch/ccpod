@@ -5,6 +5,8 @@ description: "Every field in ccpod's profile.yml with defaults, validation rules
 
 A profile is a YAML file at `~/.ccpod/profiles/<name>/profile.yml`. ccpod validates it with [Zod](https://zod.dev) at load time — invalid files fail fast with a readable error.
 
+The defaults below apply when a field is absent. The setup wizard writes stricter values into new profiles: a [filtered network](../../features/network/#what-the-wizard-writes), no SSH agent, and state per project.
+
 ## Full example
 
 ```yaml
@@ -50,6 +52,7 @@ ports:
 
 plugins:
   - mcp-server-brave-search     # delta-installed on first run
+pluginIsolation: per-project    # "per-project" (default) | "per-profile"
 
 env:
   - DATABASE_URL                # host env vars to forward
@@ -136,6 +139,23 @@ plugins:
   - mcp-server-filesystem
 ```
 
+### `pluginIsolation`
+
+`per-project` (default) gives each project its own Docker volume for installed plugins, so the plugins above are installed once per project. A plugin you install by hand with `/plugin` exists only in that project; list it under `plugins` to have it everywhere.
+
+Marketplaces you add are kept with the plugins, so each project needs them too. Only the official one is there from the start. Let `init`, which runs before plugins are installed, add the others:
+
+```yaml
+init:
+  - claude plugin marketplace add your-org/your-marketplace
+plugins:
+  - some-plugin@your-marketplace
+```
+
+`per-profile` shares one volume between all projects of the profile. Code running in any of them can then alter an installed plugin, and the next project runs that plugin, hooks included, with its own files and login. Use it only for a profile whose projects you all trust.
+
+Switching keeps the other mode's volumes. ccpod never copies plugins from the shared volume to a project, because it cannot tell whether they were altered.
+
 ### `ssh`
 
 | Field | Default | Notes |
@@ -165,8 +185,8 @@ Things to know in such a session:
 
 | Field | Notes |
 |---|---|
-| `policy` | `full` (bridge with internet) or `restricted` (allow-list only). |
-| `allow` | Hostnames/IPs to allow in restricted mode. |
+| `policy` | `full` (default, bridge with internet) or `restricted` (allow-list only). |
+| `allow` | Hostnames/IPs to allow in restricted mode. The profile's own `services` are allowed without being listed. |
 | `filter` | `address` (default) resolves `allow` at container start and filters by IP address. `hostname` sends HTTP(S) through a filtering proxy and blocks everything else, DNS included. It needs `policy: restricted` and also takes `*.example.com` and `host:port` entries. |
 
 See [Network Policy](../../features/network/).

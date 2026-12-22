@@ -13,12 +13,14 @@ ccpod init
 
 The wizard first asks which mode you want:
 
-- **Quick** — auth only, sensible defaults for everything else. Done in ~3 steps.
+- **Quick** — asks for auth and network access, sensible defaults for everything else.
 - **Full** — also configures network policy, session state, SSH, and Docker image.
 
-Both modes:
+`ccpod profile create <name>` runs the same wizard for another profile. Both modes:
 - Detect your container runtime (Docker / OrbStack / Colima / Podman)
 - Ask for your auth method — detected options are offered first: host Claude Code OAuth (macOS Keychain), `ANTHROPIC_API_KEY` if set in your environment, or auth copied from an existing profile
+- Ask what Claude may reach. **Filtered**, the suggestion, allows package registries, GitHub, GitLab and what Claude needs, and blocks every other host, including web pages Claude tries to fetch. **Full** allows everything. See [Network Policy](../../features/network/#what-the-wizard-writes)
+- Keep your SSH keys out of the container, unless you turn SSH on in full mode. Private repositories then need [a token](../../features/ssh/#private-repositories-over-https)
 - Create a `default` profile at `~/.ccpod/profiles/default/profile.yml`
 
 The base image is pulled automatically on first `ccpod run`.
@@ -35,6 +37,8 @@ ccpod run
 The project is mounted at `/workspace` inside the container: the directory that holds `.ccpod.yml` if there is one, otherwise the current directory. Claude starts there. Exit the session and the container shuts down. Conversation history is wiped unless your profile sets `state: persistent`.
 
 > **Tip:** If you skip `ccpod init`, running `ccpod run` from any directory launches the wizard when no `default` profile exists and you are at an interactive terminal (non-interactive and headless runs error out and point you at `ccpod init`).
+
+When the network filter refused something, ccpod names the hosts at the end of the session. To allow one, add it to `network.allow` in `profile.yml` and start a new session. During a session, `ccpod exec -- cat /run/ccpod/egress.log` shows them.
 
 ## 3. Use a different profile
 
@@ -61,7 +65,7 @@ ccpod run --file prompt.txt
 git diff | ccpod run "review this diff"
 ```
 
-Useful in CI for "review this diff" or "summarize these docs" automations.
+Headless runs never ask whether to trust the folder: hooks and settings in the repo's `.claude/` apply at once. Before you run one on code you do not trust, for example a pull request in CI, set [`isolation: true`](../../profiles/configuration/#isolation) in the profile.
 
 ## What's next
 

@@ -26,6 +26,25 @@ GOSU="$(command -v gosu)" || { echo "ccpod: gosu not found" >&2; exit 1; }
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-${NODE_HOME}/.claude}"
 mkdir -p "${CLAUDE_DIR}"
 
+# The saved logins are mounted below a directory only root can enter: on Linux
+# they belong to the uid that `node` gets, so their own mode does not keep it
+# out. Has to come before anything runs as node.
+PRIVATE_DIR=/ccpod/private
+mkdir -p "${PRIVATE_DIR}" && chown root:root "${PRIVATE_DIR}" && chmod 700 "${PRIVATE_DIR}" || {
+  echo "ccpod: FATAL: could not protect ${PRIVATE_DIR}" >&2
+  exit 1
+}
+# A container started again has whatever node left behind.
+case "$(readlink -f "${CLAUDE_DIR}")/" in
+  "${PRIVATE_DIR}"/*)
+    echo "ccpod: FATAL: ${CLAUDE_DIR} points into ${PRIVATE_DIR}" >&2
+    exit 1
+    ;;
+esac
+CREDENTIALS_DIR="${PRIVATE_DIR}/credentials"
+# Where ccpod before 0.11 mounts them.
+[ -d "${CREDENTIALS_DIR}" ] || CREDENTIALS_DIR=/ccpod/credentials
+
 # 0. Native Linux: run `node` as the host user's uid/gid (CCPOD_HOST_UID/GID)
 # so bind-mounted dirs (project, ~/.ccpod/state) stay owned by the host user
 # instead of being chown-ed to whatever uid 1000 is on the host. usermod also
@@ -49,7 +68,7 @@ esac
 
 # 1. Seed config (CLAUDE.md, settings.json, skills/, extensions/) — ro source → rw dest
 if [ -d /ccpod/config ]; then
-  cp -r /ccpod/config/. "${CLAUDE_DIR}/"
+  cp -r --remove-destination /ccpod/config/. "${CLAUDE_DIR}/"
 fi
 
 # 2. Restore persisted auth files:
@@ -57,9 +76,107 @@ fi
 #   .claude.json      — account state, migration flags (fixed at $HOME, not in CLAUDE_CONFIG_DIR)
 # Proxy mode (CCPOD_PROXY_AUTH=1) skips this — the container uses a sentinel
 # API key + ANTHROPIC_BASE_URL, no credential file is needed.
+#
+# All projects of a profile use one directory, but only the login and a few
+# preferences (`shared` below) are common to them. Anything else a session
+# changes, such as MCP servers and their logins, goes to the project's own file
+# (.claude.<hash>.json, .credentials.<hash>.json). That holds the differences
+# from the common file, with null for what was removed. What else is in the
+# common file, from older versions or added by the user, is a baseline: every
+# project sees it and no session changes it. `projects` is in the common file
+# as well, under `ccpodProjects`, where older versions look for it.
+#
 # SEED_DIR keeps what each file looked like at start, so the exit path can tell
 # whether this session changed it. Root-only: node must not be able to edit it.
-SEED_DIR="$(mktemp -d)"
+SEED_DIR="$(mktemp -d "${PRIVATE_DIR}/seed.XXXXXX")"
+case "${CCPOD_PROJECT_HASH}" in
+  *[!0-9A-Za-z]*) echo "ccpod: FATAL: invalid CCPOD_PROJECT_HASH" >&2; exit 1 ;;
+esac
+# $h: the common file, $o: the project's own, $p: project hash. Without one
+# (old ccpod versions) there is nothing to tell projects apart by.
+JQ_LIB='
+  def shared:
+    if $name == ".credentials.json" then ["claudeAiOauth", "organizationUuid"]
+    else ["oauthAccount", "primaryApiKey", "customApiKeyResponses", "userID",
+      "hasCompletedOnboarding", "lastOnboardingVersion", "theme", "editorMode",
+      "preferredNotifChannel", "verbose", "autoCompactEnabled"] end;
+  def obj: if type == "object" then . else {} end;
+  def only_shared: with_entries(select(.key as $k | shared | index($k)));
+  def without_shared: with_entries(select(.key as $k | shared | index($k) | not));
+  def own: without_shared | del(.projects, .ccpodProjects);
+  # Two levels, so that one MCP server or login comes whole from one side.
+  def diff($from; $to; $depth): reduce (($from + $to) | keys[]) as $k ({};
+    if $from[$k] == $to[$k] then .
+    elif $depth > 1 and ($from[$k] | type) == "object" and ($to[$k] | type) == "object"
+    then .[$k] = diff($from[$k]; $to[$k]; $depth - 1)
+    else .[$k] = $to[$k] end);
+  def patch($changes; $depth): reduce ($changes | keys[]) as $k (.;
+    if $changes[$k] == null then del(.[$k])
+    elif $depth > 1 and (.[$k] | type) == "object" and ($changes[$k] | type) == "object"
+    then .[$k] |= patch($changes[$k]; $depth - 1)
+    else .[$k] = $changes[$k] end);
+  # What a session of this project gets to see.
+  def view: ($h[0] | obj) as $h | ($o[0] | obj) as $o |
+    if $p == "" then $h | del(.ccpodProjects)
+    elif $name == ".credentials.json" then $h | patch($o | own; 2)
+    else ($h | del(.ccpodProjects) | patch($o | own; 2)) +
+      # Every project is /workspace, so a common `projects`, from older versions,
+      # shares folder trust. Take over its MCP servers, but not that.
+      {projects: (($h.ccpodProjects | obj)[$p] //
+        ($h.projects | obj | map_values({mcpServers: (obj | .mcpServers // {})})))} end;
+'
+# with_saved <file name> <filter> [jq options]: on the copies fetch_saved made.
+with_saved() {
+  _name="$1"; _filter="$2"; shift 2
+  jq "$@" --arg name "${_name}" --arg p "${CCPOD_PROJECT_HASH}" \
+    --slurpfile h "${SEED_DIR}/common" --slurpfile o "${SEED_DIR}/own" "${JQ_LIB}${_filter}"
+}
+own_name() { echo "${1%.json}.${CCPOD_PROJECT_HASH}.json"; }
+is_json_object() { jq -e 'type == "object"' "$1" >/dev/null 2>&1; }
+# fetch_one <saved file name> <copy in SEED_DIR>: `{}` and false if there is
+# none. Never through a symlink: with the old mount path node can plant one.
+fetch_one() {
+  _file="${CREDENTIALS_DIR}/$1"; _copy="${SEED_DIR}/$2"
+  if [ -f "$_file" ] && [ ! -L "$_file" ] && \
+     cp -P -f --remove-destination "$_file" "$_copy" && [ ! -L "$_copy" ]; then
+    if [ -n "${HAVE_JQ}" ] && ! is_json_object "$_copy"; then
+      echo "ccpod: warning: ignoring the saved $1: not valid JSON" >&2
+      echo '{}' > "$_copy"
+    fi
+    return 0
+  fi
+  echo '{}' > "${_copy}.new" && mv -fT "${_copy}.new" "$_copy"
+  return 1
+}
+fetch_saved() {
+  _found=1
+  if fetch_one "$1" common; then _found=0; fi
+  if fetch_one "$(own_name "$1")" own; then _found=0; fi
+  return "$_found"
+}
+HAVE_JQ=
+if command -v jq >/dev/null 2>&1; then HAVE_JQ=1; fi
+# restore_saved <file name> <where to>
+restore_saved() {
+  fetch_saved "$1" || return 0
+  if [ -n "${HAVE_JQ}" ]; then
+    _view=view
+    # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
+    # container, but not the MCP server logins next to it.
+    [ -z "${CCPOD_TOKEN_AUTH}" ] || [ "$1" != .credentials.json ] || _view='view | without_shared'
+    with_saved "$1" "$_view" -n > "${SEED_DIR}/view" || {
+      echo "ccpod: warning: could not restore the saved $1" >&2
+      return 0
+    }
+    mv -f "${SEED_DIR}/view" "${SEED_DIR}/$1"
+  elif [ -n "${CCPOD_TOKEN_AUTH}" ] && [ "$1" = .credentials.json ]; then
+    return 0
+  else
+    echo "ccpod: warning: the image has no jq, so the projects of this profile share all of $1 (folder trust, MCP servers and their logins)" >&2
+    cp -f "${SEED_DIR}/common" "${SEED_DIR}/$1"
+  fi
+  (umask 077; cp -f --remove-destination "${SEED_DIR}/$1" "$2")
+}
 # Nothing asks for a login in these modes, so skip the onboarding (theme,
 # welcome, login method). The file exists already: Claude's installer creates it
 # in the image. $1: more jq to apply to it, $2: the value of $k in there.
@@ -67,39 +184,11 @@ skip_onboarding() {
   [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
   jq --arg k "${2:-}" "{theme: \"dark\"} + . + {hasCompletedOnboarding: true} $1" \
     "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
-    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json" || true
+    cp -f --remove-destination "${SEED_DIR}/onboarded" "${NODE_HOME}/.claude.json" || true
 }
 if [ -z "${CCPOD_PROXY_AUTH}" ]; then
-  # /ccpod/credentials is writable by node (on Linux node is remapped to the
-  # host uid), so never follow a symlink planted there.
-  if [ -f /ccpod/credentials/.credentials.json ] && [ ! -L /ccpod/credentials/.credentials.json ]; then
-    cp -P -f --remove-destination /ccpod/credentials/.credentials.json "${CLAUDE_DIR}/.credentials.json"
-    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
-      # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
-      # container, but not the MCP server logins next to it.
-      jq 'del(.claudeAiOauth)' /ccpod/credentials/.credentials.json \
-        > "${CLAUDE_DIR}/.credentials.json" 2>/dev/null || rm -f "${CLAUDE_DIR}/.credentials.json"
-    fi
-    [ ! -f "${CLAUDE_DIR}/.credentials.json" ] || \
-      cp -P -f "${CLAUDE_DIR}/.credentials.json" "${SEED_DIR}/.credentials.json"
-  fi
-  if [ -f /ccpod/credentials/.claude.json ] && [ ! -L /ccpod/credentials/.claude.json ]; then
-    cp -P -f --remove-destination /ccpod/credentials/.claude.json "${NODE_HOME}/.claude.json"
-    # Claude files folder trust, allowed tools and MCP servers under the path,
-    # which is /workspace for every project, so trusting one repo would trust
-    # them all. The host copy keeps them per project in `ccpodProjects`; only
-    # this project's entry enters the container. `projects` itself is what older
-    # versions shared: take over its MCP servers, but not its trust.
-    if [ -n "${CCPOD_PROJECT_HASH}" ]; then
-      jq --arg p "${CCPOD_PROJECT_HASH}" \
-        '.projects = (.ccpodProjects[$p] // ((.projects // {}) | map_values({mcpServers: (.mcpServers // {})}))) | del(.ccpodProjects)' \
-        "${NODE_HOME}/.claude.json" > "${SEED_DIR}/filtered" 2>/dev/null && \
-        cat "${SEED_DIR}/filtered" > "${NODE_HOME}/.claude.json" || \
-        echo "ccpod: warning: could not separate projects in .claude.json (is jq installed?); folder trust is shared" >&2
-      rm -f "${SEED_DIR}/filtered"
-    fi
-    cp -P -f "${NODE_HOME}/.claude.json" "${SEED_DIR}/.claude.json"
-  fi
+  restore_saved .credentials.json "${CLAUDE_DIR}/.credentials.json"
+  restore_saved .claude.json "${NODE_HOME}/.claude.json"
   [ -z "${CCPOD_TOKEN_AUTH}" ] || skip_onboarding ''
 elif [ -n "${ANTHROPIC_API_KEY}" ]; then
   # Nothing is persisted in proxy mode, so every start would also ask whether to
@@ -164,11 +253,11 @@ if [ -n "${CCPOD_GIT_DIR}" ]; then
   done
 fi
 
-# Fix ownership so the node user can read/write everything. /ccpod/credentials
-# is deliberately excluded: only root reads/writes it (cp in above, cp out at
-# exit), and it is a host bind mount — chown-ing it would hand a 0700 host
-# directory of OAuth tokens to another uid. (With step 0, `node` already is the
-# host uid on Linux, so chown-ing the state bind mount is a no-op there.)
+# Fix ownership so the node user can read/write everything. The saved
+# logins are deliberately excluded: only root reads/writes them, and they are a
+# host bind mount — chown-ing it would hand a 0700 host directory of OAuth
+# tokens to another uid. (With step 0, `node` already is the host uid on Linux,
+# so chown-ing the state bind mount is a no-op there.)
 chown -R node:node "${CLAUDE_DIR}" "${NODE_HOME}" /ccpod/plugins /ccpod/state 2>/dev/null || true
 
 # 5b. SSH: let `node` use what the host shared.
@@ -279,7 +368,8 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   # container to unrestricted egress.
   fail_closed() {
     echo "ccpod: FATAL: restricted network requested but could not be enforced ($1)." >&2
-    echo "ccpod: refusing to start with unrestricted egress." >&2
+    echo "ccpod: refusing to start with unrestricted egress. Some rootless and VM-based runtimes cannot filter;" >&2
+    echo "ccpod: to run there without restrictions, set 'network.policy: full' in the profile's profile.yml." >&2
     exit 1
   }
 
@@ -468,7 +558,7 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
     export HTTP_PROXY="$EGRESS_URL" http_proxy="$EGRESS_URL" \
       HTTPS_PROXY="$EGRESS_URL" https_proxy="$EGRESS_URL" \
       NO_PROXY="$EGRESS_NO_PROXY" no_proxy="$EGRESS_NO_PROXY"
-    echo "ccpod: restricted network active, filtering by host name (allowed: ${CCPOD_ALLOWED_HOSTNAMES:-none}${CCPOD_ALLOWED_HOSTS:+; sidecars: ${CCPOD_ALLOWED_HOSTS}}; refusals: ${EGRESS_LOG})" >&2
+    echo "ccpod: restricted network active, filtering by host name (${CCPOD_ALLOWED_HOSTS:+sidecars: ${CCPOD_ALLOWED_HOSTS}; }refusals: ${EGRESS_LOG})" >&2
   else
     echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
   fi
@@ -482,85 +572,97 @@ expires_at() {
   tr -d '\n' < "$1" 2>/dev/null | grep -o '"claudeAiOauth"[^}]*' | \
     grep -o '"expiresAt"[^,}]*' | head -n 1 | tr -dc 0-9
 }
+# take_session <file name> <where from>: node controls the source and everything
+# above it, so read it as node. As root, a link could point at the saved files.
+take_session() {
+  _taken="${SEED_DIR}/session$1"
+  "${GOSU}" node sh -c '[ -f "$1" ] && [ ! -L "$1" ] && exec timeout 10 cat "$1"' \
+    sh "$2" > "$_taken" 2>/dev/null || : > "$_taken"
+}
+# put_saved <new content> <file name>
+put_saved() {
+  # Renamed into place: a container starting right now must not see half a file.
+  _dst="${CREDENTIALS_DIR:?}/${2:?}"
+  _tmp="${_dst}.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  (umask 077; cp -P -f --remove-destination "$1" "$_tmp" 2>/dev/null) || {
+    rm -f "${_tmp:?}"
+    echo "ccpod: warning: could not save $2" >&2
+    return 0
+  }
+  # Written by root: give it to whoever owns the directory on the host.
+  chown -h --reference="${CREDENTIALS_DIR}" "$_tmp" 2>/dev/null || true
+  # Someone may still want to repair what was not JSON.
+  if [ -n "${HAVE_JQ}" ] && [ -s "$_dst" ] && [ ! -L "$_dst" ] && ! is_json_object "$_dst"; then
+    mv -fT "$_dst" "${_dst}.invalid" 2>/dev/null || true
+  fi
+  mv -fT "$_tmp" "$_dst" 2>/dev/null || rm -f "${_tmp:?}"
+}
+# save_auth <file name>: $s is what the session left, $b what it started with.
 save_auth() {
-  [ -z "${CCPOD_PROXY_AUTH}" ] || return 0
-  _src="$1"; _name="$2"; _dst="/ccpod/credentials/$2"
-  # Only copy regular files (node controls the sources), and replace rather than
-  # follow any symlink planted at the destination.
-  if [ ! -f "$_src" ] || [ -L "$_src" ]; then
+  _src="${SEED_DIR}/session$1"; _seed="${SEED_DIR}/$1"
+  if [ ! -s "$_src" ] || cmp -s "$_src" "$_seed"; then
     return 0
   fi
-  if cmp -s "$_src" "${SEED_DIR}/${_name}"; then
-    return 0
-  fi
-  # Cut short, or emptied: no reason to drop what the host has. (Without jq,
-  # .claude.json is copied as it is.)
-  if command -v jq >/dev/null 2>&1 && ! jq -e 'type == "object"' "$_src" >/dev/null 2>&1; then
-    return 0
-  fi
-  # What the host has now, which another container may have changed meanwhile.
-  _cur="${SEED_DIR}/current"
-  echo '{}' > "$_cur"
-  if [ -f "$_dst" ] && [ ! -L "$_dst" ]; then
-    cp -P -f "$_dst" "$_cur" 2>/dev/null || true
-  fi
-  _seed="${SEED_DIR}/${_name}"
   [ -f "$_seed" ] || echo '{}' > "$_seed"
-  if [ "${_name}" = ".credentials.json" ]; then
-    # A /login in a token session must not become the profile's saved login.
-    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
-      jq 'del(.claudeAiOauth)' "$_src" > "${SEED_DIR}/no-login" 2>/dev/null || return 0
-      _src="${SEED_DIR}/no-login"
-    fi
-    # Per section (Claude login, MCP logins): keep the host's unless this session
-    # changed it, and never replace a Claude login by one that expires earlier.
-    if jq -n --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
-        ($s[0]) as $s | ($b[0] // {}) as $b | ($d[0] // {}) as $d |
-        reduce (($s + $d) | keys[]) as $k ({};
-          (if $s[$k] == $b[$k] or ($k == "claudeAiOauth" and
-              ($d[$k].expiresAt // 0) > ($s[$k].expiresAt // 0))
-           then $d[$k] else $s[$k] end) as $v |
-          if $v == null then . else .[$k] = $v end)' \
-        > "${SEED_DIR}/merged" 2>/dev/null; then
-      _src="${SEED_DIR}/merged"
-    else
-      # No jq, or a file that is not JSON: all or nothing.
-      _new=$(expires_at "$_src"); _old=$(expires_at "$_cur")
+  # What the host has now, which another container may have changed meanwhile.
+  fetch_saved "$1" || true
+  if [ -z "${HAVE_JQ}" ]; then
+    # All or nothing.
+    if [ "$1" = .credentials.json ]; then
+      [ -z "${CCPOD_TOKEN_AUTH}" ] || return 0
+      _new=$(expires_at "$_src"); _old=$(expires_at "${SEED_DIR}/common")
       if [ "${_old:-0}" -gt "${_new:-0}" ]; then
         return 0
       fi
     fi
-  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
-      # Per key, like the logins above: what this session changed, else what the
-      # host has. Another session may have added a trust decision or MCP server.
-      def merge($s; $b; $d):
+    put_saved "$_src" "$1"
+    return 0
+  fi
+  # Cut short: no reason to drop what the host has.
+  is_json_object "$_src" || return 0
+  with_saved "$1" '
+      # Per key: what this session changed, else what the host has. Another
+      # session may have added a trust decision or MCP server.
+      def merge($s; $b; $d; $depth):
         if $s == $b then $d
-        elif ($s | type) == "object" and ($d | type) == "object" then
-          (if ($b | type) == "object" then $b else {} end) as $b |
-          reduce (($s + $d) | keys[]) as $k ({};
-            merge($s[$k]; $b[$k]; $d[$k]) as $v |
+        elif $depth > 0 and ($s | type) == "object" and ($d | type) == "object" then
+          ($b | obj) as $b | reduce (($s + $d) | keys[]) as $k ({};
+            merge($s[$k]; $b[$k]; $d[$k]; $depth - 1) as $v |
             if $v == null then . else .[$k] = $v end)
         else $s end;
-      ($s[0]) as $s | ($b[0] // {}) as $b | ($d[0] // {}) as $d |
-      if $p == "" then
-        merge($s; $b; $d | del(.ccpodProjects)) + {ccpodProjects: ($d.ccpodProjects // {})}
+      def expiry: .claudeAiOauth | obj | .expiresAt | numbers // 0;
+      ($s[0]) as $s | ($b[0] | obj) as $b | view as $now | ($h[0] | obj) as $h |
+      (if $name == ".credentials.json" then
+        # The parts of a login belong together. It is never replaced by one that
+        # expires earlier, nor by a /login in a token session.
+        (if $token != "" or ($s | only_shared) == ($b | only_shared) or
+            ($now | expiry) > ($s | expiry)
+         then $now else $s end | only_shared) +
+        merge($s | without_shared; $b | without_shared; $now | without_shared; 2)
       else
-        merge($s | del(.projects); $b | del(.projects); $d | del(.projects, .ccpodProjects)) +
-        {projects: ($d.projects // {}),
-         ccpodProjects: (($d.ccpodProjects // {}) +
-           {($p): merge($s.projects // {}; $b.projects // {}; $d.ccpodProjects[$p] // $b.projects // {})})}
-      end' > "${SEED_DIR}/merged" 2>/dev/null; then
-    _src="${SEED_DIR}/merged"
+        merge($s | del(.ccpodProjects) | .projects |= obj; $b | .projects |= obj; $now; 100)
+      end) as $new |
+      if $p == "" then
+        {common: ($new + ($h | {ccpodProjects} | with_entries(select(.value != null))))}
+      else {
+        common: (($h | without_shared) + ($new | only_shared) +
+          if $name == ".credentials.json" then {}
+          else {ccpodProjects: (($h.ccpodProjects | obj) + {($p): ($new.projects // {})})} end),
+        own: diff($h | own; $new | own; 2)
+      } end |
+      if .common == $h then .common = null else . end |
+      if .own == ($o[0] | obj) then .own = null else . end' \
+    -n --arg token "${CCPOD_TOKEN_AUTH}" --slurpfile s "$_src" --slurpfile b "$_seed" \
+    > "${SEED_DIR}/merged" || {
+      echo "ccpod: warning: could not save the changes to $1" >&2
+      return 0
+    }
+  if jq -e '.common // empty' "${SEED_DIR}/merged" > "${SEED_DIR}/new"; then
+    put_saved "${SEED_DIR}/new" "$1"
   fi
-  # Renamed into place: a container starting right now must not see half a file.
-  _tmp="${_dst}.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-  (umask 077; cp -P -f --remove-destination "$_src" "$_tmp" 2>/dev/null) || {
-    rm -f "$_tmp"
-    return 0
-  }
-  # Written by root: give it to whoever owns the directory on the host.
-  chown -h --reference=/ccpod/credentials "$_tmp" 2>/dev/null || true
-  mv -fT "$_tmp" "$_dst" 2>/dev/null || rm -f "$_tmp"
+  if jq -e '.own // empty' "${SEED_DIR}/merged" > "${SEED_DIR}/new"; then
+    put_saved "${SEED_DIR}/new" "$(own_name "$1")"
+  fi
 }
 # If a Claude version replaced the history link by a file after all, bring what
 # is new in it back to the state. As node, which can write to both places.
@@ -575,13 +677,26 @@ save_all_auth() {
     flock -w 5 9 2>/dev/null || true
     save_history
   ) 9< /ccpod/state
-  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d /ccpod/credentials ] || return 0
+  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d "${CREDENTIALS_DIR}" ] || return 0
+  # Before the lock: its descriptor would be a way past PRIVATE_DIR for node.
+  take_session .credentials.json "${CLAUDE_DIR}/.credentials.json"
+  take_session .claude.json "${NODE_HOME}/.claude.json"
   (
     # Sessions that end together must not both merge into the same old file.
     flock -w 5 9 2>/dev/null || true
-    save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
-    save_auth "${NODE_HOME}/.claude.json" .claude.json
-  ) 9< /ccpod/credentials
+    save_auth .credentials.json
+    save_auth .claude.json
+  ) 9< "${CREDENTIALS_DIR}"
+}
+
+# Tools often only say that a connection failed. Name the hosts, without the
+# telemetry that Claude Code tries to send.
+report_refusals() {
+  [ "${HOSTNAME_FILTER}" = "1" ] || return 0
+  _hosts="$(sed -n 's/^[^ ]* refused: \([^ ]*\) is not in network\.allow$/\1/p' "$EGRESS_LOG" | \
+    sed 's/:443$//; s/:80$//' | grep -v 'datadoghq\.com$' | sort -u | head -n 10 | paste -sd ' ' -)" || true
+  [ -z "${_hosts}" ] || \
+    echo "ccpod: the network filter refused: ${_hosts} (add the ones you trust to network.allow in the profile)" >&2
 }
 
 # Drop to node user. An interactive shell runs in the foreground so bash gets TTY
@@ -593,6 +708,7 @@ if [ "${CCPOD_SHELL_MODE}" = "1" ] && [ -t 0 ]; then
   STATUS=0
   HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
   save_all_auth
+  report_refusals
   exit $STATUS
 fi
 
@@ -629,4 +745,5 @@ while :; do
 done
 
 save_all_auth
+report_refusals
 exit $STATUS

@@ -1,7 +1,7 @@
 import { defineCommand } from 'citty';
 import { runWizard } from '../../../init/wizard.ts';
 import { exitWithError } from '../../errors.ts';
-import { validateProfileArg } from '../../validate.ts';
+import { requireTerminal, validateProfileArg } from '../../validate.ts';
 
 export default defineCommand({
   args: {
@@ -17,6 +17,7 @@ export default defineCommand({
       exitWithError(new Error('Profile name required.'));
     }
     validateProfileArg(args.name);
+    requireTerminal();
     await runWizard(args.name);
   },
 });

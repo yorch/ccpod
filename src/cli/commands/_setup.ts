@@ -29,13 +29,15 @@ import {
 } from '../../container/sidecars.ts';
 import { computeLocalImageTag } from '../../image/hash.ts';
 import {
-  assertHostnameFilterSupport,
+  ensureHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
+  supportsPrivateCredentials,
   warnOutdatedImage,
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
 import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
+import { claimPluginsNotice } from '../../plugins/profile-volumes.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
 import {
   getCredentialsDir,
@@ -125,7 +127,7 @@ export async function setupContainer(
   ) {
     console.error(
       chalk.yellow(
-        `Note: profile '${profileName}' shares one conversation history between all its projects. To keep them apart, run 'ccpod state isolate'${args.profile ? ` --profile ${profileName}` : ''}; to keep it shared, do nothing. (Shown once.)`,
+        `Note: profile '${profileName}' shares one conversation history between all its projects. To keep them apart, run 'ccpod state isolate'${args.profile ? ` --profile ${profileName}` : ''}; to keep it shared, do nothing. For a marketplace you added yourself, put 'claude plugin marketplace add <source>' under 'init:'. (Shown once.)`,
       ),
     );
   }
@@ -212,11 +214,33 @@ export async function setupContainer(
 
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
-  if (image === OFFICIAL_IMAGE) {
+  if (partial.network.filter === 'hostname') {
+    await ensureHostnameFilterSupport(image);
+  }
+  // Proxy mode mounts no logins.
+  const privateCredentials =
+    profile.auth.type !== 'proxy' && (await supportsPrivateCredentials(image));
+  // One warning about the same image is enough.
+  if (image === OFFICIAL_IMAGE && profile.auth.type === 'proxy') {
     await warnOutdatedImage(image);
   }
-  if (partial.network.filter === 'hostname') {
-    await assertHostnameFilterSupport(image);
+  if (partial.network.policy === 'restricted') {
+    console.log(
+      chalk.dim(
+        `Network: only the hosts in network.allow are reachable (${join(profileDir, 'profile.yml')}).`,
+      ),
+    );
+  }
+  // Only now, as Docker is known to answer.
+  if (
+    process.stderr.isTTY &&
+    (await claimPluginsNotice(profileName, profile))
+  ) {
+    console.error(
+      chalk.yellow(
+        `Note: each project now has its own installed plugins. Those under 'plugins:' in profile '${profileName}' are installed again by themselves; add the ones you installed by hand there, or install them again in the projects that need them. (Shown once.)`,
+      ),
+    );
   }
 
   const gitMount = resolveGitMount(
@@ -241,6 +265,7 @@ export async function setupContainer(
     image,
     mergedConfigDir,
     ports: dedupePorts([...partial.ports, ...mcpPorts]),
+    privateCredentials,
   };
 
   const hash = computeProjectHash(cwd);

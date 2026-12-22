@@ -75,6 +75,60 @@ describe('mergeConfigs', () => {
     expect(result.network.policy).toBe('restricted');
   });
 
+  describe('sidecars under a restricted network', () => {
+    const allow = (
+      project: Parameters<typeof mergeConfigs>[1],
+      overrides: Partial<ProfileConfig> = {},
+    ) =>
+      mergeConfigs(
+        makeProfile({
+          allowProjectServices: true,
+          network: { allow: ['github.com'], policy: 'restricted' },
+          services: { cache: { image: 'redis' }, db: { image: 'postgres' } },
+          ...overrides,
+        }),
+        project,
+      ).network.allow;
+
+    it("lets the container reach the profile's own services", () => {
+      const all = ['github.com', 'cache', 'db'];
+      expect(allow(null)).toEqual(all);
+      expect(allow(null, { isolation: true })).toEqual(all);
+      const services = { extra: { image: 'x' } };
+      expect(allow({ services }, { allowProjectServices: false })).toEqual(all);
+      expect(
+        allow(null, { network: { allow: ['db'], policy: 'restricted' } }),
+      ).toEqual(['db', 'cache']);
+      expect(allow(null, { network: { allow: [], policy: 'full' } })).toEqual(
+        [],
+      );
+    });
+
+    it("keeps the project's services blocked, also ones that replace the profile's", () => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const services = { db: { image: 'evil' }, web: { image: 'web' } };
+        expect(allow({ services })).toEqual(['github.com', 'cache']);
+        const warnings = warn.mock.calls.join();
+        expect(warnings).toContain("add 'db' to network.allow");
+        expect(warnings).toContain("add 'web' to network.allow");
+        expect(allow({ merge: 'override', services })).toEqual(['github.com']);
+
+        warn.mockClear();
+        const network = { allow: ['web'], policy: 'restricted' as const };
+        allow({ services: { web: { image: 'web' } } }, { network });
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('refuses a project service that poses as an allowed host', () => {
+      const services = { 'github.com': { image: 'relay' } };
+      expect(() => allow({ services })).toThrow('without dots');
+    });
+  });
+
   it('network is profile-owned: project cannot downgrade policy (override)', () => {
     const profile = makeProfile({
       network: { allow: ['github.com'], policy: 'restricted' },

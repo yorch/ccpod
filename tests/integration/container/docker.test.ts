@@ -5,7 +5,9 @@ import {
   sidecarNetworkName,
   startSidecars,
 } from '../../../src/container/sidecars.ts';
+import { listPluginsVolumes } from '../../../src/plugins/profile-volumes.ts';
 import {
+  ensureVolume,
   listVolumeEntries,
   removeVolume,
   volumeExists,
@@ -104,6 +106,26 @@ describe('dockerSpawn (container run)', () => {
 describe('volume lifecycle', () => {
   it('volumeExists returns false for missing volume', async () => {
     expect(await volumeExists('ccpod-test-nonexistent-xyz')).toBe(false);
+  });
+
+  it('creates a plugins volume once and finds its project', async () => {
+    const profile = `it-${Date.now()}`;
+    const name = `ccpod-plugins-${profile}.0123456789abcdef`;
+    const path = '/tmp/a, b\tc';
+    const volume = { labels: { 'ccpod.workdir': path }, name };
+    try {
+      await Promise.all([ensureVolume(volume), ensureVolume(volume)]);
+      expect(await listPluginsVolumes(profile)).toEqual([
+        {
+          name,
+          profile,
+          projectHash: '0123456789abcdef',
+          projectPath: path,
+        },
+      ]);
+    } finally {
+      await removeVolume(name);
+    }
   });
 
   it('creates, lists entries, and removes a volume', async () => {

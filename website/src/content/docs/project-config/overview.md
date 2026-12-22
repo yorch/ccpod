@@ -16,7 +16,7 @@ A profile is global to your machine. A **project config** lives in a repo and ov
 
 ## What a project can't do
 
-A `.ccpod.yml` ships with the code you are about to run in a sandbox, so it is **untrusted**. The profile owner stays in control:
+A `.ccpod.yml` ships with the code you are about to run in the container, so it is **untrusted**. The profile owner stays in control:
 
 - **`network:`** is profile-owned. A project's `network:` block is ignored with a warning, so a repo cannot weaken a `restricted` profile.
 - **`services:`** are ignored unless the profile sets `allowProjectServices: true`; even then volumes must be named volumes and ports are loopback-only unless `allowProjectHostMounts: true`.

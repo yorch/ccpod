@@ -1,9 +1,9 @@
 ---
-title: Run Claude Code Safely on Untrusted Repos
+title: Run Claude Code on Untrusted Repos
 description: Confine Claude Code to a container with a restricted network, no SSH access, and isolated state when working on code you did not write.
 ---
 
-Pointing an AI agent at a repo you did not write is a trust problem: the repo's files, `CLAUDE.md`, and settings all end up in front of a tool that can run commands. ccpod does not make that risk disappear, but it lets you shrink what a bad repo can reach. This guide builds a dedicated `sandbox` profile for that job.
+Pointing an AI agent at a repo you did not write is a trust problem: the repo's files, `CLAUDE.md`, and settings all end up in front of a tool that can run commands. ccpod does not make that risk disappear, but it lets you shrink what a bad repo can reach. A container shares the host's kernel: for code you believe is hostile, use [a virtual machine](../alternatives/). This guide builds a dedicated `sandbox` profile for that job.
 
 ## 1. Create a separate profile
 
@@ -13,7 +13,7 @@ Keep untrusted work out of your everyday profile so loosening one never loosens 
 ccpod profile create sandbox
 ```
 
-Then edit `~/.ccpod/profiles/sandbox/profile.yml`:
+The wizard already suggests a filtered network and no SSH. Its list of allowed hosts is made for everyday work, so shorten it here: GitHub, GitLab and package registries are also places to send data to. Edit `~/.ccpod/profiles/sandbox/profile.yml`:
 
 ```yaml
 name: sandbox
@@ -32,6 +32,8 @@ auth:
 
 state: ephemeral
 
+isolation: true
+
 ssh:
   agentForward: false
   mountSshDir: false
@@ -39,8 +41,7 @@ ssh:
 network:
   policy: restricted
   filter: hostname
-  allow:
-    - api.anthropic.com
+  allow: []   # what Claude itself needs is always allowed
 ```
 
 `config.path` can point at an empty directory if you do not want your usual settings and skills inside the sandbox, or at a trimmed copy of your config as described in [Move your `~/.claude` config into a profile](../migrate-claude-config/).
@@ -49,20 +50,19 @@ Each section below explains one of these choices.
 
 ## 2. Restrict the network
 
-With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars are not reachable unless their service names are listed in `allow`. If the rules cannot be installed, the container exits instead of running open.
+With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars declared in the profile are reachable, those of a project are not. If the rules cannot be installed, the container exits instead of running open.
 
-Start with only `api.anthropic.com` and add hosts as Claude needs them, for example a package registry:
+Start with an empty list instead of the wizard's, and add hosts as Claude needs them, for example a package registry:
 
 ```yaml
 network:
   policy: restricted
   filter: hostname
   allow:
-    - api.anthropic.com
     - registry.npmjs.org
 ```
 
-When something fails, `ccpod exec -- cat /run/ccpod/egress.log` shows which hosts were refused. See [Network Policy](../../features/network/#filter-by-host-name) for the details and the tools that do not work this way.
+When a session ends, ccpod names the hosts that were refused; during one, `ccpod exec -- cat /run/ccpod/egress.log` shows them. See [Network Policy](../../features/network/#filter-by-host-name) for the details and the tools that do not work this way.
 
 ## 3. Give it no SSH access
 
@@ -71,9 +71,11 @@ Both `agentForward` and `mountSshDir` are off in the profile above, so the conta
 ```yaml
 env:
   - GITHUB_TOKEN
+init:
+  - gh auth setup-git
 ```
 
-See [SSH Forwarding](../../features/ssh/) for why agent forwarding is still the better choice for repos you trust.
+See [Private repositories over HTTPS](../../features/ssh/#private-repositories-over-https).
 
 ## 4. Keep state ephemeral, or isolate it per project
 
@@ -86,13 +88,19 @@ stateIsolation: per-project
 
 See [State Persistence](../../features/state/).
 
+Installed plugins are separate for each project by default. Leave `pluginIsolation` at `per-project`: with `per-profile`, a repo could alter a plugin that Claude later runs in another project, with that project's files and login.
+
 ## 5. Use a dedicated API key
 
-The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all.
+The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all. With `auth.type: oauth` it does: the projects of a profile are kept from each other's MCP servers and logins, but they share the Claude login, and a repo's code can copy it or replace it with one of its own, which your other projects would then use.
 
-## 6. Leave the project opt-ins off
+## 6. Ignore the repo's own config
 
-A repo's `.ccpod.yml` is treated as untrusted. These profile flags default to `false`, so leave them off in the sandbox profile:
+`isolation: true` makes Claude ignore the repo's settings, hooks, skills and `CLAUDE.md`, and ccpod ignore its `.ccpod.yml`. This matters most for headless runs, which apply the repo's settings without asking.
+
+If you remove it because you want the repo's `CLAUDE.md`, the rules below still apply.
+
+A repo's `.ccpod.yml` is treated as untrusted. These profile flags are off by default, so leave them off in the sandbox profile:
 
 | Flag | What it would allow |
 |---|---|
@@ -118,7 +126,7 @@ ccpod run --profile sandbox
 - **The project is mounted read-write** at `/workspace`. Claude, or anything it runs, can modify or delete files in that directory. Work on a fresh clone or a branch.
 - **A git worktree shares its repository.** If the project is a linked worktree, the container can write to the repository it belongs to, including hooks that git on your host would run in your other checkouts. Use a separate clone, or set `git.worktree: false`. In any checkout, look at `.git/hooks` and `.git/config` before running git on the host after an untrusted session.
 - **Commits need a name.** Your global git `user.name` and `user.email` are visible in the container unless the profile sets `git.identity: false`.
-- **Project Claude settings apply once you trust the folder.** Claude Code asks "Trust this folder?" the first time in each project; after a yes, the repo's `.claude/settings.json` (hooks, `env`, permissions) applies inside the container. **Headless runs never ask**: `ccpod run "prompt"` applies the project's settings and hooks at once, because that is how `claude -p` works. Those settings can set `ANTHROPIC_BASE_URL` and so send your API key or token to another server. Set `isolation: true` in the profile to make Claude ignore the repo's settings, skills and `CLAUDE.md` in both modes.
+- **Without `isolation: true`, project Claude settings apply once you trust the folder.** Claude Code asks "Trust this folder?" the first time in each project; after a yes, the repo's `.claude/settings.json` (hooks, `env`, permissions) applies inside the container. **Headless runs never ask**: `ccpod run "prompt"` applies the project's settings and hooks at once, because that is how `claude -p` works. Those settings can set `ANTHROPIC_BASE_URL` and so send your API key or token to another server.
 - **Restricted mode is defense in depth, not a sandbox.** It limits where traffic can go, not what runs inside the container.
 
 For a full list of what ccpod enforces, see [Internals](../../reference/internals/).

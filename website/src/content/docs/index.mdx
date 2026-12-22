@@ -1,6 +1,6 @@
 ---
 title: ccpod
-description: Run Claude Code in Docker with portable, versioned profiles. Share, reproduce, and pin your Claude environment across machines and teams.
+description: Run Claude Code in Docker with one reusable setup for all your repos. Sync your CLAUDE.md, settings, skills and hooks from git, and add local services.
 template: splash
 head:
   # Starlight renders "<title> | <site>" which gave "ccpod | ccpod"; override with a descriptive title.
@@ -17,9 +17,9 @@ head:
   - tag: meta
     attrs:
       name: twitter:description
-      content: Run Claude Code in Docker with portable, versioned profiles. Share, reproduce, and pin your Claude environment across machines and teams.
+      content: Run Claude Code in Docker with one reusable setup for all your repos. Sync your CLAUDE.md, settings, skills and hooks from git, and add local services.
 hero:
-  tagline: Run Claude Code in Docker. Portable, composable profiles for your Claude environment.
+  tagline: One Claude Code setup for all your repos, synced from git, running in plain Docker.
   image:
     file: ../../assets/logo.svg
     alt: ccpod logo
@@ -42,27 +42,47 @@ import Asciinema from '../../components/Asciinema.astro';
 
 **ccpod is an open-source (MIT) command-line tool that runs [Claude Code](https://docs.claude.com/en/docs/claude-code) inside a Docker container, with the whole Claude environment described by a portable profile.** It runs on macOS and Linux (x86_64 and arm64) with Docker, OrbStack, Colima, or Podman.
 
-Your Claude environment — settings, plugins, skills, `CLAUDE.md`, MCP servers — is usually pinned to one machine. ccpod wraps it in a *profile*: a versioned, portable config that travels with you, your team, or your open-source project. Every `ccpod run` drops you into a clean, reproducible Claude session inside a container.
+Your Claude setup (settings, skills, hooks, `CLAUDE.md`, plugins) usually lives on one machine. ccpod puts it in a *profile*, which you can keep in git and use with every repo. Each session gets a fresh container with that setup, the project you are in, and the databases or queues you declared.
 
 ## Who is ccpod for?
 
-- **Developers on more than one machine** who want one source of truth for their Claude setup.
-- **Teams** that want a shared `CLAUDE.md`, settings, and plugin set, synced daily from a git repo.
-- **Open-source maintainers** who want to ship a known-good Claude environment to contributors.
-- **Anyone working with untrusted code or sensitive data** who wants Claude confined to a container, optionally with an outbound network allow-list.
+- **Developers with many repos or more than one machine** who want one Claude setup for all of them.
+- **Teams** that want a shared `CLAUDE.md`, settings, skills and hooks, synced from a git repo.
+- **Projects that need local services**, such as Postgres or Redis, next to Claude.
+- **Anyone who wants Claude's commands off the host**, with only the project mounted.
+
+For code you believe is hostile, or an agent that must build and run containers, use a virtual machine instead. [ccpod and the alternatives](./guides/alternatives/) says which tool fits when.
 
 ## Features
 
 <HeroFeatures />
 
-## Secure by default
+## What the container protects
 
-Running an AI agent against a repo you did not write is a trust problem, so ccpod treats a project's `.ccpod.yml` as untrusted:
+A container separates Claude from your files and processes. It is not a virtual machine: on Linux it shares the host's kernel, and on macOS it shares the kernel of your Docker VM with your other containers.
 
-- **Restricted network mode.** Set `network.policy: restricted` and the container can only reach the hosts you allow-list. If the firewall rules cannot be installed, the container refuses to start rather than run open. See [Network Policy](./features/network/).
-- **Project config cannot escalate.** A cloned repo cannot start sidecar containers or run init commands unless your profile opts in, and it can never widen the network allow-list or override your Anthropic credentials and proxy settings.
-- **Secrets stay out of process lists.** Credentials reach the container through the environment rather than command-line arguments, so they do not show up in `ps`.
-- **No shared refresh-token race.** With `auth.type: proxy`, a local proxy holds the only OAuth session, so several containers can run at once without invalidating each other's login. See the [auth proxy design](./reference/auth-proxy-design/).
+**Always on**
+
+- Claude sees the project directory (for a git worktree, also its repository) and what the profile mounts or forwards, not the rest of your home directory.
+- A repo's `.ccpod.yml` cannot change the network policy or the Anthropic credentials and endpoint. Starting sidecars, running init commands and passing other than a few harmless `claude` flags need your profile's permission.
+
+**On in new profiles made with `ccpod init`**
+
+- Outbound HTTP and HTTPS go only to [an allow-list of host names](./features/network/#filter-by-host-name); other traffic is blocked. `init` commands and plugin installs run before the filter starts.
+- Your SSH agent is not forwarded.
+
+Older profiles, and ones you write by hand without these settings, have an open network and forward the SSH agent.
+
+**Opt-in**
+
+- `isolation: true` makes Claude ignore the repo's own settings, hooks and `CLAUDE.md`. Without it, the repo's `.claude/settings.json` applies once you trust the folder, and **at once in headless runs**.
+
+**Not protected**
+
+- The project is mounted read-write. Claude can change or delete anything in it, including git hooks and build scripts that you later run on the host.
+- Code in the container can read what Claude can read: the project, the variables you forward, and the API key, token or Claude login (`auth.type: proxy` keeps a login outside). It can send that to any host the network allows.
+
+[Run on untrusted repos](./guides/untrusted-repos/) has a stricter profile and more limits.
 
 ## A sample session
 
@@ -70,7 +90,7 @@ Running an AI agent against a repo you did not write is a trust problem, so ccpo
 
 <Asciinema src="/casts/ccpod-demo.cast" poster="npt:0:02" />
 
-## Why ccpod vs. plain Claude Code?
+## ccpod and plain Claude Code
 
 <Comparison />
 
@@ -87,7 +107,7 @@ ccpod init
 ccpod run
 ```
 
-Want to share an environment with your team? Point a profile at a git repo and everyone gets the same `CLAUDE.md`, settings, and plugin set — synced daily.
+To share a setup with your team, point a profile at a git repo. Everyone gets the same `CLAUDE.md`, settings, skills and hooks, synced daily.
 
 ```yaml
 # ~/.ccpod/profiles/team/profile.yml
@@ -106,7 +126,8 @@ ccpod is released on GitHub: see the [latest release and changelog](https://gith
 - [**Project config**](./project-config/overview/) — overlay a profile per repo.
 - [**CLI reference**](./reference/cli/) — every command and flag.
 - [**Architecture**](./reference/architecture/) — how the pipeline works.
-- [**Run on untrusted repos**](./guides/untrusted-repos/) — a locked-down sandbox profile.
+- [**Run on untrusted repos**](./guides/untrusted-repos/) — a stricter profile.
+- [**ccpod and the alternatives**](./guides/alternatives/) — when another tool fits better.
 - [**Migrate your `~/.claude`**](./guides/migrate-claude-config/) — turn an existing setup into a profile.
 - [**Network policy**](./features/network/) — lock down outbound traffic.
 - [**Shared team profile**](./profiles/team/) — one config for the whole team.

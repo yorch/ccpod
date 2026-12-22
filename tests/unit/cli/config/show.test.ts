@@ -81,6 +81,7 @@ describe('ccpod config show', () => {
           'isolation',
           'network',
           'permissions',
+          'pluginIsolation',
           'plugins',
           'ports',
           'profile',

@@ -154,6 +154,7 @@ export function explainConfig(
     isolation: 'profile',
     network: 'profile (project values ignored)',
     permissions: 'profile',
+    pluginIsolation: 'profile',
     plugins: 'profile',
     ports:
       projectApplied && project?.ports?.list?.length

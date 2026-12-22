@@ -1,30 +1,46 @@
 ---
 const rows = [
   [
-    'Portable config across machines',
-    'Per-machine ~/.claude only',
-    'Built into profile',
-  ],
-  ['Versioned via git', 'Manual sync', 'config: source: git'],
-  [
-    'Reproducible base image',
-    'Drift between teammates',
-    'Version-tagged image (e.g. :1.2.3)',
-  ],
-  ['Network policy', 'Trusts host network', 'full or restricted allow-list'],
-  [
-    'Untrusted repo config',
-    'Runs directly on your host',
-    'Project config treated as untrusted; risky keys need profile opt-in or are blocked',
+    'Your setup on another machine',
+    'Copy or sync ~/.claude yourself',
+    'A profile, with its config from a directory or a git repo',
   ],
   [
-    'Sidecar services (DBs, queues)',
-    'docker compose alongside',
-    'Declared in profile.yml',
+    'One setup for a team',
+    'Commit .claude/ to each repo, or use managed settings',
+    'One git repo, pulled daily, used in every project',
   ],
-  ['MCP port forwarding', 'Manual port flags', 'Auto-detected from .mcp.json'],
-  ['Plugin install', 'Per-machine', 'Volume per profile, delta-installed'],
-  ['Auth handling', 'Files in ~/.claude', 'Profile-scoped credentials dir'],
+  [
+    'Tools and system packages',
+    'Those on your machine',
+    'Those in the image. Pin a version tag to fix them; Claude Code still updates itself',
+  ],
+  [
+    'Files Claude can reach',
+    'Yours, limited by permissions and the optional Bash sandbox',
+    'The project, and what the profile mounts',
+  ],
+  [
+    'Network',
+    "Your machine's; the optional Bash sandbox can limit shell commands",
+    'Allow-list in profiles made by ccpod init; open in others unless set',
+  ],
+  [
+    'Settings that come with a repo',
+    'Apply after you trust the folder, or at once with claude -p',
+    'The same for .claude/, unless isolation is on. Risky .ccpod.yml keys are blocked or need your opt-in',
+  ],
+  [
+    'Databases and queues',
+    'Started separately, for example with Docker Compose',
+    'Declared in the profile, started with the session',
+  ],
+  [
+    'Plugins',
+    'Installed per user or per project',
+    'Listed in the profile, installed per project',
+  ],
+  ['Login', 'macOS Keychain or ~/.claude', 'One per profile'],
 ];
 ---
 <div class="comparison">

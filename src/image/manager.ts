@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { OFFICIAL_IMAGE } from '../constants.ts';
 import { dockerExec, dockerSpawn } from '../runtime/docker.ts';
 
 type DockerExecFn = typeof dockerExec;
@@ -29,21 +30,52 @@ export async function ensureImage(
   await pullImage(image, deps);
 }
 
-const NETWORK_FILTERS_FORMAT =
-  '{{index .Config.Labels "ccpod.network-filters"}}';
+function inspectLabel(
+  image: string,
+  label: string,
+  deps: Pick<ImageDeps, 'dockerExec'>,
+) {
+  return deps.dockerExec([
+    'image',
+    'inspect',
+    '--format',
+    `{{index .Config.Labels "${label}"}}`,
+    image,
+  ]);
+}
+
+/**
+ * Whether the entrypoint keeps the saved logins where only root can reach them.
+ * Warns if not: they are then mounted where older entrypoints look for them.
+ */
+export async function supportsPrivateCredentials(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+): Promise<boolean> {
+  const { stdout } = await inspectLabel(image, 'ccpod.credentials', deps);
+  if (stdout.trim().split(',').includes('private')) {
+    return true;
+  }
+  console.error(
+    `Warning: image '${image}' has an entrypoint from before ccpod 0.11: code in the container can read and change what other projects saved with this profile (MCP servers and logins). ${
+      image === OFFICIAL_IMAGE
+        ? "Update it with 'ccpod image pull'."
+        : "Update it with 'ccpod run --rebuild'. If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes)."
+    }`,
+  );
+  return false;
+}
 
 /** The label came with 0.9; a cached image is otherwise never replaced. */
 export async function warnOutdatedImage(
   image: string,
   deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
 ): Promise<void> {
-  const { exitCode, stdout } = await deps.dockerExec([
-    'image',
-    'inspect',
-    '--format',
-    NETWORK_FILTERS_FORMAT,
+  const { exitCode, stdout } = await inspectLabel(
     image,
-  ]);
+    'ccpod.network-filters',
+    deps,
+  );
   if (exitCode === 0 && !stdout.includes('address')) {
     console.error(
       `Warning: the local copy of ${image} is older than this ccpod, and lacks some of its fixes. Update it with 'ccpod image pull'.`,
@@ -67,25 +99,49 @@ export async function updateImage(
   }
 }
 
-/** An older image would silently filter by address instead. */
+/**
+ * An older image would silently filter by address instead. The official one is
+ * brought up to date: a first run must not fail on a copy cached long ago.
+ */
+export async function ensureHostnameFilterSupport(
+  image: string,
+  deps: ImageDeps = defaultDeps,
+): Promise<void> {
+  if (
+    image === OFFICIAL_IMAGE &&
+    !(await networkFilters(image, deps)).includes('hostname')
+  ) {
+    console.log('The local image is too old for network.filter: hostname.');
+    await updateImage(image, deps);
+  }
+  await assertHostnameFilterSupport(image, deps);
+}
+
+async function networkFilters(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'>,
+): Promise<string[]> {
+  const { exitCode, stderr, stdout } = await inspectLabel(
+    image,
+    'ccpod.network-filters',
+    deps,
+  );
+  if (exitCode !== 0) {
+    throw new Error(`Could not inspect image '${image}': ${stderr}`);
+  }
+  return stdout.trim().split(',');
+}
+
 export async function assertHostnameFilterSupport(
   image: string,
   deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
 ): Promise<void> {
-  const { exitCode, stderr, stdout } = await deps.dockerExec([
-    'image',
-    'inspect',
-    '--format',
-    NETWORK_FILTERS_FORMAT,
-    image,
-  ]);
-  if (exitCode !== 0) {
-    throw new Error(`Could not inspect image '${image}': ${stderr}`);
-  }
-  if (!stdout.trim().split(',').includes('hostname')) {
+  if (!(await networkFilters(image, deps)).includes('hostname')) {
     throw new Error(
-      `Image '${image}' does not support network.filter: hostname. Update it with 'ccpod run --rebuild'. ` +
-        "If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes).",
+      `Image '${image}' does not support network.filter: hostname, which the profile asks for. Do one of these:\n` +
+        "  - update it: 'ccpod run --rebuild'. If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes)\n" +
+        `  - if it is an image of your own, build it from ${OFFICIAL_IMAGE}\n` +
+        '  - set network.filter: address (weaker) or network.policy: full (no restriction) in the profile.yml',
     );
   }
 }

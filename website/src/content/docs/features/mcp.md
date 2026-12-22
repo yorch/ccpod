@@ -7,7 +7,7 @@ Claude Code uses the [Model Context Protocol](https://modelcontextprotocol.io) t
 
 ## How it works
 
-If the project root contains a `.mcp.json` and the profile has `ports.autoDetectMcp: true` (default), ccpod parses the file at startup, takes every HTTP/SSE entry whose URL is on `localhost`, and publishes its port on the host's `127.0.0.1`. Servers on other hosts need no published port.
+If the project root contains a `.mcp.json` and the profile has `ports.autoDetectMcp: true` (default), ccpod parses the file at startup, takes every HTTP/SSE entry whose URL is on `localhost`, and publishes its port on the host's `127.0.0.1`. Servers on other hosts need no published port, but under a [restricted network](../network/) their host must be in `network.allow`.
 
 ```json
 // .mcp.json
@@ -48,6 +48,10 @@ ports:
 
 - `npx`-based MCPs (`@modelcontextprotocol/server-*`, etc.) **just work** because the base image bundles Node.js.
 - Other runtimes (Python, Go, custom binaries) require a custom image. Set `image.use: build` in the profile and add the runtime to your `Dockerfile`.
+
+## Servers for every project
+
+`claude mcp add` inside a session, also with `-s user`, adds a server to the current project only. To give all projects of a profile a server, put it in the profile: see [Logins and MCP servers](../state/#logins-and-mcp-servers).
 
 ## Inspecting the result
 
