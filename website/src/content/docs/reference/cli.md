@@ -5,11 +5,11 @@ description: "Every ccpod command and flag: run, shell, exec, doctor, init, upda
 
 `ccpod` is a single binary. All commands accept `--help`.
 
-Profile selection is uniform: commands that act on a profile take `--profile <name>` (default: the project's `.ccpod.yml` `profile:`, else `default`), except the `ccpod profile …` management commands, which take the profile name as an argument. Passing a stray positional to a command that does not accept one (for example `ccpod shell foo` or `ccpod exec ls`) is an error rather than being silently ignored. When a newer release exists, the update notice is printed to stderr (and only on a TTY), so piped stdout such as `ccpod config show --json | jq` stays clean. Confirmation prompts can be skipped with `--force` or `--yes` (`-y`) wherever they exist.
+Profile selection is uniform: commands that act on a profile take `--profile <name>` (default: the project's `.ccpod.yml` `profile:`, else `default`), except the `ccpod profile …` management commands, which take the profile name as an argument. An unknown flag is an error, with a suggestion when it looks like a typo. Passing a stray positional to a command that does not accept one (for example `ccpod shell foo` or `ccpod exec ls`) is an error rather than being silently ignored. When a newer release exists, the update notice is printed to stderr (and only on a TTY), so piped stdout such as `ccpod config show --json | jq` stays clean. Confirmation prompts can be skipped with `--force` or `--yes` (`-y`) wherever they exist.
 
 ## `ccpod run`
 
-Start an interactive Claude session in the current directory (mounted at `/workspace`), or run a single headless prompt.
+Start an interactive Claude session, or run a single headless prompt. The project is mounted at `/workspace`: the nearest parent directory with a `.ccpod.yml` (never your home directory), otherwise the current directory. Claude starts in the subdirectory you ran ccpod from. `shell`, `exec`, `down`, `logs`, `state clear` and `config show` find the project the same way.
 
 ```sh
 ccpod run                              # interactive session, default profile
@@ -17,7 +17,7 @@ ccpod run "fix all lint errors"        # headless: inline prompt text
 ccpod run --file prompt.txt            # headless: prompt read from a file
 ccpod run --profile team               # use a specific profile
 ccpod run --env KEY=VALUE              # set/override an env var (repeatable)
-ccpod run --rebuild                    # force image rebuild or repull
+ccpod run --rebuild                    # rebuild without cache from a fresh base image, or repull
 ccpod run --no-state                   # force ephemeral state for this run
 ccpod run --resume <session-id>        # resume a previous Claude session
 ccpod run -- --dangerously-skip-permissions   # pass flags directly to claude
@@ -25,13 +25,13 @@ ccpod run -- --dangerously-skip-permissions   # pass flags directly to claude
 
 ### Headless mode
 
-An inline prompt or `--file` starts a non-interactive run: ccpod reads the prompt (for `--file`, from the host, relative to the project directory — absolute paths and `..` are rejected, symlinks are resolved and must stay inside the project, and the target must be a regular file; max 100,000 bytes) and runs `claude -p "<prompt>"`, streaming Claude's output to stdout. Flags after `--` are forwarded too, so `ccpod run --file task.md -- --output-format json` works for CI. If no `default` profile exists and the run is non-interactive (no TTY, or a headless prompt), ccpod errors with a pointer to `ccpod init` instead of launching the setup wizard. Headless runs need working auth up front (an API key, a saved OAuth login, or host OAuth credentials for `auth.type: proxy`) because there is no prompt to recover from a missing one. `--file` and an inline prompt are mutually exclusive.
+An inline prompt or `--file` starts a non-interactive run: ccpod reads the prompt (for `--file`, from the host, relative to the project directory — absolute paths and `..` are rejected, symlinks are resolved and must stay inside the project, and the target must be a regular file; max 100,000 bytes) and runs `claude -p -- "<prompt>"`, streaming Claude's output to stdout. ccpod's own messages go to stderr, and piped stdin reaches Claude (`git diff | ccpod run "review this"`). Quote a prompt of several words; `ccpod run fix the tests` is an error. Flags after `--` are forwarded too, so `ccpod run --file task.md -- --output-format json` works for CI. If no `default` profile exists and the run is non-interactive (no TTY, or a headless prompt), ccpod errors with a pointer to `ccpod init` instead of launching the setup wizard. Headless runs need working auth up front (an API key, a saved OAuth login, or host OAuth credentials for `auth.type: proxy`) because there is no prompt to recover from a missing one. `--file` and an inline prompt are mutually exclusive.
 
-Everything after `--` is forwarded verbatim to the `claude` command inside the container and appended after any `claudeArgs` declared in the profile or project config. The prompt is only ever taken from arguments *before* `--`. Because ccpod cannot tell a flag's value from a prompt after `--`, an inline prompt cannot be combined with bare values after it (`ccpod run "fix it" -- --model opus` is rejected); use `--file` for the prompt in that case.
+Everything after `--` is forwarded verbatim to the `claude` command inside the container and appended after any `claudeArgs` declared in the profile or project config. The prompt is only ever taken from arguments *before* `--`, so both can be used together: `ccpod run "fix it" -- --model opus`. An interactive run needs a terminal; passing Claude's own `-p` after `--` counts as headless.
 
 ### Reattaching
 
-Running `ccpod run` again for a project whose container is still running reattaches to it. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
+Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
 
 ### Resuming sessions
 
@@ -41,7 +41,7 @@ When an interactive session ends, ccpod prints:
 To resume a session: ccpod run --resume <session-id>
 ```
 
-Copy the session ID from Claude's exit output and pass it to `--resume`. Session files are only preserved when the profile uses `state: persistent` — resuming after an ephemeral run will not find the prior session.
+Copy the session ID from Claude's exit output and pass it to `--resume`. Session files are only preserved when the profile uses `state: persistent`, so the hint is only printed then.
 
 ## `ccpod shell`
 
@@ -127,7 +127,7 @@ Opens `profile.yml` in `$VISUAL` / `$EDITOR` (default `vi`) on a private copy. T
 
 ### `ccpod profile delete <name>`
 
-Removes `~/.ccpod/profiles/<name>/`, `~/.ccpod/credentials/<name>/`, `~/.ccpod/state/<name>/` and the `ccpod-plugins-<name>` volume. Refuses while the profile has running containers (`ccpod down --profile <name>` first). Prompts for confirmation unless `--force` / `--yes` is given.
+Removes `~/.ccpod/profiles/<name>/`, `~/.ccpod/credentials/<name>/`, `~/.ccpod/state/<name>/` and the `ccpod-plugins-<name>` volume. Refuses while the profile has running or paused containers (`ccpod down --profile <name>` first). Prompts for confirmation unless `--force` / `--yes` is given.
 
 ### `ccpod profile install <source>`
 
@@ -235,14 +235,16 @@ Stops and removes the containers for the current project (matched by the `ccpod.
 Garbage-collects ccpod leftovers:
 
 - stopped ccpod containers;
-- orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given — networks are per project);
+- orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
 - unreferenced `ccpod-plugins-<profile>` volumes (profile gone from disk, or `--profile` given);
 - per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept.
 
 **Flags:**
-- `--dry-run` — show what would be removed
+- `--dry-run` — show what would be removed, including volumes held only by containers that would go too
 - `--force` / `--yes` — skip confirmation prompts for volumes and state dirs
 - `--profile <name>` — restrict to one profile
+
+Exits non-zero if something could not be removed.
 
 ### `ccpod state clear`
 

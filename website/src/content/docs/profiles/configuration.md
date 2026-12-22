@@ -41,7 +41,7 @@ network:
 
 ports:
   list:
-    - "3000:3000"               # host:container
+    - "3000:3000"               # host:container, on all host interfaces
   autoDetectMcp: true           # expose HTTP/SSE MCP ports from .mcp.json
 
 plugins:
@@ -61,6 +61,8 @@ services:
 
 ## Field reference
 
+Unknown keys are reported with a warning, and a suggestion when they look like a typo.
+
 ### `name` *(required)*
 
 `/^[a-zA-Z0-9_-]{1,64}$/`. Used as a directory name and Docker label. Validated at parse time.
@@ -70,7 +72,7 @@ services:
 | Field | Type | Notes |
 |---|---|---|
 | `source` | `local` \| `git` | Where to read the Claude config tree. |
-| `path` | string | Required when `source: local`. Tilde-expanded. |
+| `path` | string | `source: local` only. Tilde-expanded; relative paths are resolved against the profile directory. Defaults to `config/` in the profile directory. A configured path that does not exist is an error. |
 | `repo` | string | Required when `source: git`. Accepts `https://`, `http://`, `ssh://`, `git://`, or scp-style `user@host:path` URLs; values starting with `-` are rejected. Cached checkouts are verified as clean, owned Git repositories with the configured origin before reuse or reset. Unsafe destinations fail closed; a failed remote fetch may use a previously verified cached copy. |
 | `sync` | `always` \| `daily` \| `pin` | When to refresh the clone. `pin` never re-pulls. |
 | `ref` | string | Branch, tag, or commit to check out. Defaults to remote HEAD. |
@@ -98,11 +100,11 @@ For `proxy`, ccpod starts a local HTTP proxy that shares the host's OAuth sessio
 
 ### `state`
 
-`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, projects, and todos survive across runs. Override per run with `--no-state`.
+`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, todos, plans and file history survive across runs. Override per run with `--no-state`.
 
 ### `stateIsolation`
 
-`per-profile` (default) shares state across all projects using the same profile. `per-project` isolates state per project — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
+`per-profile` (the default when the field is absent) shares state across all projects using the same profile. `per-project`, which `ccpod init` writes into new profiles, isolates state per project — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
 
 ### `plugins`
 
@@ -134,8 +136,8 @@ See [Network Policy](../../features/network/).
 
 | Field | Notes |
 |---|---|
-| `list` | Manual `host:container` mappings. |
-| `autoDetectMcp` | Default `true`. If `.mcp.json` exists at `$PWD`, HTTP/SSE MCP ports are exposed automatically. |
+| `list` | Manual `host:container` mappings, published on all host interfaces. |
+| `autoDetectMcp` | Default `true`. If the project has a `.mcp.json`, the ports of HTTP/SSE servers on `localhost` are published on `127.0.0.1`. |
 
 ### `env`
 
@@ -212,7 +214,7 @@ Default `false`. When `true`, the profile ignores **all** project-level config f
 
 - `.ccpod.yml` settings (network, claudeArgs, services, env, ports, merge strategy)
 - Project `CLAUDE.md`
-- Project `.claude/settings.json` and other `.claude/` assets
+- Project `.claude/` (settings, hooks, skills): Claude Code is started with `--setting-sources user`
 - Project `.mcp.json` (MCP port auto-detection)
 
 The profile config is used as-is. Useful for security-sensitive profiles where you want a guaranteed, unmodifiable environment regardless of the repo being run.
@@ -225,13 +227,13 @@ isolation: true
 
 ### `permissions`
 
-Default: none (no preset injected). Sets a Claude Code `permissions.allow` preset as the lowest-priority layer — your profile and project `settings.json` always override it.
+Default: none (no preset injected). Sets a Claude Code `permissions.allow` preset as the lowest-priority layer — your profile's `settings.json` always overrides it, and so do the project's settings once Claude Code trusts the folder.
 
 | Preset | Effect |
 |--------|--------|
 | `conservative` | Auto-allow `Edit` and `Write` — file edits skip prompts, `Bash` still prompts |
 | `moderate` | Auto-allow `Bash`, `Edit`, `Write` — no prompts for typical dev work |
-| `permissive` | Sets `defaultMode: bypassPermissions` — skips all prompts (Docker is the trust boundary) |
+| `permissive` | Sets `defaultMode: bypassPermissions` — skips all prompts, including Claude's confirmation of the mode itself (Docker is the trust boundary) |
 
 ```yaml
 permissions: moderate
@@ -239,7 +241,7 @@ permissions: moderate
 
 `Read`, `Glob`, and `Grep` require no permission in Claude Code and are always free — no need to list them. `permissive` uses Claude Code's `bypassPermissions` mode rather than listing individual tools, so it covers all current and future tools automatically.
 
-The preset is injected as the lowest-priority layer. If your profile or project `settings.json` already sets `permissions.allow`, those entries are unioned with the preset (deduplicated). Explicit entries always survive.
+The preset is injected as the lowest-priority layer. If your profile's `settings.json` already sets `permissions.allow`, those entries are unioned with the preset (deduplicated). Explicit entries always survive.
 
 :::note
 Without a preset, Claude Code uses its own defaults — which means permission prompts for most tool calls. Set `moderate` to eliminate prompt fatigue during typical development sessions inside a container.

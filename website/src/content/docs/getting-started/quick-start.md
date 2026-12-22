@@ -3,7 +3,7 @@ title: Quick Start — Run Claude Code in Docker
 description: Set up ccpod and run your first Claude Code session in a Docker container in under five minutes. Init wizard, profile creation, and headless mode.
 ---
 
-This guide gets you from a fresh install to an interactive Claude session in your project.
+This guide gets you from a fresh install to an interactive Claude session in your project. You need a running container runtime: Docker, OrbStack, Colima or Podman.
 
 ## 1. Run the wizard
 
@@ -32,7 +32,7 @@ cd path/to/your/project
 ccpod run
 ```
 
-The current directory is mounted at `/workspace` inside the container. Claude starts there. Exit the session and the container shuts down (state is wiped unless your profile sets `state: persistent`).
+The project is mounted at `/workspace` inside the container: the directory that holds `.ccpod.yml` if there is one, otherwise the current directory. Claude starts there. Exit the session and the container shuts down. Conversation history is wiped unless your profile sets `state: persistent`.
 
 > **Tip:** If you skip `ccpod init`, running `ccpod run` from any directory launches the wizard when no `default` profile exists and you are at an interactive terminal (non-interactive and headless runs error out and point you at `ccpod init`).
 
@@ -53,10 +53,12 @@ ccpod walks up from `$PWD` to find this file, so any subdirectory of the repo wo
 
 ## 4. Headless mode
 
-Pass a prompt file. ccpod reads it from the project and exits with the container's status code:
+Pass a quoted prompt or a prompt file. Only Claude's answer goes to stdout, piped input reaches Claude, and ccpod exits with Claude's status code:
 
 ```sh
+ccpod run "summarize the README"
 ccpod run --file prompt.txt
+git diff | ccpod run "review this diff"
 ```
 
 Useful in CI for "review this diff" or "summarize these docs" automations.

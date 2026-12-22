@@ -60,7 +60,7 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 5. Write merged config
 
-`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. Symlinks inside the project `.claude/` are skipped, `CLAUDE.md` and `.claude/settings.json` are read only when they resolve to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
+`src/config/writer.ts` writes the merged Claude config tree to a deterministic, content-addressed dir under a private per-user parent: `${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/`. Same content → same path → skip rewrite (and the dir's mtime is refreshed; dirs unused for 14 days are swept). The tree is assembled in a `mkdtemp` dir and atomically renamed into place. Mode `0o700` for dirs, `0o600` for files. The project's `.claude/` is not part of it. The project `CLAUDE.md` is read only when it resolves to a regular file inside the project, and `post-init.sh` is generated only from trust-gated `init` commands.
 
 ### 6. Build container spec
 
@@ -68,14 +68,14 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 7. Sidecars
 
-`src/container/sidecars.ts` ensures the shared network exists (`ccpod-net-<projectHash>`) and starts every declared service. All sidecars get `ccpod.project` and `ccpod.profile` labels for discovery.
+`src/container/sidecars.ts` ensures the shared network exists (`ccpod-net-<profile>-<projectHash>`) and starts every declared service. All sidecars get `ccpod.project` and `ccpod.profile` labels for discovery.
 
 ### 8. Run
 
 `src/container/runner.ts` creates / reattaches / starts the container via the `docker` CLI (`Bun.spawn`).
 
 - TTY mode → interactive, attach raw stdin/stdout/stderr.
-- Headless mode (`--file`) → pipe stdout/stderr, exit with container's status.
+- Headless mode (a prompt or `--file`) → stream stdout/stderr, pass piped stdin through, exit with the container's status.
 
 ## Inside the container
 
@@ -85,11 +85,11 @@ The base image (`ghcr.io/yorch/ccpod`) ships an entrypoint that assembles `~/.cl
 /ccpod/config       → copied into ~/.claude (settings, CLAUDE.md, skills, hooks)
 /ccpod/credentials  → copied (overlays config defaults if same filename)
 /ccpod/plugins      → symlinked as ~/.claude/plugins
-/ccpod/state        → symlinked items (projects/, todos/, statsig/)
+/ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/)
                       only when state: persistent
 ```
 
-Then it delta-installs any plugins listed in `CCPOD_PLUGINS_TO_INSTALL` (the full declared `plugins:` list from the profile — entrypoint skips dirs that already exist) and `exec`s the Claude binary.
+Then it delta-installs any plugins listed in `CCPOD_PLUGINS_TO_INSTALL` (the full declared `plugins:` list from the profile — the entrypoint skips those recorded in `installed_plugins.json` and prints the ones that fail) and `exec`s the Claude binary.
 
 If `CCPOD_NETWORK_POLICY=restricted`, the entrypoint applies iptables OUTPUT rules (ACCEPT loopback/established, DNS to the `/etc/resolv.conf` nameservers only, the auth proxy port, and resolved allowed hosts, DROP all else) before launching Claude. The container must have `--cap-add NET_ADMIN` for this — ccpod adds it automatically when `network.policy: restricted`, together with `--security-opt no-new-privileges`.
 

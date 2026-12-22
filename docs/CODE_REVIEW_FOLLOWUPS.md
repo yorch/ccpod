@@ -1,199 +1,68 @@
 # Code Review Follow-ups
 
-Open items from the project's code reviews, queued for follow-up PRs. Each item
-lists `area`, `file:line` references, a short description, and a concrete
-suggested fix, grouped by category.
+Open items from the project's code reviews. Resolved items are removed; their
+record is git history and the "Security invariants" section of `AGENTS.md`.
+Last refreshed by the 2026-12 review, which also ran ccpod end to end against
+real Docker.
 
-Resolved items have been pruned from this doc — their record lives in git
-history and, for the security trust boundary, in the "Security invariants"
-section of `AGENTS.md`. Identifiers `R#` are from the 2026-07 multi-agent
-review; `M#` / `Must-fix #` / `SHOULD-FIX` are from the earlier comprehensive
-review. Numbering is left stable (with gaps) so cross-references stay valid.
+## Needs a design decision
 
-## Next up
+- **Git worktrees and submodules do not work in the container.** `.git` is a
+  file pointing at a directory outside the project, which is not mounted. The
+  pointer is written by the repo, so mounting its target needs the user's
+  consent (a hostile `.git` file could name any host path).
+- **No git identity.** Commits made in the container fail until the profile
+  sets `user.name`/`user.email` through `init`. Forwarding only those two
+  values from the host would be a safe default.
+- **`network: restricted` filters addresses, not names.** Allowing a host behind
+  a CDN allows its neighbours, and DNS queries remain a way out. A filtering
+  HTTP proxy with a hostname allow-list would close both.
+- **Existing profiles still share state between projects.** Only new ones get
+  `stateIsolation: per-project`. Changing the schema default would hide the
+  history of existing users; it needs a migration.
+- **One session per project and profile.** A second `ccpod run` attaches to the
+  first. Parallel sessions need their own container names and credentials.
+- **`CLAUDE_CODE_OAUTH_TOKEN`** (from `claude setup-token`) is not an auth type.
+  It is long-lived and needs no refresh, so it would suit headless runs better
+  than copying the OAuth login.
 
-Highest-leverage open items, in suggested order:
+## Behaviour
 
-1. **Container/runtime correctness** — R16 (image build-context).
-2. **Config/CLI & auth correctness** — R21, R23, R27.
-3. **DRY / maintainability, performance, and test-coverage** backlogs (below).
+- `claude` reads the project `CLAUDE.md` twice: merged into the user-level file
+  by ccpod, and natively from `/workspace`.
+- `history.jsonl` (prompt history) is not kept with the rest of the state.
+- Two concurrent `ccpod exec` without a running container share the first one's
+  `-shell` container, which ends with the first command.
+- A Ctrl-C during a headless run reaches Claude as SIGTERM, not SIGINT.
+- A project path containing `:` cannot be bind-mounted.
+- A failed first sidecar start leaves the network behind until `ccpod prune`.
+- SSH agent forwarding: `known_hosts` is not provided, a root host needs a
+  readable socket, and the macOS socket path is unverified on real hardware.
+- `services` deep merge replaces a service of the same name as a whole
+  (documented, but surprising when adding one env var).
+- `DOCKER_SOCKET_PATH` is outranked by an installed OrbStack.
+- `ccpod plugins update` does nothing without `--reset`.
+- `ccpod down --all` asks for no confirmation.
+- The quick wizard enables SSH agent forwarding without saying so.
+- `profile install` and `image init` downloads have no timeout.
 
-> **Addressed:** the trust-boundary trio (**R1–R3**) and dead-`claudeArgs`
-> (**R4**); the container-lifecycle cluster **Must-fix #3 / #7 / #8**, **R6**,
-> **R15**, **R19**, **R28**, R22; the security-hardening batch
-> **Must-fix #9** (per-uid config dir), **R8** (secrets off the cmdline),
-> **R9** (fail-closed restricted network), **R10** (`install.sh` checksum),
-> **M5** (`removeSidecarNetwork` exit code); and the follow-up batch
-> **M2 + R26** (`0o700` on `profilesDir`/`getStateDir`), **M3** (`.mcp.json`
-> Zod validation, server cap, port bounds, parse-error logging), **R25** +
-> `detectSource` raw-URL classification, and the `image/downloader.ts`
-> parallel fetch. See the "Security invariants" section of `AGENTS.md` and
-> git history.
+## Maintainability
 
----
-
-## Security
-
-Untrusted project `.ccpod.yml` (and `.mcp.json`) can escalate past the trust
-boundary documented in `AGENTS.md`. The R1–R3 escapes were closed (network is
-profile-owned, project `env` denylists redirect/TLS keys, main-container
-project/`.mcp.json` ports pinned to loopback), and the hardening batch **R8**
-(secrets off the `docker run` cmdline), **R9** (fail-closed restricted network),
-and **R10** (`install.sh` checksum) landed. The 2026-10 review's security
-batch (project env hijack vars, symlinked project assets, `post-init.sh`
-bypass, project-selected profiles, entrypoint root `PATH`, proxy hardening,
-profile-relative `image.dockerfile`) is closed — see "Security invariants" in
-`AGENTS.md`. No open security items.
-
----
-
-## Correctness
-
-### Config / CLI wiring
-
-- **R21.** `loadGlobalConfig` swallows all YAML parse errors and reverts to
-  defaults (`src/global/config.ts:24-37`), silently re-enabling
-  `autoCheckUpdates` on a typo. Emit a stderr warning.
-
-- **R23.** `DOCKER_SOCKET_PATH` override is silently outranked by an installed
-  OrbStack (`src/runtime/detector.ts:9-16`) — it only substitutes into the
-  lower-ranked `docker` candidate. An explicit env override should win.
-
-- **R27.** Wizard emits unquoted YAML for values with a leading `"`/`'`, and
-  `keyEnv` unquoted (`src/init/wizard.ts:559-598`) → unparseable `profile.yml`.
-  Broaden `q()`'s quote-trigger class.
-
-- **`services` deep-merge replaces wholesale** instead of merging per-service
-  fields (`src/config/merger.ts:50-53`). Surprises users who only want to add
-  one env var to a sidecar.
-
-- **Oauth credential presence is not validated** in headless mode
-  (`src/cli/commands/_setup.ts:88-97`). Container fails opaquely with no auth.
-
-### Container / runtime state handling
-
-The container-lifecycle cluster (**Must-fix #3 / #7 / #8**, **R15**, **R19**,
-**R28**) was addressed: `runContainer`/`shellContainer` now `rm -f`
-paused/restarting/dead containers, tolerate a concurrently-removed container,
-and refuse to attach a headless run to a live interactive session; sidecar
-startup rolls back on partial failure and `ensureNetwork` re-checks on a create
-race; `computeProjectHash` normalizes via `realpathSync` + darwin case-folding;
-and `syncGitConfig` clones through a temp dir + atomic rename. **Must-fix #9**
-(config-writer) is also addressed — output lives under a private per-uid `0700`
-parent and is atomically renamed into place — and **M5** (`removeSidecarNetwork`
-now surfaces its exit code). Remaining open items:
-
-- **R16. `image build` and `run` build the same tag from different contexts.**
-  `src/cli/commands/image/build.ts:66-68` uses `cwd`; `_setup.ts:163-167` uses
-  `dirname(dockerfileAbs)`. `computeLocalImageTag` hashes Dockerfile content
-  plus `entrypoint.sh` and the ccpod version (entrypoint edits and upgrades now
-  rebuild), so whichever command builds first still wins the tag and the other
-  reuses a divergently-built image. Fix: unify the context; include remaining
-  context-file digests in the tag.
-
-### Git-sync / installer
-
-> **R6** (tag/changed-ref sync) and the partial-corrupt-configDir case were
-> addressed: `syncGitConfig` resets to `FETCH_HEAD` and clones via a temp dir +
-> atomic rename. The SHA-ref clone below is still open.
-
-- **Git ref as commit SHA fails** — `git clone --depth 1 --branch <sha>` is
-  invalid (`src/profile/git-sync.ts`). Detect SHA-shaped refs and fall back
-  to clone-then-checkout.
-
----
-
-## DRY / Maintainability
-
-- **Three near-identical docker-arg builders** in `container/runner.ts:100-145`,
-  `container/sidecars.ts:89-117`, and `cli/commands/down.ts:28-30`. Extract
-  `flagPairs(flag, kv)` and `flagList(flag, values)` helpers in a new
-  `src/container/dockerArgs.ts`.
-- **Three duplicate `docker inspect --format ...` call sites** in `runner.ts`,
-  `sidecars.ts`, and `down.ts`. Canonical implementation: `containerState` at
-  `runner.ts:84`. Reuse it everywhere; expose a `containerInfo()` helper that
-  returns name+status in a single inspect call (halves docker round-trips in
-  `down.ts`).
-- **Two identical `arrayMerge` closures** in
-  `src/cli/commands/_setup.ts:130-148`. Hoist to a module-level constant.
-- **Identical ZodError formatting** in `src/cli/commands/run.ts:114-120` and
-  `src/cli/commands/shell.ts:58-64`. Extract `handleCliError(err)`.
-- **`readIfExists` / `readJsonIfExists` duplicated** across
-  `src/cli/commands/_setup.ts:200-213` and `src/cli/commands/config/show.ts:107-109`.
-  Move to `src/util/fs.ts`.
-- **Hand-written `ProfileConfig` / `ProjectConfig` interfaces in
-  `src/types/index.ts`** parallel Zod schemas in `src/config/schema.ts` and
-  will drift. Replace with `z.infer<typeof profileConfigSchema>`. Remove the
-  `as ProfileConfig` cast at `src/config/loader.ts:13`.
-- **Five unchecked `JSON.parse … as` sites:** `src/cli/commands/ps.ts:56`,
-  `src/cli/commands/_setup.ts:209`, `src/mcp/parser.ts:20`,
-  `src/update/checker.ts:26`, `src/update/updater.ts:34-37`. Define Zod
-  schemas for each.
-- **Array-valued config fields can accumulate duplicates** where profile and
-  project lists concatenate (e.g. `claudeArgs`, `init`, `ports.list`). Dedupe
-  where a duplicate is meaningless. (`network.allow` no longer takes project
-  input after R1, so it is no longer a concern here.)
-- **`init/wizard.ts` is 751 lines.** Split into `src/init/steps/auth.ts`,
-  `src/init/steps/image.ts`, etc. The auth detection logic belongs in
-  `src/auth/detector.ts`, not init.
-- **`_setup.ts:setupContainer` is a 175-line 9-stage pipeline** that owns
-  orchestration plus business logic for every stage. Split each stage into a
-  named function.
-- **Library code does `console.warn`** in `src/auth/resolver.ts:26,50`. Return
-  warnings to the caller; let the CLI layer render them.
-- **Magic strings duplicated everywhere:** `/workspace`, `/ccpod/config`,
-  `/ccpod/credentials`, `/ccpod/plugins`, `/ccpod/state`, hash truncation
-  length `16`, container/network/volume prefixes (`ccpod-net-`, `ccpod-svc-`,
-  `ccpod-plugins-`, `ccpod-tmp-`), default git ref `'main'`. Move to
-  `src/constants.ts`. (Partial: `src/constants.ts` exists but only holds
-  GitHub URL constants; the container-path/prefix set is still scattered.)
-- **Naming inconsistencies:** `profileName` vs `name` vs `profile`; `cwd` vs
-  `projectDir` vs `workdir`; `mergedConfigDir` vs `outDir`. Pick one and apply
-  consistently.
-- **`mergeConfigs` has two structurally identical return branches**
-  (`src/config/merger.ts:13-30` and `:65-81`). Compute variant parts up-front
-  then return one object.
-- **`container/builder.ts` couples downward** to `profile/manager` and
-  `runtime/detector`. Pass resolved paths/runtime as inputs instead.
-- **No centralized logger.** Mix of `console.log` / `chalk.dim` / `process.stdout.write`
-  across all command modules. Add `src/util/logger.ts` with `info/warn/error/dim/success`
-  and a `--quiet` / `--json` mode.
-- **No centralized error handling.** 39 ad-hoc `process.exit(1)` sites; only
-  two commands render Zod errors nicely. Define `class CcpodError extends Error`
-  and route all CLI errors through a single top-level handler.
-
----
-
-## Performance
-
-- **`src/config/writer.ts:hashProfileDir` (~line 35)** walks the entire profile
-  config dir including `mtimeMs` on every run. Caches break on `git checkout`.
-  Re-think: either content-hash small files, or drop directory hashing.
-- **`src/container/sidecars.ts`** starts sidecars sequentially. Parallelize —
-  the rollback path added for Must-fix #3 must still clean up all started
-  containers if any concurrent start fails.
-
----
+- `init/wizard.ts` (about 670 lines) mixes prompts with auth detection; the
+  latter belongs in `src/auth/`.
+- `ProfileConfig` / `ProjectConfig` in `src/types/index.ts` duplicate the Zod
+  schemas; derive them with `z.infer`.
+- Container paths (`/workspace`, `/ccpod/*`) and name prefixes (`ccpod-net-`,
+  `ccpod-svc-`, `ccpod-plugins-`) are repeated; move them to `src/constants.ts`.
+- About 20 `process.exit(1)` calls remain in commands; prefer throwing and
+  `exitWithError`.
+- `hashProfileDir` in `src/config/writer.ts` keys on mtimes, so a `git checkout`
+  misses the cache. Harmless, but content hashing would be steadier.
 
 ## Test coverage gaps
 
-- `src/container/sidecars.ts` — no tests for network race or partial-failure
-  rollback.
-- `src/update/updater.ts` — no tests for the rename failure paths.
-- SIGINT handling in headless `ccpod run` — no tests for
-  `installSignalForwarding` in `src/cli/commands/run.ts`. The handler is
-  fire-and-forget and hard to assert on without spawning a real subprocess;
-  consider a child-process integration test.
-- `src/cli/commands/{down,ps}.ts`, `src/cli/commands/state/clear.ts`,
-  `src/plugins/*` — no tests.
-
----
-
-## Verified clean (probed, not skipped)
-
-IPv6 port classifier (`::`, `[::]`, IPv4-mapped, zero-group and zone-ID forms
-all rejected), named-volume regex, git repo/ref option-injection guards, the
-`--file` traversal check, the updater's SHA-256 verify wiring (mismatch
-provably never touches the target), `writeMergedConfig` symlink/uid
-revalidation, and the array-based (shell-free) docker/git argv construction all
-held up under focused probing.
+- `src/cli/commands/ps.ts`, `state/clear.ts` and `src/plugins/*` have no unit
+  tests.
+- `src/update/updater.ts`: rename failure paths.
+- macOS (Keychain, Docker Desktop, OrbStack) and Podman are only covered by
+  mocks.

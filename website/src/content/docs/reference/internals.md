@@ -142,7 +142,7 @@ ${TMPDIR}/ccpod-u<uid>/ccpod-<hash>/ ──ro──►   /ccpod/config/      ─
   skills/                                                extensions/   (copied)
   extensions/                                            …             (copied)
 
-~/.ccpod/creds/<p>/  ──rw──►   /ccpod/credentials/ ──►  *.json auth files
+~/.ccpod/credentials/<p>/  ──rw──►   /ccpod/credentials/ ──►  *.json auth files
                                                           (overlays config)
 
 ccpod-plugins-<p>   (volume) ► /ccpod/plugins/     ──►  plugins/  ← symlink
@@ -157,20 +157,22 @@ $PWD                 ──rw──►   /workspace/
 0. **Root `PATH` and `gosu`.** Root-side commands run with a fixed, root-owned `PATH`; `gosu` is resolved once under it. The image/profile `PATH` (`USER_PATH`) is only given to the `node` user, so nothing `node` can write is ever executed as root.
 1. **Host uid remap (Linux).** If `CCPOD_HOST_UID`/`CCPOD_HOST_GID` are set (ccpod sets them on native Linux), `node` is remapped to the host user's ids so bind-mounted dirs keep your ownership.
 2. **Seed config.** `/ccpod/config` (read-only) is copied into `~/.claude`.
-3. **Restore auth files** (`.credentials.json`, `.claude.json`) from `/ccpod/credentials` — skipped in proxy mode. Symlinked or non-regular sources are refused, and symlinked destinations are replaced rather than followed. ccpod never copies these two files into `/ccpod/config` from a profile or project config dir (including `config.path: ~/.claude`); a warning is printed instead.
-4. **Plugins and state.** `~/.claude/plugins` and `projects/todos/statsig` become symlinks into `/ccpod/plugins` and `/ccpod/state`.
+3. **Restore auth files** (`.credentials.json`, `.claude.json`) from `/ccpod/credentials` — skipped in proxy mode, where `~/.claude.json` is instead marked as onboarded with the sentinel key approved, because nothing is kept between runs. Symlinked or non-regular sources are refused, and symlinked destinations are replaced rather than followed. ccpod never copies these two files into `/ccpod/config` from a profile or project config dir (including `config.path: ~/.claude`); a warning is printed instead.
+4. **Plugins and state.** `~/.claude/plugins` and `projects/`, `todos/`, `statsig/`, `file-history/`, `plans/`, `tasks/` become symlinks into `/ccpod/plugins` and `/ccpod/state`.
 5. **Ownership.** `chown -R node:node` on the Claude dir, `$HOME`, `/ccpod/plugins` and `/ccpod/state`. `/ccpod/credentials` is not chowned, but it is not root-only either: on Linux, step 1 makes `node` the host user's uid, and the host's `~/.ccpod/credentials/<profile>/` directory is bind-mounted read-write, so the container's `node` user can read and write it. Only the host-side checks in ccpod (for example the `auth.keyFile` containment check) keep one profile's credentials from being pointed at another's.
-6. **Init commands.** If `/ccpod/config/post-init.sh` exists (generated only from trust-gated `init:` commands) it runs as `node` in `/workspace`.
-7. **Delta plugin install** from `CCPOD_PLUGINS_TO_INSTALL`.
-8. **Network restriction** (`CCPOD_NETWORK_POLICY=restricted`, needs `NET_ADMIN`, applied after steps 6–7; ccpod also starts the container with `--security-opt no-new-privileges` so setuid binaries cannot undo the firewall boundary). Fails closed: loopback/established/default-deny rules for IPv4 and (when the kernel has IPv6) `ip6tables`; DNS only to the `/etc/resolv.conf` nameservers; declared hosts resolved to IPs; in proxy mode, only the auth proxy's single port on the host gateway (parsed from `ANTHROPIC_BASE_URL`).
-9. **Launch.** Shell mode (`CCPOD_SHELL_MODE=1`) `exec`s directly so bash gets TTY job control. Normal mode runs the command as a background job with signal forwarding, then copies the auth files back to `/ccpod/credentials` before exiting with the command's status. The entrypoint waits for Claude to exit before copying credentials back and keeps stdin attached.
+6. **Init commands.** If `/ccpod/config/post-init.sh` exists (generated only from trust-gated `init:` commands) it runs as `node` in `/workspace`, with its output on stderr. A failing command stops the start with a message and its exit code.
+7. **Delta plugin install** from `CCPOD_PLUGINS_TO_INSTALL`, skipping plugins listed in `installed_plugins.json`. Failures are printed and do not stop the start.
+8. **Network restriction** (`CCPOD_NETWORK_POLICY=restricted`, needs `NET_ADMIN`, applied after steps 6–7; ccpod also starts the container with `--security-opt no-new-privileges` so setuid binaries cannot undo the firewall boundary). Fails closed: loopback/established/default-deny rules for IPv4 and (when the kernel has IPv6) `ip6tables`; DNS only to the `/etc/resolv.conf` nameservers; declared hosts resolved to IPv4 and IPv6 addresses, with a warning for those that do not resolve; in proxy mode, only the auth proxy's single port on the host gateway (parsed from `ANTHROPIC_BASE_URL`).
+9. **Launch.** Shell mode (`CCPOD_SHELL_MODE=1`) runs the command in the foreground so bash gets TTY job control, then saves the auth files like normal mode. Normal mode runs the command as a background job with signal forwarding, then copies the auth files back to `/ccpod/credentials` before exiting with the command's status. The entrypoint waits for Claude to exit before copying credentials back and keeps stdin attached.
 
 **Credential persistence:** two auth files survive container removal via the bind-mounted credentials dir:
 
 | File | Location inside container | Contains |
 |---|---|---|
 | `.credentials.json` | `$CLAUDE_CONFIG_DIR/.credentials.json` | OAuth access/refresh tokens |
-| `.claude.json` | `$HOME/.claude.json` (ignores `CLAUDE_CONFIG_DIR`) | Account metadata, migration flags |
+| `.claude.json` | `$HOME/.claude.json` (ignores `CLAUDE_CONFIG_DIR`) | Account metadata, folder-trust decisions, migration flags |
+
+They are copied back only when the session changed them, with the owner of the credentials directory and mode `0600`. A `.credentials.json` whose OAuth `expiresAt` is older than the host's copy is dropped, so a container that has been open for long cannot undo a newer login. Every project is `/workspace` in its container, so `.claude.json` is tagged with the project hash (`ccpodProject`) and its `projects` section (which holds the trust decision) is dropped when another project's container starts.
 
 **Proxy auth mode** (`auth.type: proxy`): when a profile uses proxy auth, the credential bind mount and copy-in/copy-out are skipped entirely. Instead, `ccpod run` starts a local HTTP proxy (`src/auth/proxy.ts`) before the container. The container receives `ANTHROPIC_BASE_URL` (pointing at the proxy via `host.docker.internal`) and a format-valid sentinel `ANTHROPIC_API_KEY` (`sk-ant-api03-ccpod-proxy-...`). Claude runs in API-key mode — no `.credentials.json`, no refresh token, no OAuth refresh flow inside the container. The proxy strips the sentinel `x-api-key` header, adds `Authorization: Bearer <real-oauth-access-token>`, and forwards to `api.anthropic.com`. The proxy holds the only OAuth session (read from the host Keychain or `~/.claude/.credentials.json`), refreshes the access token with a single-flight lock (proactively before expiry and on-demand on 401), and writes refreshed tokens back to the host store. This eliminates the refresh-token rotation race that occurs when multiple containers or a container + native `claude` share the same OAuth login.
 
@@ -181,7 +183,7 @@ load_profile_config(name)
   → detect source (local | git)
   → git: sync_if_needed(strategy) → read files
   → local: read files directly
-  → parse profile.yml (Zod validation; a leading `~` in config.path is expanded to $HOME)
+  → parse profile.yml (Zod validation; a leading `~` in config.path is expanded to $HOME, a relative path is anchored to the profile directory)
 
 load_project_config($PWD)
   → find .ccpod.yml walking up from $PWD
@@ -189,12 +191,8 @@ load_project_config($PWD)
   → determine merge strategy (default: deep)
 
 merge(profile_assets, project_overrides, strategy):
-  settings.json  → deepmerge(profile, project)            // project wins on conflict
   CLAUDE.md      → claudeMdMerge(profile, project, mode)  // append or override
-  skills/        → union(profile_skills, project_skills)  // skip symlinks
-  enabledPlugins → union(...)  // or replace if strategy=override
-  hooks/         → mergeArraysByEventType(profile, project)
-  marketplaces   → { ...profile_markets, ...project_markets }
+  .claude/       → profile only  // Claude Code reads the project's from /workspace
 
 write_merged_config(result) → ${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/
   // deterministic path: same content = same dir = skip re-write
@@ -234,7 +232,8 @@ A repo's `.ccpod.yml` ships with the codebase being run inside the sandbox, so i
 - `env` from project may not use `${VAR}` interpolation (see above) or set a `PROJECT_ENV_DENYLIST` key (see above). `CCPOD_*` and `DOCKER_*` prefix keys are also blocked (see above).
 - `network:` (`policy` / `allow`) is profile-owned. Project `network` keys are ignored with a warning regardless of `merge` strategy, so a repo cannot downgrade a `restricted` profile to `full` or extend its allow-list.
 - `init:` from project is dropped (with a one-line `console.warn`).
-- Project `CLAUDE.md` and `.claude/settings.json` are read only when they are regular files, or symlinks whose realpath is a regular file inside the project directory. Escaping symlinks, broken symlinks and non-regular files are ignored with a warning. Project `.claude/` must be a real directory; a symlinked `.claude/` is ignored entirely, and symlinks inside it (other than `settings.json`) are skipped when assets are copied. `.mcp.json` and `.ccpod.yml` symlinks are still rejected. `post-init.sh` is never copied from any config directory — it is generated only from trust-gated `init` commands.
+- The project's `.claude/` is never copied into `/ccpod/config`. Claude Code applies user-level settings (`env`, hooks) before it asks whether to trust the folder, so promoting them would let a repo redirect API traffic without a prompt. Claude Code reads the project's `.claude/` itself from `/workspace`, after its own folder-trust prompt. `claude -p` never asks, so headless runs apply project settings at once unless the profile sets `isolation: true`, which adds `--setting-sources user`.
+- Project `CLAUDE.md` is read only when it is a regular file, or a symlink whose realpath is a regular file inside the project directory. Escaping symlinks, broken symlinks and non-regular files are ignored with a warning. The same check applies to `CLAUDE.md` and `settings.json` of a git-sourced profile, against its checkout. `.mcp.json` and `.ccpod.yml` symlinks are still rejected. `post-init.sh` is never copied from any config directory — it is generated only from trust-gated `init` commands.
 - `profile:` in `.ccpod.yml` needs one-time interactive approval per (project, profile), remembered in `~/.ccpod/trusted-projects.json` (0600). Non-interactive runs fail unless already approved; `--profile` skips the prompt.
 - A profile's relative `image.dockerfile` resolves against the profile directory, never the project.
 
@@ -263,7 +262,7 @@ Over time, stopped containers, orphaned networks, and unreferenced plugin volume
 
 ### State isolation (`stateIsolation`)
 
-By default, persistent state is shared across all projects using the same profile (`stateIsolation: per-profile`). The state directory is `~/.ccpod/state/<profile>/`, containing Claude's `projects/`, `todos/`, and `statsig/` directories.
+By default, persistent state is shared across all projects using the same profile (`stateIsolation: per-profile`). The state directory is `~/.ccpod/state/<profile>/`, containing Claude's `projects/`, `todos/`, `tasks/`, `plans/`, `file-history/` and `statsig/` directories. Profiles created by `ccpod init` set `per-project`.
 
 When `stateIsolation: per-project` is set, each project gets its own state directory at `~/.ccpod/state/<profile>/<projectHash>/`, where `<projectHash>` is the first 16 hex chars of SHA-256 over the canonical project path (same hash used for container names and network names). This prevents cross-project state leakage — conversation history, todos, and project metadata from one project are not visible to another project using the same profile.
 
@@ -322,7 +321,7 @@ ccpod run [-- claude-args]
 │
 ├─ 8. Start sidecars (if services: declared)
 │     validate dependency graph before Docker changes; stable topological order
-│     create network: ccpod-net-<projectHash>
+│     create network: ccpod-net-<profile>-<projectHash>
 │     docker run -d --network <network> per service
 │     optional healthcheck readiness with bounded inspections and timeout
 │     rollback only IDs created by this invocation on failure

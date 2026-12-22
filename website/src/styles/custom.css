@@ -243,7 +243,7 @@ header.header {
   font-family: "Azeret Mono", monospace;
   font-size: 0.65rem;
   font-weight: 500;
-  color: #ffaa80;
+  color: var(--sl-color-accent-high);
   letter-spacing: 0.14em;
 }
 
@@ -304,7 +304,7 @@ header.header {
 }
 
 .comparison th.col-ccpod {
-  color: #ff5e1a;
+  color: var(--sl-color-accent-high);
 }
 
 .comparison td {
@@ -335,7 +335,7 @@ header.header {
 }
 
 .comparison td.col-ccpod {
-  color: #ffaa80;
+  color: var(--sl-color-accent-high);
 }
 
 /* ── ASCIINEMA ── */

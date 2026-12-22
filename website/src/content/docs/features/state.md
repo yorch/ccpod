@@ -29,7 +29,8 @@ ccpod run --no-state           # force ephemeral, regardless of profile
 When `state: persistent`, the entrypoint symlinks these into the volume:
 
 - `projects/`
-- `todos/`
+- `todos/`, `tasks/`, `plans/`
+- `file-history/` (what `/rewind` restores)
 - `statsig/`
 
 Settings, plugins, skills, `CLAUDE.md`, and credentials are *not* in this volume — they come from the merged config and credential mounts, so they regenerate cleanly on every run.
@@ -48,9 +49,7 @@ This deletes the relevant state directory. The next `ccpod run` recreates it emp
 
 ## Per-project isolation
 
-By default, all projects using the same profile share a single state directory (`~/.ccpod/state/<profile>/`). This means conversation history, todos, and project metadata are visible across projects.
-
-When this is undesirable — for example, using the same profile for both trusted and untrusted repos — enable per-project isolation:
+Profiles created by `ccpod init` set `stateIsolation: per-project`. A profile without the field shares one state directory (`~/.ccpod/state/<profile>/`) between all its projects, so conversation history, todos, and Claude's per-project memory are visible, and writable, across projects. Every project is `/workspace` inside its container, so Claude cannot tell them apart. For such a profile, enable isolation:
 
 ```yaml
 state: persistent

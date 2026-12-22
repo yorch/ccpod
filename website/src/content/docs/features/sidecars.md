@@ -36,8 +36,8 @@ services:
 
 Before starting the Claude container, ccpod:
 
-1. Creates a shared Docker network: `ccpod-net-<projectHash>`.
-2. Starts each declared sidecar with `docker run -d --network ccpod-net-<projectHash>`.
+1. Creates a Docker network for this profile and project: `ccpod-net-<profile>-<projectHash>`.
+2. Starts each declared sidecar on it, with the service name as network alias.
 3. Labels each container so `ccpod ps` and `ccpod down` can find them.
 
 Dependencies are checked for missing services and cycles before network/container changes, then started in deterministic dependency order. If `ready` is configured, ccpod bounds container creation/start and waits for the image healthcheck to report `healthy` within the timeout. Configuring `ready` on an image without a healthcheck is an error. Without `ready`, ccpod does not wait for health after Docker starts the container. A failed startup/readiness check rolls back only containers created by that invocation.
@@ -54,7 +54,7 @@ redis-cli -h redis
 
 | Command | Effect |
 |---|---|
-| `ccpod run` | Start sidecars (idempotent), then start Claude. |
+| `ccpod run` | Start the sidecars that are not running yet, then start Claude. A running sidecar whose configuration changed is kept, with a warning; run `ccpod down` to apply the change. |
 | `ccpod ps` | List all running ccpod containers (Claude + sidecars). |
 | `ccpod down` | Stop and remove the Claude container and *all* sidecars for `$PWD`. |
 
