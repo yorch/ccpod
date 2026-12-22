@@ -2,6 +2,14 @@ import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { relative, sep } from 'node:path';
+import {
+  CONTAINER_CONFIG_DIR,
+  CONTAINER_CREDENTIALS_DIR,
+  CONTAINER_PLUGINS_DIR,
+  CONTAINER_STATE_DIR,
+  CONTAINER_WORKSPACE,
+} from '../constants.ts';
+import { pluginsVolumeName } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
 import { detectRuntime } from '../runtime/detector.ts';
 import type { ResolvedConfig } from '../types/index.ts';
@@ -96,8 +104,8 @@ function containerWorkdir(projectDir: string, cwd: string): string {
     rel = '';
   }
   return rel === '' || rel.split(sep)[0] === '..'
-    ? '/workspace'
-    : `/workspace/${rel}`;
+    ? CONTAINER_WORKSPACE
+    : `${CONTAINER_WORKSPACE}/${rel}`;
 }
 
 // Root on the host is not remapped (claude refuses to run as root), so `node`
@@ -137,33 +145,35 @@ export function buildContainerSpec(
   const isProxyAuth = config.auth.type === 'proxy';
 
   const binds = [
-    `${projectDir}:/workspace:rw`,
-    `${config.mergedConfigDir}:/ccpod/config:ro`,
+    `${projectDir}:${CONTAINER_WORKSPACE}:rw`,
+    `${config.mergedConfigDir}:${CONTAINER_CONFIG_DIR}:ro`,
   ];
 
   // Proxy mode doesn't use a credential file — the sentinel API key and
   // ANTHROPIC_BASE_URL are injected as env vars. Skip the credentials mount
   // so no OAuth tokens enter the container.
   if (!isProxyAuth) {
-    binds.push(`${credentialsDir}:/ccpod/credentials:rw`);
+    binds.push(`${credentialsDir}:${CONTAINER_CREDENTIALS_DIR}:rw`);
   }
 
   if (config.ssh.mountSshDir) {
     binds.push(`${homedir()}/.ssh:/home/node/.ssh:ro`);
   }
 
-  binds.push(`ccpod-plugins-${config.profileName}:/ccpod/plugins`);
+  binds.push(
+    `${pluginsVolumeName(config.profileName)}:${CONTAINER_PLUGINS_DIR}`,
+  );
   if (config.state === 'persistent') {
     const projectHash =
       config.stateIsolation === 'per-project' ? hash : undefined;
     binds.push(
-      `${getStateDir(config.profileName, projectHash, projectHash ? projectDir : undefined)}:/ccpod/state:rw`,
+      `${getStateDir(config.profileName, projectHash, projectHash ? projectDir : undefined)}:${CONTAINER_STATE_DIR}:rw`,
     );
   }
 
   const tmpfs: Record<string, string> = {};
   if (config.state === 'ephemeral') {
-    tmpfs['/ccpod/state'] = 'rw,noexec,nosuid,size=256m';
+    tmpfs[CONTAINER_STATE_DIR] = 'rw,noexec,nosuid,size=256m';
   }
 
   const portBindings: Record<

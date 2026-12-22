@@ -128,10 +128,7 @@ export default defineCommand({
         );
       }
       if (args.file && promptArg) {
-        console.error(
-          `${chalk.red('error:')} --file and prompt text are mutually exclusive`,
-        );
-        process.exit(1);
+        throw new Error('--file and prompt text are mutually exclusive');
       }
 
       let fileArg: string | undefined;

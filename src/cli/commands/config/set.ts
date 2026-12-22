@@ -1,7 +1,7 @@
-import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import type { GlobalConfig } from '../../../global/config.ts';
 import { loadGlobalConfig, saveGlobalConfig } from '../../../global/config.ts';
+import { exitWithError } from '../../errors.ts';
 
 export const KNOWN_KEYS = {
   autoCheckUpdates: (v: string): boolean => {
@@ -29,14 +29,15 @@ export default defineCommand({
     name: 'set',
   },
   run({ args }) {
-    const key = args.key as string;
-    const rawValue = args.value as string;
+    const key = args.key;
+    const rawValue = args.value;
 
     if (!Object.hasOwn(KNOWN_KEYS, key)) {
-      console.error(
-        `${chalk.red('error:')} unknown config key '${key}'. Known keys: ${Object.keys(KNOWN_KEYS).join(', ')}`,
+      exitWithError(
+        new Error(
+          `unknown config key '${key}'. Known keys: ${Object.keys(KNOWN_KEYS).join(', ')}`,
+        ),
       );
-      process.exit(1);
     }
 
     let coerced: unknown;
@@ -44,10 +45,7 @@ export default defineCommand({
       coerced = KNOWN_KEYS[key as keyof GlobalConfig](rawValue);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(
-        `${chalk.red('error:')} invalid value for '${key}': ${msg}`,
-      );
-      process.exit(1);
+      exitWithError(new Error(`invalid value for '${key}': ${msg}`));
     }
 
     const config = loadGlobalConfig();

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
+import { NETWORK_PREFIX, SIDECAR_PREFIX } from '../constants.ts';
 import { dockerExec } from '../runtime/docker.ts';
 import {
   DOCKER_ID_RE,
@@ -27,7 +28,7 @@ export function sidecarNetworkName(
   profileName: string,
   projectHash: string,
 ): string {
-  return `ccpod-net-${profileName}-${projectHash}`;
+  return `${NETWORK_PREFIX}${profileName}-${projectHash}`;
 }
 
 function sidecarContainerName(
@@ -35,7 +36,7 @@ function sidecarContainerName(
   projectHash: string,
   serviceName: string,
 ): string {
-  return `ccpod-svc-${profileName}-${projectHash}-${serviceName}`;
+  return `${SIDECAR_PREFIX}${profileName}-${projectHash}-${serviceName}`;
 }
 
 export function validateServiceDependencies(

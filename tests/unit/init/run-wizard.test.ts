@@ -1,0 +1,102 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const answers: unknown[] = [];
+const asked: string[] = [];
+const answer = async ({ message }: { message: string }) => {
+  asked.push(message);
+  return answers.shift();
+};
+const realPrompts = await import('@inquirer/prompts');
+const realKeychain = await import('../../../src/auth/keychain.ts');
+mock.module('@inquirer/prompts', () => ({
+  ...realPrompts,
+  confirm: answer,
+  input: answer,
+  select: answer,
+}));
+mock.module('../../../src/auth/keychain.ts', () => ({
+  ...realKeychain,
+  readHostCredentialJsonRaw: () => undefined,
+}));
+
+const { runWizard } = await import('../../../src/init/wizard.ts');
+const { loadProfileConfig } = await import('../../../src/config/loader.ts');
+
+let dir: string;
+let log: ReturnType<typeof spyOn>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ccpod-run-wizard-'));
+  process.env.CCPOD_TEST_DIR = dir;
+  log = spyOn(console, 'log').mockImplementation(() => {});
+  asked.length = 0;
+});
+
+afterEach(() => {
+  log.mockRestore();
+  delete process.env.CCPOD_TEST_DIR;
+  rmSync(dir, { force: true, recursive: true });
+});
+
+describe('runWizard', () => {
+  it('quick mode asks for auth only and creates the config dir', async () => {
+    answers.push('quick', 'env', 'MY_KEY', true);
+    await runWizard('quick');
+    const profileDir = join(dir, 'profiles', 'quick');
+    expect(asked).toHaveLength(4);
+    expect(asked[1]).toBe('[2/3] Auth method');
+    expect(existsSync(join(profileDir, 'config'))).toBe(true);
+    const profile = loadProfileConfig(profileDir);
+    expect(profile.auth).toEqual({ keyEnv: 'MY_KEY', type: 'api-key' });
+    expect(profile.config.path).toBe(join(profileDir, 'config'));
+    expect(profile.stateIsolation).toBe('per-project');
+  });
+
+  it('full mode writes every answer', async () => {
+    answers.push(
+      ...['full', 'proxy', 'git', ' https://example.com/r.git ', 'dev', 'pin'],
+      ...['restricted', 'persistent', false, true, true],
+      ...['custom', ' my/image:1 ', true],
+    );
+    await runWizard('full');
+    expect(answers).toEqual([]);
+    const profileDir = join(dir, 'profiles', 'full');
+    // git-sync clones here and refuses a dir that is not a checkout.
+    expect(existsSync(join(profileDir, 'config'))).toBe(false);
+    expect(loadProfileConfig(profileDir)).toMatchObject({
+      auth: { type: 'proxy' },
+      config: {
+        ref: 'dev',
+        repo: 'https://example.com/r.git',
+        source: 'git',
+        sync: 'pin',
+      },
+      image: { use: 'my/image:1' },
+      isolation: true,
+      network: { allow: [], policy: 'restricted' },
+      ssh: { agentForward: false, mountSshDir: true },
+      state: 'persistent',
+    });
+  });
+
+  it("offers to copy another profile's auth", async () => {
+    answers.push('quick', 'env', 'MY_KEY', true);
+    await runWizard('first');
+    answers.push('quick', 'profile:first', true);
+    await runWizard('second');
+    expect(loadProfileConfig(join(dir, 'profiles', 'second')).auth.keyEnv).toBe(
+      'MY_KEY',
+    );
+  });
+});

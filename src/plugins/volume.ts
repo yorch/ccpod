@@ -1,7 +1,8 @@
+import { PLUGINS_VOLUME_PREFIX } from '../constants.ts';
 import { dockerExec } from '../runtime/docker.ts';
 
 export function pluginsVolumeName(profileName: string): string {
-  return `ccpod-plugins-${profileName}`;
+  return `${PLUGINS_VOLUME_PREFIX}${profileName}`;
 }
 
 export async function volumeExists(name: string): Promise<boolean> {

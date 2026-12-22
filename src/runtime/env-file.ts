@@ -8,6 +8,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { OWNED_CID_DIR_PREFIX } from '../constants.ts';
 
 const ENV_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_DIR_OWNER = String(process.getuid?.() ?? 'user');
@@ -17,7 +18,7 @@ const ENV_DIR_PREFIX = `ccpod-env-${ENV_DIR_OWNER}-`;
 //   ccpod-owned-cid-<uid>-<pid>-XXXX  docker --cidfile for an owned create
 const PRIVATE_DIR_PREFIXES = [
   ENV_DIR_PREFIX,
-  `ccpod-owned-cid-${ENV_DIR_OWNER}-`,
+  `${OWNED_CID_DIR_PREFIX}${ENV_DIR_OWNER}-`,
 ];
 // Bound the sweep so a pathological temp directory cannot stall startup.
 const SWEEP_MAX_DIRECTORIES = 256;

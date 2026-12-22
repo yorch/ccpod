@@ -9,6 +9,7 @@ import {
   isCompiledBinary,
 } from '../../update/updater.ts';
 import { VERSION } from '../../version.ts';
+import { exitWithError } from '../errors.ts';
 
 export default defineCommand({
   meta: {
@@ -17,17 +18,19 @@ export default defineCommand({
   },
   async run() {
     if (!isCompiledBinary()) {
-      console.error(
-        `${chalk.red('error:')} ccpod is not running as a compiled binary (process.execPath is ${process.execPath}); refusing to overwrite it. Update your checkout instead, or install a release binary.`,
+      exitWithError(
+        new Error(
+          `ccpod is not running as a compiled binary (process.execPath is ${process.execPath}); refusing to overwrite it. Update your checkout instead, or install a release binary.`,
+        ),
       );
-      process.exit(1);
     }
     const assetName = getAssetName();
     if (!assetName) {
-      console.error(
-        `${chalk.red('error:')} Unsupported platform (${process.platform}/${process.arch}). Download manually from ${GITHUB_BASE_URL}/releases`,
+      exitWithError(
+        new Error(
+          `Unsupported platform (${process.platform}/${process.arch}). Download manually from ${GITHUB_BASE_URL}/releases`,
+        ),
       );
-      process.exit(1);
     }
 
     console.log(chalk.dim(`Current version: ${VERSION}`));
@@ -37,10 +40,7 @@ export default defineCommand({
     process.stdout.write('\r\x1b[K');
 
     if (!latest) {
-      console.error(
-        `${chalk.red('error:')} No release asset found for ${assetName}`,
-      );
-      process.exit(1);
+      exitWithError(new Error(`No release asset found for ${assetName}`));
     }
 
     if (!isNewer(latest.version, VERSION)) {
@@ -57,10 +57,11 @@ export default defineCommand({
       process.stdout.write('\r\x1b[K');
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'EACCES' || code === 'EPERM') {
-        console.error(
-          `${chalk.red('error:')} Permission denied. Try: ${chalk.bold('sudo ccpod update')}`,
+        exitWithError(
+          new Error(
+            `Permission denied. Try: ${chalk.bold('sudo ccpod update')}`,
+          ),
         );
-        process.exit(1);
       }
       throw err;
     }

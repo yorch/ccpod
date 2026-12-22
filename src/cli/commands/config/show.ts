@@ -22,6 +22,7 @@ import {
   resolveProfileDockerfile,
 } from '../../../profile/manager.ts';
 import { rejectExtraPositionals } from '../../args.ts';
+import { exitWithError } from '../../errors.ts';
 import { resolveProfileName } from '../../profile-arg.ts';
 
 export default defineCommand({
@@ -123,11 +124,11 @@ export default defineCommand({
             `  ${error.path.replace(/[^\x20-\x7e]/g, '?')}: ${error.reason} (runtime setup rejects this entry)`,
         )
         .join('\n');
-      console.error(
-        `${chalk.red('error:')} Project config contains runtime-rejected entries:\n${details}`,
+      exitWithError(
+        new Error(
+          `Project config contains runtime-rejected entries:\n${details}`,
+        ),
       );
-      process.exit(1);
-      return;
     }
 
     if (args.json) {

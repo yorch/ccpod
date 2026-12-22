@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { OWNED_CID_DIR_PREFIX } from '../constants.ts';
 import {
   dockerExec,
   dockerSpawn,
@@ -50,11 +51,6 @@ export function forceRemoveOwnedContainers(
   ownedContainerIds.clear();
   pendingCidfiles.clear();
 }
-
-// PID-tagged so a later ccpod can recognize (and sweep) leftovers from a
-// process that was killed before its cleanup ran. Kept in sync with the sweep
-// in src/runtime/env-file.ts.
-export const OWNED_CID_DIR_PREFIX = 'ccpod-owned-cid-';
 
 /** Read a `--cidfile` docker wrote, if it is already there and well-formed. */
 function readContainerIdSync(cidfile: string): string | undefined {

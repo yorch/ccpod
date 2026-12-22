@@ -52,7 +52,8 @@ SEO notes: the homepage overrides `<title>` via frontmatter `head` (Starlight wo
 
 | Path | Purpose |
 |------|---------|
-| `src/types/index.ts` | Shared types: `ProfileConfig`, `ProjectConfig`, `ResolvedConfig` (`ContainerSpec` lives in `src/container/builder.ts`) |
+| `src/constants.ts` | Container mount paths, docker name prefixes, GitHub/image names — use these in `src/`, literals in tests |
+| `src/types/index.ts` | Shared types: `ProfileConfig`, `ProjectConfig` (derived from the Zod schemas), `ResolvedConfig` (`ContainerSpec` lives in `src/container/builder.ts`) |
 | `src/runtime/detector.ts` | Auto-detects OrbStack / Docker / Colima / Podman socket |
 | `src/runtime/docker.ts` | `dockerExec` (capture stdout/stderr, optional kill-and-reap timeout) and `dockerSpawn` (inherit stdio) |
 | `src/runtime/env-file.ts` | Private env-file validation/transport for captured Docker `run` and `create` calls |
@@ -69,6 +70,7 @@ SEO notes: the homepage overrides `<title>` via frontmatter `head` (Starlight wo
 | `src/config/project-files.ts` | `readProjectFileIfExists` / `isInsideDir` — symlink-safe read of project `CLAUDE.md` / `settings.json` |
 | `src/cli/validate.ts` | `validateProfileArg` — shared `--profile` name validation for all CLI commands |
 | `src/cli/profile-arg.ts` | `resolveProfileName` — `--profile` → project `.ccpod.yml` → `default`, validated and existence-checked (use this in new profile-scoped commands) |
+| `src/auth/detector.ts` / `src/auth/credential-copy.ts` | Setup-wizard helpers: auth sources found on the host, and symlink-safe credential copying into a new profile |
 | `src/cli/errors.ts` / `src/cli/args.ts` | `exitWithError` / `formatCliError` (uniform `error:` output, Zod issues listed) and `toArray` / `rejectExtraPositionals` (citty silently drops undeclared positionals) |
 | `src/cli/auth-proxy.ts` | `withAuthProxy` — starts/stops the auth proxy around a callback and hands back the base URL + sentinel key for `buildContainerSpec` |
 | `src/cli/dispatch.ts` / `src/util/suggest.ts` | Command dispatch: rejects unknown flags (citty ignores them) with a "did you mean" |

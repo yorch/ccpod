@@ -46,19 +46,6 @@ real Docker.
 - The quick wizard enables SSH agent forwarding without saying so.
 - `profile install` and `image init` downloads have no timeout.
 
-## Maintainability
-
-- `init/wizard.ts` (about 670 lines) mixes prompts with auth detection; the
-  latter belongs in `src/auth/`.
-- `ProfileConfig` / `ProjectConfig` in `src/types/index.ts` duplicate the Zod
-  schemas; derive them with `z.infer`.
-- Container paths (`/workspace`, `/ccpod/*`) and name prefixes (`ccpod-net-`,
-  `ccpod-svc-`, `ccpod-plugins-`) are repeated; move them to `src/constants.ts`.
-- About 20 `process.exit(1)` calls remain in commands; prefer throwing and
-  `exitWithError`.
-- `hashProfileDir` in `src/config/writer.ts` keys on mtimes, so a `git checkout`
-  misses the cache. Harmless, but content hashing would be steadier.
-
 ## Test coverage gaps
 
 - `src/cli/commands/ps.ts`, `state/clear.ts` and `src/plugins/*` have no unit

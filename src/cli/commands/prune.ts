@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { NETWORK_PREFIX, PLUGINS_VOLUME_PREFIX } from '../../constants.ts';
 import { LABEL_PROFILE, LABEL_PROJECT } from '../../container/builder.ts';
 import { isActiveState, listCcpodContainers } from '../../container/list.ts';
 import { removeVolume } from '../../plugins/volume.ts';
@@ -16,7 +17,9 @@ import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { validateProfileArg } from '../validate.ts';
 
-const VOLUME_NAME_RE = /^ccpod-plugins-([a-zA-Z0-9_-]{1,64})$/;
+const VOLUME_NAME_RE = new RegExp(
+  `^${PLUGINS_VOLUME_PREFIX}([a-zA-Z0-9_-]{1,64})$`,
+);
 const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 async function listOrphanedNetworks(): Promise<string[]> {
@@ -24,7 +27,7 @@ async function listOrphanedNetworks(): Promise<string[]> {
     'network',
     'ls',
     '--filter',
-    'name=ccpod-net-',
+    `name=${NETWORK_PREFIX}`,
     '--format',
     '{{.Name}}',
   ]);
@@ -35,7 +38,7 @@ async function listOrphanedNetworks(): Promise<string[]> {
   const names = stdout
     .split('\n')
     .map((s) => s.trim())
-    .filter((n) => n.startsWith('ccpod-net-'));
+    .filter((n) => n.startsWith(NETWORK_PREFIX));
 
   const orphaned: string[] = [];
   for (const name of names) {
@@ -78,7 +81,7 @@ async function listOrphanedVolumes(
     'volume',
     'ls',
     '--filter',
-    'name=ccpod-plugins-',
+    `name=${PLUGINS_VOLUME_PREFIX}`,
     '--format',
     '{{.Name}}',
   ]);
@@ -89,7 +92,7 @@ async function listOrphanedVolumes(
   const names = stdout
     .split('\n')
     .map((s) => s.trim())
-    .filter((n) => n.startsWith('ccpod-plugins-'));
+    .filter((n) => n.startsWith(PLUGINS_VOLUME_PREFIX));
 
   const orphaned: { name: string; profile: string }[] = [];
   for (const volName of names) {

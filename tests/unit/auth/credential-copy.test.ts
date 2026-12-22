@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import {
   copyCredentials,
   writeKeychainCredentials,
-} from '../../../src/init/wizard.ts';
+} from '../../../src/auth/credential-copy.ts';
 
 let dir: string;
 let prev: string | undefined;
