@@ -54,6 +54,25 @@ describe('planClaudeMd', () => {
     });
   });
 
+  it('copies the file when claude cannot follow a link on the way to it', () => {
+    mkdirSync(join(dir, 'real'));
+    writeFileSync(join(dir, 'real', 'C.md'), 'PROJECT');
+    symlinkSync(join(dir, 'real'), join(dir, 'docs'));
+    symlinkSync('docs/C.md', join(dir, 'CLAUDE.md'));
+    expect(plan().project).toEqual({ native: false });
+    expect(plan().userLevel).toContain('PROJECT');
+  });
+
+  it('copies the file when claudeArgs keep claude from reading it', () => {
+    writeFileSync(join(dir, 'CLAUDE.md'), 'PROJECT');
+    const native = (...claudeArgs: string[]) =>
+      plan({ claudeArgs }).project?.native;
+    expect(native('--setting-sources', 'user')).toBe(false);
+    expect(native('--setting-sources=user,local')).toBe(false);
+    expect(native('--setting-sources', 'user, project')).toBe(true);
+    expect(native('--verbose')).toBe(true);
+  });
+
   it('a relative symlink inside the project works in the container too', () => {
     mkdirSync(join(dir, 'docs'));
     writeFileSync(join(dir, 'docs', 'x.md'), 'PROJECT');

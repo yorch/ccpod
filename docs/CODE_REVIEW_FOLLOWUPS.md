@@ -17,6 +17,9 @@ real Docker.
   (`--dns` in the Docker daemon config): lookups fail once the firewall is up,
   because Docker's resolver forwards them from inside the container. Harmless
   for security. `filter: hostname` allows them.
+- `git worktree prune` in a container on an ordinary checkout drops the metadata
+  of worktrees outside the project (documented; `git gc` is safe). Mounting each
+  one read-only would prevent it, but adds host paths taken from the repo.
 - SSH agent forwarding on macOS follows the documentation of Docker Desktop,
   OrbStack and Lima (Colima) but is unverified on real hardware.
 

@@ -122,7 +122,12 @@ export default defineCommand({
       }
 
       process.stdout.write(`Removing ${chalk.cyan(displayName)}... `);
-      const rmResult = await dockerExec(['rm', row.id]);
+      let rmResult = await dockerExec(['rm', row.id]);
+      if (rmResult.exitCode !== 0 && /running/i.test(rmResult.stderr)) {
+        // It was listed as created, and has started since.
+        await dockerExec(['stop', '-t', '5', row.id]);
+        rmResult = await dockerExec(['rm', row.id]);
+      }
       if (rmResult.exitCode !== 0) {
         if (isGoneOrGoing(rmResult.stderr)) {
           console.log(chalk.dim('already gone'));

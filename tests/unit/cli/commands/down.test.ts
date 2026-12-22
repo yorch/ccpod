@@ -246,6 +246,29 @@ describe('ccpod down scoping and failure handling', () => {
     }
   });
 
+  it('stops a container that started after it was listed', async () => {
+    execResults = [
+      {
+        exitCode: 0,
+        stderr: '',
+        stdout: 'abc\tccpod-work-1\tcreated\timg\tCreated\twork\tdead',
+      },
+      { exitCode: 1, stderr: 'container is running: stop it', stdout: '' },
+    ];
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await downCommand.run?.({ args: { all: false }, rawArgs: [] } as never);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(dockerExecMock.mock.calls.slice(1, 4).map((c) => c[0])).toEqual([
+        ['rm', 'abc'],
+        ['stop', '-t', '5', 'abc'],
+        ['rm', 'abc'],
+      ]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it('treats a stop that reports no such container as already gone', async () => {
     const row = [
       'abc123',

@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +16,8 @@ import {
   buildImage,
   ensureImage,
   ensureLocalImage,
+  updateImage,
+  warnOutdatedImage,
 } from '../../../src/image/manager.ts';
 
 type ExecResult = { exitCode: number; stdout: string; stderr: string };
@@ -241,5 +251,40 @@ describe('assertHostnameFilterSupport', () => {
     expect(dockerfile).toContain(
       'LABEL ccpod.network-filters="address,hostname"',
     );
+  });
+});
+
+describe('updateImage', () => {
+  it('pulls although there is a copy, and keeps that when the pull fails', async () => {
+    const ok = makeDeps();
+    await updateImage('img', ok.deps);
+    expect(ok.spawnMock).toHaveBeenCalledWith(['pull', 'img']);
+
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await updateImage('img', makeDeps(undefined, 1).deps);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+    const missing = makeDeps({ exitCode: 1, stderr: '', stdout: '' }, 1);
+    await expect(updateImage('img', missing.deps)).rejects.toThrow('pull');
+  });
+});
+
+describe('warnOutdatedImage', () => {
+  it('speaks up only for an image without the label', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    const run = (stdout: string, exitCode = 0) =>
+      warnOutdatedImage('img', makeDeps({ exitCode, stderr: '', stdout }).deps);
+    try {
+      await run('address,hostname\n');
+      await run('', 1);
+      expect(error).not.toHaveBeenCalled();
+      await run('\n');
+      expect(error.mock.calls[0]?.[0]).toContain('ccpod image pull');
+    } finally {
+      error.mockRestore();
+    }
   });
 });

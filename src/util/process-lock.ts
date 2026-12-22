@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const RETRY_MS = 50;
@@ -30,7 +30,17 @@ async function checkPrivateDirectory(
     (typeof process.getuid === 'function' && info.uid !== process.getuid()) ||
     (info.mode & 0o077) !== 0
   ) {
-    throw new Error(`${label} lock directory is not private and owned`);
+    throw new Error(
+      `${label} lock directory is not private and owned: ${path} (expected mode 700)`,
+    );
+  }
+}
+
+async function makePrivate(path: string, mode: number): Promise<void> {
+  const info = await lstat(path).catch(() => null);
+  // chmod follows links; the checks after this refuse one.
+  if (info && !info.isSymbolicLink() && (info.mode & 0o777) !== mode) {
+    await chmod(path, mode).catch(() => {});
   }
 }
 
@@ -58,7 +68,9 @@ async function ensureLockDatabaseFile(
     (typeof process.getuid === 'function' && info.uid !== process.getuid()) ||
     (info.mode & 0o777) !== 0o600
   ) {
-    throw new Error(`${label} lock database is not a private owned file`);
+    throw new Error(
+      `${label} lock database is not a private owned file: ${path} (expected mode 600)`,
+    );
   }
 }
 
@@ -101,6 +113,11 @@ async function openLockDatabase(
 export interface ProcessLockOptions {
   /** What is being locked, for error messages. */
   label: string;
+  /**
+   * The lock only prevents a race, not a loss: restore its permissions if
+   * something changed them, and go on without it where locking is impossible.
+   */
+  optional?: boolean;
   /** Private directory for the lock files (created if missing). */
   root: string;
   waitMs: number;
@@ -114,13 +131,34 @@ export interface ProcessLockOptions {
 export async function withProcessLock<T>(
   scope: string,
   fn: () => Promise<T>,
-  { label, root, waitMs }: ProcessLockOptions,
+  { label, optional = false, root, waitMs }: ProcessLockOptions,
 ): Promise<T> {
-  await mkdir(root, { mode: 0o700, recursive: true });
-  await checkPrivateDirectory(root, label);
-
   const name = createHash('sha256').update(scope).digest('hex');
-  const database = await openLockDatabase(join(root, `${name}.sqlite`), label);
+  const path = join(root, `${name}.sqlite`);
+  const withoutLock = (error: unknown) => {
+    console.warn(
+      `Warning: continuing without the ${label} lock (${errorMessage(error)}); if this persists, remove ${root}.`,
+    );
+    return fn();
+  };
+  const open = async () => {
+    await mkdir(root, { mode: 0o700, recursive: true });
+    if (optional) {
+      await makePrivate(root, 0o700);
+      await makePrivate(path, 0o600);
+    }
+    await checkPrivateDirectory(root, label);
+    return openLockDatabase(path, label);
+  };
+  let database: Database;
+  try {
+    database = await open();
+  } catch (error) {
+    if (!optional) {
+      throw error;
+    }
+    return withoutLock(error);
+  }
   const deadline = Date.now() + waitMs;
   let acquired = false;
   try {
@@ -133,6 +171,9 @@ export async function withProcessLock<T>(
         acquired = true;
       } catch (error) {
         if (!isBusy(error)) {
+          if (optional) {
+            return await withoutLock(error);
+          }
           throw new Error(
             `Cannot acquire ${label} lock: ${errorMessage(error)}`,
           );

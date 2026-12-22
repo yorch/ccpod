@@ -38,6 +38,7 @@ mock.module('../../../../src/image/manager.ts', () => ({
   buildImage: mock(async () => {}),
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
+  warnOutdatedImage: mock(async () => {}),
 }));
 
 // Mock writer to avoid filesystem writes. Keep the real exports (e.g.

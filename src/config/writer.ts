@@ -110,8 +110,11 @@ function copyTreeSkipSymlinks(src: string, dest: string): void {
       }
       copyTreeSkipSymlinks(join(src, entry), join(dest, entry));
     }
-  } else {
+  } else if (stat.isFile()) {
     copyFileSync(src, dest);
+  } else {
+    // Opening a FIFO would wait for ever.
+    console.warn(`Warning: ${src} is not a regular file and was not copied.`);
   }
 }
 

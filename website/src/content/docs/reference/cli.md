@@ -49,7 +49,7 @@ ccpod shell --session docs       # a shell in its container
 ccpod down --session docs        # stop only that one
 ```
 
-All sessions work on the same project directory, saved state, plugins and sidecars. A port that another session of the project already publishes is left out, with a warning. With `auth.type: oauth`, each container holds a copy of the login; changes are merged when a session ends, but if one refreshes the login, another long-running one may have to sign in again. `auth.type: proxy` avoids that.
+All sessions work on the same project directory, saved state, plugins and sidecars. A port that another session of the project already publishes is left out, with a warning, for as long as that container lives; this includes headless runs. With `auth.type: oauth`, each container holds a copy of the login; changes are merged when a session ends, but if one refreshes the login, another long-running one may have to sign in again. `auth.type: proxy` avoids that.
 
 This name is unrelated to the session ID that `--resume` takes.
 
@@ -220,8 +220,10 @@ After editing the Dockerfile, run `ccpod image build --apply` to build and activ
 
 ### `ccpod image pull`
 
+Downloads the newest version of the profile's image. ccpod never does this on its own, so run it after upgrading ccpod; `ccpod run` warns when the official image on this machine is too old. If the pull fails, a local copy is kept.
+
 **Flags:**
-- `--force` — re-pull even if the image already exists
+- `--force` — fail if the pull fails, even if there is a local copy
 - `--profile <name>` — target profile
 
 ## Lifecycle commands
@@ -258,7 +260,7 @@ Garbage-collects ccpod leftovers:
 
 - stopped ccpod containers;
 - orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
-- unreferenced `ccpod-plugins-<profile>` volumes (profile gone from disk, or `--profile` given);
+- unreferenced `ccpod-plugins-<profile>` volumes whose profile is gone from disk;
 - per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept.
 
 **Flags:**

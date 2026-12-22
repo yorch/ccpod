@@ -18,6 +18,7 @@ import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
 import { readProjectFileIfExists } from '../../config/project-files.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
+import { OFFICIAL_IMAGE } from '../../constants.ts';
 import { computeProjectHash } from '../../container/builder.ts';
 import { resolveGitIdentityEnv } from '../../container/git-config.ts';
 import { resolveGitMount } from '../../container/git-mount.ts';
@@ -31,6 +32,7 @@ import {
   assertHostnameFilterSupport,
   ensureImage,
   ensureLocalImage,
+  warnOutdatedImage,
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
 import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
@@ -183,6 +185,7 @@ export async function setupContainer(
       : readIfExists(path);
   };
   const claudeMd = planClaudeMd({
+    claudeArgs: partial.claudeArgs,
     isolation: profile.isolation,
     mode: projectConfig?.config?.claudeMd,
     profileMd: readConfigFile('CLAUDE.md'),
@@ -209,6 +212,9 @@ export async function setupContainer(
 
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
+  if (image === OFFICIAL_IMAGE) {
+    await warnOutdatedImage(image);
+  }
   if (partial.network.filter === 'hostname') {
     await assertHostnameFilterSupport(image);
   }

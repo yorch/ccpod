@@ -47,7 +47,7 @@ export async function isolateState(
     console.log(
       `Profile '${profileName}' already keeps state per project${
         plan === 'project-has-state'
-          ? `, and ${projectDir} has its own`
+          ? `, and ${projectDir} has its own (to replace it with the shared one, run 'ccpod state clear' there first)`
           : '; there is no shared history left to copy'
       }. Nothing to do.`,
     );

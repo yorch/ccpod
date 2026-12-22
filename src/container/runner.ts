@@ -159,6 +159,7 @@ function withPortsLock<T>(
 ): Promise<T> {
   return withProcessLock(`ports:${spec.labels[LABEL_PROJECT]}`, fn, {
     label: 'port',
+    optional: true,
     root: join(getCcpodHome(), 'locks'),
     waitMs: PORTS_LOCK_WAIT_MS,
   });

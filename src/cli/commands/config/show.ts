@@ -172,6 +172,7 @@ export default defineCommand({
 
     const profileMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
     const claudeMd = planClaudeMd({
+      claudeArgs: merged.claudeArgs,
       isolation: profile.isolation,
       mode: projectConfig?.config?.claudeMd,
       profileMd,

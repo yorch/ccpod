@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -44,6 +45,19 @@ function run(
 }
 
 describe('writeMergedConfig', () => {
+  it('skips a FIFO instead of waiting for it', () => {
+    const profileDir = makeTempDir();
+    execFileSync('mkfifo', [join(profileDir, 'pipe')]);
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const out = run(profileDir, 'fifo', {});
+      expect(existsSync(join(out, 'pipe'))).toBe(false);
+      expect(warn.mock.calls[0]?.[0]).toContain('not a regular file');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('refuses a config directory that contains its own output', () => {
     expect(() => writeMergedConfig(tmpdir(), '', {})).toThrow(
       'contains the system temp directory',

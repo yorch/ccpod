@@ -29,6 +29,44 @@ export async function ensureImage(
   await pullImage(image, deps);
 }
 
+const NETWORK_FILTERS_FORMAT =
+  '{{index .Config.Labels "ccpod.network-filters"}}';
+
+/** The label came with 0.9; a cached image is otherwise never replaced. */
+export async function warnOutdatedImage(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+): Promise<void> {
+  const { exitCode, stdout } = await deps.dockerExec([
+    'image',
+    'inspect',
+    '--format',
+    NETWORK_FILTERS_FORMAT,
+    image,
+  ]);
+  if (exitCode === 0 && !stdout.includes('address')) {
+    console.error(
+      `Warning: the local copy of ${image} is older than this ccpod, and lacks some of its fixes. Update it with 'ccpod image pull'.`,
+    );
+  }
+}
+
+/** Get the newest version; a copy that only exists here is kept. */
+export async function updateImage(
+  image: string,
+  deps: ImageDeps = defaultDeps,
+): Promise<void> {
+  try {
+    await pullImage(image, deps);
+  } catch (err) {
+    const { exitCode } = await deps.dockerExec(['image', 'inspect', image]);
+    if (exitCode !== 0) {
+      throw err;
+    }
+    console.warn(`Warning: could not pull ${image}; keeping the local copy.`);
+  }
+}
+
 /** An older image would silently filter by address instead. */
 export async function assertHostnameFilterSupport(
   image: string,
@@ -38,7 +76,7 @@ export async function assertHostnameFilterSupport(
     'image',
     'inspect',
     '--format',
-    '{{index .Config.Labels "ccpod.network-filters"}}',
+    NETWORK_FILTERS_FORMAT,
     image,
   ]);
   if (exitCode !== 0) {

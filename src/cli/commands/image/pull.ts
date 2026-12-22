@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { loadProfileConfig } from '../../../config/loader.ts';
-import { ensureImage } from '../../../image/manager.ts';
+import { ensureImage, updateImage } from '../../../image/manager.ts';
 import { getProfileDir } from '../../../profile/manager.ts';
 import { rejectExtraPositionals } from '../../args.ts';
 import { exitWithError } from '../../errors.ts';
@@ -11,7 +11,7 @@ export default defineCommand({
   args: {
     force: {
       default: false,
-      description: 'Force re-pull even if image exists',
+      description: 'Fail if the pull fails, even if a local copy exists',
       type: 'boolean',
     },
     profile: { description: 'Profile name', type: 'string' },
@@ -35,7 +35,7 @@ export default defineCommand({
       );
     }
 
-    await ensureImage(image, args.force ?? false);
+    await (args.force ? ensureImage(image, true) : updateImage(image));
     console.log(chalk.green(`\n✓ Image ready: ${image}`));
   },
 });

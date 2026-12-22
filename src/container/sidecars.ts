@@ -108,6 +108,7 @@ export async function startSidecars(
     () => startOrdered(orderedServices, networkName, profileName, projectHash),
     {
       label: 'sidecar start',
+      optional: true,
       root: join(getCcpodHome(), 'locks'),
       waitMs: SIDECAR_LOCK_WAIT_MS,
     },

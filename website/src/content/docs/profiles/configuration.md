@@ -156,6 +156,7 @@ Things to know in such a session:
 
 - The container can write to the whole shared repository, hooks and config included, as it can in an ordinary checkout. In a worktree that also affects the main checkout. For a submodule only its own part is mounted.
 - Your other worktrees are mounted read-only and cannot be removed from inside. This also means `git worktree add` and `git gc` fail there: run them on the host.
+- In an ordinary checkout, do not run `git worktree prune` in the container: worktrees that are not inside the project look deleted from there, and git would drop their index and `HEAD`. (`git gc` is safe with the current image.)
 - Run `git submodule update --init` on the host. A submodule set up inside the container gets a path that only works there.
 - Repositories created with `worktree.useRelativePaths` (git 2.48 or later) need the same git version in the image.
 - The entrypoint has to support this, so rebuild custom images that carry an older copy.

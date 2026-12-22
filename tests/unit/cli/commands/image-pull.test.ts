@@ -72,20 +72,16 @@ const run = (force = false) =>
 const pulls = () => dockerSpawnMock.mock.calls.map((c) => c[0]);
 
 describe('ccpod image pull', () => {
-  it('pulls the profile image only when it is missing', async () => {
+  it('pulls the profile image, also when it is present', async () => {
     profile('  use: example.test/img:1');
-    await run();
-    expect(pulls()).toEqual([]);
-
-    present = false;
     await run();
     expect(pulls()).toEqual([['pull', 'example.test/img:1']]);
   });
 
-  it('pulls a present image again with --force', async () => {
+  it('fails with --force when the pull fails, although it is present', async () => {
     profile('  use: example.test/img:1');
-    await run(true);
-    expect(pulls()).toEqual([['pull', 'example.test/img:1']]);
+    pullExit = 1;
+    await expect(run(true)).rejects.toThrow(/docker pull failed/);
   });
 
   it('fails when the pull fails', async () => {

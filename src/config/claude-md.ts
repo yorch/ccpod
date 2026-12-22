@@ -1,5 +1,5 @@
 import { lstatSync, readlinkSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { mergeClaudes } from './merger.ts';
 import { readProjectFileIfExists } from './project-files.ts';
 
@@ -18,6 +18,7 @@ export interface ClaudeMdPlan {
  * approval Claude asks for.
  */
 export function planClaudeMd(opts: {
+  claudeArgs?: string[];
   isolation: boolean;
   mode?: 'append' | 'override';
   profileMd: string | null;
@@ -33,7 +34,9 @@ export function planClaudeMd(opts: {
   if (!projectMd) {
     return { mode, project: null, userLevel: profileMd };
   }
-  const native = resolvesInContainer(path);
+  const native =
+    readsProjectFiles(opts.claudeArgs ?? []) &&
+    resolvesInContainer(opts.projectDir, 'CLAUDE.md');
   if (native) {
     return {
       mode,
@@ -48,15 +51,52 @@ export function planClaudeMd(opts: {
   };
 }
 
-// An absolute link names a host path, which does not exist in the container.
-function resolvesInContainer(path: string): boolean {
-  let current = path;
-  while (lstatSync(current).isSymbolicLink()) {
-    const target = readlinkSync(current);
+/** Claude skips project files when its setting sources leave `project` out. */
+function readsProjectFiles(claudeArgs: string[]): boolean {
+  const flag = '--setting-sources';
+  let sources: string | undefined;
+  claudeArgs.forEach((arg, i) => {
+    if (arg === flag) {
+      sources = claudeArgs[i + 1];
+    } else if (arg.startsWith(`${flag}=`)) {
+      sources = arg.slice(flag.length + 1);
+    }
+  });
+  return (
+    sources === undefined ||
+    sources
+      .split(',')
+      .map((s) => s.trim())
+      .includes('project')
+  );
+}
+
+// Follows every link on the way, as the container does with only the project
+// mounted: an absolute one names a host path, and `..` may lead out of it.
+function resolvesInContainer(projectDir: string, name: string): boolean {
+  const done: string[] = [];
+  const todo = name.split('/');
+  while (todo.length > 0) {
+    const part = todo.shift();
+    if (part === undefined || part === '' || part === '.') {
+      continue;
+    }
+    if (part === '..') {
+      if (done.pop() === undefined) {
+        return false;
+      }
+      continue;
+    }
+    const path = join(projectDir, ...done, part);
+    if (!lstatSync(path).isSymbolicLink()) {
+      done.push(part);
+      continue;
+    }
+    const target = readlinkSync(path);
     if (isAbsolute(target)) {
       return false;
     }
-    current = join(dirname(current), target);
+    todo.unshift(...target.split('/'));
   }
   return true;
 }

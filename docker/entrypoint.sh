@@ -493,6 +493,11 @@ save_auth() {
   if cmp -s "$_src" "${SEED_DIR}/${_name}"; then
     return 0
   fi
+  # Cut short, or emptied: no reason to drop what the host has. (Without jq,
+  # .claude.json is copied as it is.)
+  if command -v jq >/dev/null 2>&1 && ! jq -e 'type == "object"' "$_src" >/dev/null 2>&1; then
+    return 0
+  fi
   # What the host has now, which another container may have changed meanwhile.
   _cur="${SEED_DIR}/current"
   echo '{}' > "$_cur"

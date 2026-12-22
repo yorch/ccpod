@@ -75,6 +75,12 @@ enabled="$(docker run --rm -e CCPOD_PLUGINS_TO_INSTALL=a,b@m,off@m -v "$CONFIG:/
 [ "$enabled" = '{"a@m":true,"b@m":true,"off@m":false}' ] || fail "declared plugins are not enabled: $enabled"
 rm "$CONFIG/settings.json"
 
+# A session that leaves a broken file does not replace the saved one.
+before="$(cat "$CREDS/.claude.json")"
+in_container a "echo '{\"a\":' > ~/.claude.json"
+in_container a ': > ~/.claude.json'
+[ "$(cat "$CREDS/.claude.json")" = "$before" ] || fail "a broken .claude.json was saved"
+
 # Token auth: the saved Claude login stays out, MCP logins and settings do not.
 echo '{"claudeAiOauth":{"refreshToken":"HOST","expiresAt":2000000000005},"mcpOAuth":{"m":1}}' > "$CREDS/.credentials.json"
 token_mode() {
