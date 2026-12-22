@@ -8,12 +8,15 @@ export function hostBind(
   target: string,
   mode: 'ro' | 'rw',
 ): string {
-  if (!source.includes(':')) {
+  if (!`${source}${target}`.includes(':')) {
     return `${source}:${target}:${mode}`;
   }
   // --mount takes one CSV record, in which any quote must be doubled.
-  const field = `"source=${source.replaceAll('"', '""')}"`;
-  return `type=bind,${field},target=${target}${mode === 'ro' ? ',readonly' : ''}`;
+  const field = (key: string, value: string) =>
+    key === 'source' || /[",]/.test(value)
+      ? `"${key}=${value.replaceAll('"', '""')}"`
+      : `${key}=${value}`;
+  return `type=bind,${field('source', source)},${field('target', target)}${mode === 'ro' ? ',readonly' : ''}`;
 }
 
 /** Docker flags for binds made by hostBind, or `volume:target` strings. */

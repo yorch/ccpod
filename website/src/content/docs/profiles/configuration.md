@@ -35,6 +35,9 @@ ssh:
   agentForward: true            # forward SSH_AUTH_SOCK
   mountSshDir: false            # mount ~/.ssh read-only
 
+git:
+  identity: true                # commit as the host's global user.name / user.email
+
 network:
   policy: full                  # "full" | "restricted"
   allow: []                     # domains/IPs allowed in restricted mode
@@ -139,6 +142,23 @@ plugins:
 | `agentForward` | `true` | Forwards your SSH agent into the container, and mounts `~/.ssh/known_hosts` read-only. See [SSH](../../features/ssh/). Not supported with Podman (skipped with a warning). |
 | `mountSshDir` | `false` | Mounts `~/.ssh` read-only. Skipped with a warning if it does not exist. |
 
+### `git`
+
+| Field | Default | Notes |
+|---|---|---|
+| `identity` | `true` | Uses `user.name` and `user.email` from your global git config (includes are followed) for commits made in the container. Nothing else is copied. It is the lowest layer: the repo's own config, `init` commands and `GIT_AUTHOR_*` variables win. Set `false` to keep your name and email out of the container. |
+| `worktree` | `true`, or `false` with `isolation: true` | When the project is a linked worktree or a submodule, its `.git` is a file that points at a repository elsewhere. This mounts that repository read-write so git works. |
+
+ccpod mounts the repository only if the repository itself lists the project as its worktree or submodule, so a `.git` file in a cloned repo cannot name some other directory. Otherwise it prints a warning with the reason and starts without the mount. After moving a worktree or its repository, run `git worktree repair` on the host.
+
+Things to know in such a session:
+
+- The container can write to the whole shared repository, hooks and config included, as it can in an ordinary checkout. In a worktree that also affects the main checkout. For a submodule only its own part is mounted.
+- Your other worktrees are mounted read-only and cannot be removed from inside. This also means `git worktree add` and `git gc` fail there: run them on the host.
+- Run `git submodule update --init` on the host. A submodule set up inside the container gets a path that only works there.
+- Repositories created with `worktree.useRelativePaths` (git 2.48 or later) need the same git version in the image.
+- The entrypoint has to support this, so rebuild custom images that carry an older copy.
+
 ### `network`
 
 | Field | Notes |
@@ -219,7 +239,7 @@ A list of shell commands run inside the container as the `node` user in `/worksp
 ```yaml
 init:
   - npm install
-  - git config --global user.email "dev@example.com"
+  - git config --global pull.rebase true
 ```
 
 Merge behaviour: in `deep` mode (default) profile commands run first, project commands appended. In `override` mode, project commands replace profile commands entirely. When `isolation: true`, project `init` is ignored.
@@ -232,6 +252,8 @@ Default `false`. When `true`, the profile ignores **all** project-level config f
 - Project `CLAUDE.md`
 - Project `.claude/` (settings, hooks, skills): Claude Code is started with `--setting-sources user`
 - Project `.mcp.json` (MCP port auto-detection)
+
+It also turns off `git.worktree` unless you set that explicitly.
 
 The profile config is used as-is. Useful for security-sensitive profiles where you want a guaranteed, unmodifiable environment regardless of the repo being run.
 

@@ -120,6 +120,45 @@ done
 rm -rf "${CLAUDE_DIR}/history.jsonl"
 ln -s /ccpod/state/history.jsonl "${CLAUDE_DIR}/history.jsonl"
 
+# 5. Git. System-level config is the lowest layer: the repo's own config, a
+# mounted ~/.gitconfig and init commands all override it.
+if command -v git >/dev/null 2>&1; then
+  # Empty environment and cwd /: root's git must not act on GIT_* variables the
+  # project may set (GIT_TRACE names a file to write to) or on its repository.
+  system_git_config() {
+    env -i PATH="${PATH}" git -C / config --file /etc/gitconfig "$@" 2>/dev/null
+  }
+  git_default() {
+    system_git_config --get "$1" >/dev/null || system_git_config "$1" "$2" || \
+      echo "ccpod: warning: could not set git $1" >&2
+  }
+  [ -z "${CCPOD_GIT_USER_NAME}" ] || git_default user.name "${CCPOD_GIT_USER_NAME}"
+  [ -z "${CCPOD_GIT_USER_EMAIL}" ] || git_default user.email "${CCPOD_GIT_USER_EMAIL}"
+  # Worktrees of this repo elsewhere on the host look deleted from in here.
+  git_default gc.worktreePruneExpire never
+  # With the other worktrees mounted read-only, gc fails and leaves a gc.log
+  # that also stops the host's automatic gc.
+  [ -z "${CCPOD_GIT_DIR}" ] || git_default gc.auto 0
+fi
+# The project is a worktree or submodule: its repository is mounted below
+# /ccpod/git, at the same place relative to the project as on the host. Link the
+# project there too, for paths from the repository to it (core.worktree).
+if [ -n "${CCPOD_GIT_PROJECT}" ] && [ ! -e "/ccpod/git/${CCPOD_GIT_PROJECT}" ]; then
+  mkdir -p "$(dirname "/ccpod/git/${CCPOD_GIT_PROJECT}")"
+  ln -s /workspace "/ccpod/git/${CCPOD_GIT_PROJECT}"
+fi
+# Submodules inside the project have `../../..` paths to the repository, which
+# end at / in here. Only these two directories: a complete repository at /.git
+# would be picked up by git everywhere in the container.
+if [ -n "${CCPOD_GIT_DIR}" ]; then
+  for dir in modules worktrees; do
+    if [ -d "/ccpod/git/${CCPOD_GIT_DIR}/${dir}" ] && [ ! -e "/${CCPOD_GIT_DIR}/${dir}" ]; then
+      mkdir -p "/${CCPOD_GIT_DIR}"
+      ln -s "/ccpod/git/${CCPOD_GIT_DIR}/${dir}" "/${CCPOD_GIT_DIR}/${dir}"
+    fi
+  done
+fi
+
 # Fix ownership so the node user can read/write everything. /ccpod/credentials
 # is deliberately excluded: only root reads/writes it (cp in above, cp out at
 # exit), and it is a host bind mount — chown-ing it would hand a 0700 host
@@ -127,7 +166,7 @@ ln -s /ccpod/state/history.jsonl "${CLAUDE_DIR}/history.jsonl"
 # host uid on Linux, so chown-ing the state bind mount is a no-op there.)
 chown -R node:node "${CLAUDE_DIR}" "${NODE_HOME}" /ccpod/plugins /ccpod/state 2>/dev/null || true
 
-# 4b. SSH: let `node` use what the host shared.
+# 5b. SSH: let `node` use what the host shared.
 if [ -f /etc/ssh/ssh_known_hosts2 ] && ! "${GOSU}" node test -r /etc/ssh/ssh_known_hosts2; then
   # A 0600 file of another uid (root on the host): give ssh a readable copy.
   cat /etc/ssh/ssh_known_hosts2 >> /etc/ssh/ssh_known_hosts && \
@@ -164,7 +203,7 @@ elif [ -n "${SSH_AUTH_SOCK}" ] && [ "$(stat -c %u "${SSH_AUTH_SOCK}")" != "$(id 
   fi
 fi
 
-# 5. Run user-defined init commands (as node user, in /workspace)
+# 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
   echo "ccpod: running init commands..." >&2
@@ -176,7 +215,7 @@ if [ -f /ccpod/config/post-init.sh ]; then
   }
 fi
 
-# 6. Delta-install missing plugins (comma-separated list from env)
+# 7. Delta-install missing plugins (comma-separated list from env)
 if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
   for plugin in $(printf '%s' "${CCPOD_PLUGINS_TO_INSTALL}" | tr ',' '\n'); do
     # Installed plugins are the keys of this file: "name@marketplace".
@@ -209,7 +248,7 @@ if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
     echo "ccpod: warning: could not enable the profile's plugins" >&2
 fi
 
-# 7. Network restriction — apply iptables rules before launching claude (requires root)
+# 8. Network restriction — apply iptables rules before launching claude (requires root)
 if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   # Fail CLOSED: a restricted profile must never silently run wide open. If the
   # firewall cannot be enforced, abort rather than expose the credential-bearing

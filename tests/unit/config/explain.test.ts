@@ -64,6 +64,7 @@ describe('config explain', () => {
         claudeArgs: 'profile',
         claudeMd: 'profile, and project CLAUDE.md (read by Claude itself)',
         env: 'profile entries, then eligible project entries (values never resolved)',
+        git: 'profile',
         image: 'profile',
         init: 'profile',
         isolation: 'profile',

@@ -10,6 +10,7 @@ export const CONTAINER_CONFIG_DIR = '/ccpod/config';
 export const CONTAINER_CREDENTIALS_DIR = '/ccpod/credentials';
 export const CONTAINER_PLUGINS_DIR = '/ccpod/plugins';
 export const CONTAINER_STATE_DIR = '/ccpod/state';
+export const CONTAINER_GIT_ROOT = '/ccpod/git';
 
 // Names of the docker objects ccpod creates. Existing installs have objects
 // under these names, and `ccpod prune` finds them by prefix.

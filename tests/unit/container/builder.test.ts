@@ -51,6 +51,23 @@ describe('buildContainerSpec', () => {
     expect(spec.name).toBe(`ccpod-testprof-${PROJECT_HASH}`);
   });
 
+  it('adds the git mounts and variables, and lets forwarded env set neither', () => {
+    const spec = buildContainerSpec(
+      makeConfig({
+        env: { CCPOD_GIT_DIR: 'evil' },
+        git: {
+          binds: ['/r/.git:/ccpod/git/.git:rw'],
+          env: ['CCPOD_GIT_DIR=a'],
+        },
+      }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(spec.binds).toContain('/r/.git:/ccpod/git/.git:rw');
+    expect(spec.env).toContain('CCPOD_GIT_DIR=a');
+    expect(spec.secretEnv).toEqual({});
+  });
+
   it('includes workspace, config, and credentials binds', () => {
     const spec = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
     expect(

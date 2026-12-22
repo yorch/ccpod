@@ -107,6 +107,10 @@ export default defineCommand({
       autoDetectMcp: merged.autoDetectMcp,
       claudeArgs: merged.claudeArgs,
       env: envDisplay,
+      git: {
+        identity: profile.git.identity,
+        worktree: profile.git.worktree ?? !profile.isolation,
+      },
       image:
         merged.image === 'build'
           ? `build (${resolveProfileDockerfile(merged.dockerfile ?? 'Dockerfile', profileName)})`

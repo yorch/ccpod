@@ -183,6 +183,21 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push(`  mountSshDir: ${profile.ssh?.mountSshDir ?? false}`);
   s.push('');
 
+  s.push('# Git in the container.');
+  s.push(
+    "# identity: use the host's global user.name and user.email for commits",
+  );
+  s.push(
+    '# worktree: mount the repository when the project is a git worktree or submodule',
+  );
+  s.push('#           (default: true, or false with isolation: true)');
+  s.push('git:');
+  s.push(`  identity: ${profile.git?.identity ?? true}`);
+  if (profile.git?.worktree !== undefined) {
+    s.push(`  worktree: ${profile.git.worktree}`);
+  }
+  s.push('');
+
   s.push('# Session state persistence across container restarts.');
   s.push(
     '# ephemeral:  conversation history and todos lost when container is removed',

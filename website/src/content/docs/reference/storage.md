@@ -22,6 +22,7 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 ├── credentials/
 │   ├── default/                    # auth tokens for "default" profile
 │   └── team/                       # auth tokens for "team" profile
+├── git-links/<projectHash>/        # link files mounted into worktree and submodule sessions
 └── state/                          # only when state: persistent
     ├── default/                    # projects, todos, statsig for "default"
     │   └── <projectHash>/          # per-project dirs when stateIsolation: per-project
@@ -62,6 +63,7 @@ Inside a Claude container:
 | `/ccpod/credentials` | `~/.ccpod/credentials/<profile>/` | rw bind |
 | `/ccpod/plugins` | `ccpod-plugins-<profile>` | volume |
 | `/ccpod/state` | `~/.ccpod/state/<profile>/` *or* tmpfs | rw bind / tmpfs |
+| `/ccpod/git/...` | the repository of a linked worktree or submodule, see [`git`](../../profiles/configuration/#git) | rw bind, other worktrees ro |
 
 ## Project files
 

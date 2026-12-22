@@ -75,6 +75,7 @@ describe('ccpod config show', () => {
           'autoDetectMcp',
           'claudeArgs',
           'env',
+          'git',
           'image',
           'init',
           'isolation',

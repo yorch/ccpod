@@ -36,6 +36,8 @@ export interface ResolvedConfig {
   claudeArgs: string[];
   dockerfile?: string;
   env: Record<string, string>;
+  /** Mounts and entrypoint variables that make git usable in the container. */
+  git?: { binds: string[]; env: string[] };
   image: string;
   init: string[];
   mergedConfigDir: string;

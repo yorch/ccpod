@@ -80,6 +80,10 @@ export interface ProfileConfig {
     agentForward: boolean;
     mountSshDir: boolean;
   };
+  git: {
+    identity: boolean;
+    worktree?: boolean;         // default: !isolation
+  };
   isolation: boolean;
   network: {
     policy: NetworkPolicy;
@@ -121,6 +125,7 @@ export interface ResolvedConfig {
   ports: PortMapping[];
   services: Record<string, ServiceConfig>;
   env: Record<string, string>;
+  git?: { binds: string[]; env: string[] };
   init: string[];
   plugins: string[];
   mergedConfigDir: string;
@@ -241,6 +246,20 @@ A repo's `.ccpod.yml` ships with the codebase being run inside the sandbox, so i
 - A profile's relative `image.dockerfile` resolves against the profile directory, never the project.
 
 To opt out, the profile may set `allowProjectHostMounts: true` (for sidecar volumes/ports), `allowProjectInit: true` (for init commands), `allowProjectServices: true` (for project-declared sidecar services), or list host variable names in `allowProjectEnvForward: [NAME, ...]` (bare `NAME` forwarding from project env). The booleans default to `false`; the list defaults to empty. There is no opt-out for the network or main-container port controls — they are always profile-owned.
+
+### Git worktrees, submodules and identity
+
+`src/container/git-mount.ts` handles a project whose `.git` is a file. The file is untrusted, so its target is mounted only when the target points back:
+
+- Linked worktree: the resolved git directory is `<common>/worktrees/<name>`, its `gitdir` file names exactly this project's `.git`, its `commondir` resolves to `<common>`, and `<common>` is named `.git`, `.bare` or `*.git`.
+- Submodule: the resolved git directory is under a `.git/modules/`, and its `core.worktree` resolves to the project.
+- Both: compared by real path, link files are regular files, everything belongs to the current user (the project's owner when running as root), the directory looks like a repository and does not contain the home directory.
+
+A check followed by a mount can race: a process that can rename the repository directory between the two (another running session with a parent directory mounted) could swap it. The same holds for the project directory itself.
+
+The repository is mounted below `/ccpod/git`, at its host position relative to the project. ccpod mounts its own copies of `.git` and `<gitdir>/gitdir` over the originals, holding container paths, so git sees a consistent worktree and the host's files are never rewritten. `<common>/worktrees` is mounted read-only with this worktree's directory writable on top. The entrypoint (`CCPOD_GIT_DIR`, `CCPOD_GIT_PROJECT`) adds symlinks so that relative paths between repository, project and submodules resolve.
+
+The identity (`src/container/git-config.ts`) travels as `CCPOD_GIT_USER_NAME` and `CCPOD_GIT_USER_EMAIL`; the entrypoint writes it to `/etc/gitconfig` unless the image sets one. There it also sets `gc.worktreePruneExpire=never`: the host's other worktrees look deleted from inside, and `git gc` would drop them. An explicit `git worktree prune` in an ordinary checkout still does.
 
 ### Updater integrity
 

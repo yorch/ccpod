@@ -7,6 +7,7 @@ import {
   mock,
   spyOn,
 } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -277,6 +278,54 @@ describe('setupContainer and the project', () => {
     const project = writeFiles({ isolation: true });
     const { config } = await setupContainer({ profile: 'p' }, project);
     expect(config.claudeArgs).toEqual(['--setting-sources', 'user']);
+  });
+
+  it('mounts the repository of a worktree unless isolated or turned off', async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        { cwd, stdio: 'pipe' },
+      );
+    const main = join(tmpDir, 'main');
+    const project = join(tmpDir, 'wt');
+    mkdirSync(main);
+    git(main, 'init', '-q');
+    git(main, 'commit', '-q', '--allow-empty', '-m', 'first');
+    git(main, 'worktree', 'add', '-q', project);
+    const gitconfig = join(tmpDir, 'gitconfig');
+    writeFileSync(gitconfig, '[user]\nname = Host\n');
+    const savedGlobal = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gitconfig;
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const setup = async (profile: object) => {
+      writeFiles(profile);
+      const { config } = await setupContainer({ profile: 'p' }, project);
+      return {
+        identity: config.git?.env.includes('CCPOD_GIT_USER_NAME=Host'),
+        mounted: (config.git?.binds.length ?? 0) > 0,
+      };
+    };
+    try {
+      expect(await setup({})).toEqual({ identity: true, mounted: true });
+      expect(await setup({ isolation: true })).toEqual({
+        identity: true,
+        mounted: false,
+      });
+      expect(await setup({ git: { worktree: true }, isolation: true })).toEqual(
+        { identity: true, mounted: true },
+      );
+      expect(
+        await setup({ git: { identity: false, worktree: false } }),
+      ).toEqual({ identity: false, mounted: false });
+    } finally {
+      warn.mockRestore();
+      if (savedGlobal === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = savedGlobal;
+      }
+    }
   });
 
   it('publishes a host port once, the profile winning over .mcp.json', async () => {

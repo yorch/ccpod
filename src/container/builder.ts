@@ -193,6 +193,8 @@ export function buildContainerSpec(
     );
   }
 
+  binds.push(...(config.git?.binds ?? []));
+
   const tmpfs: Record<string, string> = {};
   if (config.state === 'ephemeral') {
     tmpfs[CONTAINER_STATE_DIR] = 'rw,noexec,nosuid,size=256m';
@@ -243,6 +245,8 @@ export function buildContainerSpec(
   // Every project is mounted at /workspace, so the entrypoint needs this to
   // tell one project's Claude trust decisions from another's.
   env.push(`CCPOD_PROJECT_HASH=${hash}`);
+
+  env.push(...(config.git?.env ?? []));
 
   if (isProxyAuth) {
     env.push('CCPOD_PROXY_AUTH=1');

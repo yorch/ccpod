@@ -19,6 +19,8 @@ import { expandPermissionsPreset } from '../../config/permissions.ts';
 import { readProjectFileIfExists } from '../../config/project-files.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
 import { computeProjectHash } from '../../container/builder.ts';
+import { resolveGitIdentityEnv } from '../../container/git-config.ts';
+import { resolveGitMount } from '../../container/git-mount.ts';
 import {
   sidecarNetworkName,
   startSidecars,
@@ -204,6 +206,12 @@ export async function setupContainer(
   console.log(chalk.dim('Checking image...'));
   const image = await resolveImage(partial, profileName, args.rebuild ?? false);
 
+  const gitMount = resolveGitMount(
+    cwd,
+    profile.git.worktree ?? !profile.isolation,
+  );
+  const gitIdentity = profile.git.identity ? resolveGitIdentityEnv(cwd) : [];
+
   const config: ResolvedConfig = {
     ...partial,
     claudeArgs: [
@@ -213,6 +221,10 @@ export async function setupContainer(
       ...(args.claudeArgs ?? []),
     ],
     env,
+    git: {
+      binds: gitMount?.binds ?? [],
+      env: [...(gitMount?.env ?? []), ...gitIdentity],
+    },
     image,
     mergedConfigDir,
     ports: dedupePorts([...partial.ports, ...mcpPorts]),

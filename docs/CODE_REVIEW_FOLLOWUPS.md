@@ -7,13 +7,6 @@ real Docker.
 
 ## Needs a design decision
 
-- **Git worktrees and submodules do not work in the container.** `.git` is a
-  file pointing at a directory outside the project, which is not mounted. The
-  pointer is written by the repo, so mounting its target needs the user's
-  consent (a hostile `.git` file could name any host path).
-- **No git identity.** Commits made in the container fail until the profile
-  sets `user.name`/`user.email` through `init`. Forwarding only those two
-  values from the host would be a safe default.
 - **`network: restricted` filters addresses, not names.** Allowing a host behind
   a CDN allows its neighbours, and DNS queries remain a way out. A filtering
   HTTP proxy with a hostname allow-list would close both.

@@ -109,6 +109,13 @@ export const profileConfigSchema = z
     }),
     description: z.string().optional(),
     env: z.array(z.string()).default([]),
+    git: z
+      .object({
+        identity: z.boolean().default(true),
+        // Default: on, unless `isolation` is set.
+        worktree: z.boolean().optional(),
+      })
+      .default({ identity: true }),
     image: z
       .object({
         dockerfile: z.string().optional(),
