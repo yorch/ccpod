@@ -79,7 +79,7 @@ export function getCredentialsDir(profileName: string): string {
   return dir;
 }
 
-const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
+export const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 // Per-project state dirs record which project they belong to. The dir name is
 // only a hash of the project path, so without this `ccpod prune` cannot tell a

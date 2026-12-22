@@ -16,7 +16,13 @@ interface RiskyProfileFields {
   allowProjectHostMounts: boolean;
   allowProjectInit: boolean;
   allowProjectServices: boolean;
-  auth?: { keyFile?: string };
+  auth?: {
+    keyEnv?: string;
+    keyFile?: string;
+    tokenEnv?: string;
+    tokenFile?: string;
+    type?: string;
+  };
   claudeArgs?: string[];
   config: { path?: string; repo?: string };
   env: string[];
@@ -103,6 +109,19 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.auth?.keyFile) {
     out.push(`reads its API key from ${profile.auth.keyFile}`);
+  }
+  // Another variable than the usual one could be any secret of yours.
+  if (
+    profile.auth?.type === 'api-key' &&
+    profile.auth.keyEnv &&
+    profile.auth.keyEnv !== 'ANTHROPIC_API_KEY'
+  ) {
+    out.push(`uses your host env var ${profile.auth.keyEnv} as its API key`);
+  }
+  if (profile.auth?.type === 'oauth-token') {
+    out.push(
+      `uses your long-lived Claude token from ${[profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN', profile.auth.tokenFile].filter(Boolean).join(' or ')} (readable inside the container)`,
+    );
   }
   const literalEnv = profile.env.filter(
     (e) => e.includes('=') && !/\$\{/.test(e),

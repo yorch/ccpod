@@ -195,6 +195,39 @@ describe('setupContainer error handling (M7)', () => {
     ).rejects.toThrow(/prior interactive login/);
   });
 
+  it('needs the long-lived token for run, but not for shell', async () => {
+    const profileDir = join(tmpDir, 'profiles', 'tok');
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(
+      join(profileDir, 'profile.yml'),
+      yamlStringify({
+        auth: { tokenEnv: 'CCPOD_TEST_TOKEN', type: 'oauth-token' },
+        config: { path: '/tmp', source: 'local' },
+        name: 'tok',
+      }),
+    );
+    const args = { envArgs: ['ANTHROPIC_API_KEY=other'], profile: 'tok' };
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(setupContainer(args, tmpDir)).rejects.toThrow(
+        /CCPOD_TEST_TOKEN is not set/,
+      );
+      const shell = await setupContainer(
+        { ...args, allowMissingAuth: true },
+        tmpDir,
+      );
+      expect(shell.config.env).toEqual({});
+      process.env.CCPOD_TEST_TOKEN = 'sk-ant-oat01-x';
+      const run = await setupContainer(args, tmpDir);
+      expect(run.config.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x',
+      });
+    } finally {
+      delete process.env.CCPOD_TEST_TOKEN;
+      warn.mockRestore();
+    }
+  });
+
   it('rejects invalid profile name via validateProfileArg', async () => {
     // validateProfileArg calls process.exit(1) — spy on it to throw instead
     const exitSpy = spyOn(process, 'exit').mockImplementation((() => {

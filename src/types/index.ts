@@ -17,7 +17,9 @@ export type ServiceConfig = z.input<typeof serviceConfigSchema>;
 // Auth as carried on ResolvedConfig: the schema applies a keyEnv default, but
 // resolved/test configs may omit it.
 type AuthConfig = Pick<ProfileConfig['auth'], 'type'> &
-  Partial<Pick<ProfileConfig['auth'], 'keyEnv' | 'keyFile'>>;
+  Partial<
+    Pick<ProfileConfig['auth'], 'keyEnv' | 'keyFile' | 'tokenEnv' | 'tokenFile'>
+  >;
 
 interface PortMapping {
   container: number;

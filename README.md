@@ -62,7 +62,7 @@ image:
   # dockerfile: Dockerfile          # relative to the profile directory
 
 auth:
-  type: api-key              # "api-key" | "oauth" | "proxy"
+  type: api-key              # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY  # env var to read key from
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be a regular file under ~/.ccpod (symlinks rejected)
 
@@ -127,7 +127,7 @@ env:
 | Asset | Default behavior |
 |-------|-----------------|
 | `settings.json`, skills, hooks | Not merged: the profile's become the user-level config, and Claude Code reads the project's `.claude/` itself |
-| `CLAUDE.md` | Profile content first, project appended (or `override` to replace) |
+| `CLAUDE.md` | Claude reads both, the profile's first (or only the project's with `override`) |
 | plugins | Profile-only (`plugins:` in `profile.yml`); projects cannot change the `plugins:` install list |
 | `services` | Combined by name, a project service replacing the profile's of the same name — but project sidecars are ignored unless the profile sets `allowProjectServices: true` |
 | `env` | Union of both lists (project bare-name forwards need `allowProjectEnvForward`) |

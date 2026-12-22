@@ -52,7 +52,7 @@ If no profile is specified and the `default` profile doesn't exist, an interacti
 
 ### 3. Merge
 
-`src/config/merger.ts` combines profile + project per the documented [merge strategies](../../project-config/merge/). `CLAUDE.md` files are handled separately by `mergeClaudes()` (append vs. override).
+`src/config/merger.ts` combines profile + project per the documented [merge strategies](../../project-config/merge/). `CLAUDE.md` is handled separately by `planClaudeMd()` (`src/config/claude-md.ts`): ccpod writes the profile's file, and Claude reads the project's itself.
 
 ### 4. Auth
 
@@ -85,7 +85,7 @@ The base image (`ghcr.io/yorch/ccpod`) ships an entrypoint that assembles `~/.cl
 /ccpod/config       → copied into ~/.claude (settings, CLAUDE.md, skills, hooks)
 /ccpod/credentials  → copied (overlays config defaults if same filename)
 /ccpod/plugins      → symlinked as ~/.claude/plugins
-/ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/)
+/ccpod/state        → symlinked items (projects/, todos/, file-history/, plans/, tasks/, statsig/, history.jsonl)
                       only when state: persistent
 ```
 

@@ -25,7 +25,7 @@ image:
   # dockerfile: "{{profile_dir}}/Dockerfile"
 
 auth:
-  type: api-key                 # "api-key" | "oauth" | "proxy"
+  type: api-key                 # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY     # env var to read from (api-key only)
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be under ~/.ccpod (api-key only)
 
@@ -90,21 +90,37 @@ When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `cc
 
 | Field | Type | Notes |
 |---|---|---|
-| `type` | `api-key` \| `oauth` \| `proxy` | |
+| `type` | `api-key` \| `oauth` \| `oauth-token` \| `proxy` | |
 | `keyEnv` | string | Env var name to read on the host (`api-key` only). |
 | `keyFile` | string | File on the host to read (`api-key` only). Must be a path under `~/.ccpod/` (no `..`; any symlink below `~/.ccpod/` and any non-regular file is rejected, because the credentials dir is writable from the container); use `keyEnv` for keys stored elsewhere. |
+| `tokenEnv` | string | Env var name to read on the host (`oauth-token` only). Default `CLAUDE_CODE_OAUTH_TOKEN`. |
+| `tokenFile` | string | File on the host to read when `tokenEnv` is not set (`oauth-token` only). Same rules as `keyFile`. |
 
 For `oauth`, ccpod manages tokens in `~/.ccpod/credentials/<name>/`.
+
+For `oauth-token`, ccpod passes a long-lived token to Claude as `CLAUDE_CODE_OAUTH_TOKEN`. Create one with `claude setup-token` (Pro, Max, Team or Enterprise plan). It is valid for a year and is never refreshed, so it suits headless runs and several containers at once:
+
+```yaml
+auth:
+  type: oauth-token
+  tokenFile: ~/.ccpod/credentials/default/oauth_token   # chmod 600; or export CLAUDE_CODE_OAUTH_TOKEN
+```
+
+- A missing token, or an API key or refresh token in its place, stops `ccpod run` with an error that does not show the value.
+- Claude prefers `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` provider switches to this token. ccpod does not pass them on in this mode, and warns when it drops one. It also warns when the profile's `settings.json` sets one of them or an `apiKeyHelper`.
+- A saved login from an earlier `auth.type: oauth` stays on the host and does not enter the container.
+- Code in the container can read the token, as with an API key. Use `proxy` to keep the credential on the host.
+- `claude --bare` ignores this token, and it cannot fetch claude.ai connectors or start Remote Control sessions.
 
 For `proxy`, ccpod starts a local HTTP proxy that shares the host's OAuth session without copying credentials into the container. The container runs claude in API-key mode with a sentinel key, and the proxy injects the real OAuth bearer token into each request. This eliminates the refresh-token rotation race that occurs when multiple containers share the same OAuth login. The proxy holds the only refresh token, serializes refreshes with a single-flight lock, and writes refreshed tokens back to the host credential store (the Keychain on macOS, the credentials file elsewhere). Requires host OAuth credentials — run `claude /login` on the host first. If native `claude` runs concurrently on the host and refreshes the same OAuth session, the proxy re-reads the host credential store to recover, but a brief window of 401s is possible.
 
 ### `state`
 
-`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, todos, plans and file history survive across runs. Override per run with `--no-state`.
+`ephemeral` (default) wipes Claude history and session state when the container exits. `persistent` binds `~/.ccpod/state/<name>/` on the host into the container — history, prompt history, todos, plans and file history survive across runs. Override per run with `--no-state`.
 
 ### `stateIsolation`
 
-`per-profile` (the default when the field is absent) shares state across all projects using the same profile. `per-project`, which `ccpod init` writes into new profiles, isolates state per project — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
+`per-profile` (the default when the field is absent) shares state across all projects using the same profile. `per-project`, which `ccpod init` writes into new profiles, isolates state per project (`ccpod state isolate` switches an existing profile and keeps its history) — each project gets its own `~/.ccpod/state/<name>/<projectHash>/` directory, preventing cross-project state leakage. Only meaningful with `state: persistent`. See [State Persistence](../../features/state/) for details.
 
 ### `plugins`
 

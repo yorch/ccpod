@@ -67,16 +67,20 @@ const gitRepoSchema = z
     },
   );
 
-export const keyFileSchema = z
-  .string()
-  .min(1)
-  .refine(
-    (s) => (s === '~/.ccpod' || s.startsWith('~/.ccpod/')) && !s.includes('..'),
-    {
-      message:
-        'auth.keyFile must be a path under ~/.ccpod (e.g. ~/.ccpod/credentials/<profile>/key); use keyEnv for keys elsewhere',
-    },
-  );
+const secretFileSchema = (field: string, envField: string) =>
+  z
+    .string()
+    .min(1)
+    .refine(
+      (s) =>
+        (s === '~/.ccpod' || s.startsWith('~/.ccpod/')) && !s.includes('..'),
+      {
+        message: `auth.${field} must be a path under ~/.ccpod (e.g. ~/.ccpod/credentials/<profile>/key); use ${envField} for keys elsewhere`,
+      },
+    );
+
+export const keyFileSchema = secretFileSchema('keyFile', 'keyEnv');
+export const tokenFileSchema = secretFileSchema('tokenFile', 'tokenEnv');
 
 export const profileConfigSchema = z
   .object({
@@ -88,7 +92,11 @@ export const profileConfigSchema = z
       .object({
         keyEnv: z.string().default('ANTHROPIC_API_KEY'),
         keyFile: keyFileSchema.optional(),
-        type: z.enum(['api-key', 'oauth', 'proxy']).default('api-key'),
+        tokenEnv: z.string().min(1).optional(),
+        tokenFile: tokenFileSchema.optional(),
+        type: z
+          .enum(['api-key', 'oauth', 'oauth-token', 'proxy'])
+          .default('api-key'),
       })
       .default({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' }),
     claudeArgs: z.array(z.string()).default([]),

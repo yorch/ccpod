@@ -55,12 +55,28 @@ fi
 # SEED_DIR keeps what each file looked like at start, so the exit path can tell
 # whether this session changed it. Root-only: node must not be able to edit it.
 SEED_DIR="$(mktemp -d)"
+# Nothing asks for a login in these modes, so skip the onboarding (theme,
+# welcome, login method). The file exists already: Claude's installer creates it
+# in the image. $1: more jq to apply to it, $2: the value of $k in there.
+skip_onboarding() {
+  [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
+  jq --arg k "${2:-}" "{theme: \"dark\"} + . + {hasCompletedOnboarding: true} $1" \
+    "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
+    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json" || true
+}
 if [ -z "${CCPOD_PROXY_AUTH}" ]; then
   # /ccpod/credentials is writable by node (on Linux node is remapped to the
   # host uid), so never follow a symlink planted there.
   if [ -f /ccpod/credentials/.credentials.json ] && [ ! -L /ccpod/credentials/.credentials.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.credentials.json "${CLAUDE_DIR}/.credentials.json"
-    cp -P -f /ccpod/credentials/.credentials.json "${SEED_DIR}/.credentials.json"
+    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+      # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
+      # container, but not the MCP server logins next to it.
+      jq 'del(.claudeAiOauth)' /ccpod/credentials/.credentials.json \
+        > "${CLAUDE_DIR}/.credentials.json" 2>/dev/null || rm -f "${CLAUDE_DIR}/.credentials.json"
+    fi
+    [ ! -f "${CLAUDE_DIR}/.credentials.json" ] || \
+      cp -P -f "${CLAUDE_DIR}/.credentials.json" "${SEED_DIR}/.credentials.json"
   fi
   if [ -f /ccpod/credentials/.claude.json ] && [ ! -L /ccpod/credentials/.claude.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.claude.json "${NODE_HOME}/.claude.json"
@@ -79,16 +95,13 @@ if [ -z "${CCPOD_PROXY_AUTH}" ]; then
     fi
     cp -P -f "${NODE_HOME}/.claude.json" "${SEED_DIR}/.claude.json"
   fi
-elif [ -n "${ANTHROPIC_API_KEY}" ] && command -v jq >/dev/null 2>&1; then
-  # Nothing is persisted in proxy mode, so without this every start would repeat
-  # the onboarding (theme, welcome) and ask whether to use the per-run sentinel
-  # key. Claude identifies an approved key by its last 20 characters. The file
-  # exists already: Claude's installer creates it in the image.
-  [ -f "${NODE_HOME}/.claude.json" ] || echo '{}' > "${NODE_HOME}/.claude.json"
-  jq --arg k "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)" \
-    '{theme: "dark"} + . + {hasCompletedOnboarding: true, customApiKeyResponses: {approved: [$k], rejected: []}}' \
-    "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
-    cat "${SEED_DIR}/onboarded" > "${NODE_HOME}/.claude.json"
+  [ -z "${CCPOD_TOKEN_AUTH}" ] || skip_onboarding ''
+elif [ -n "${ANTHROPIC_API_KEY}" ]; then
+  # Nothing is persisted in proxy mode, so every start would also ask whether to
+  # use the per-run sentinel key. Claude identifies an approved key by its last
+  # 20 characters.
+  skip_onboarding '+ {customApiKeyResponses: {approved: [$k], rejected: []}}' \
+    "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)"
 fi
 
 # 3. Plugins — symlink named volume so installs persist across runs
@@ -102,6 +115,10 @@ for dir in projects todos statsig file-history plans tasks; do
   rm -rf "${CLAUDE_DIR}/${dir}"
   ln -sf "/ccpod/state/${dir}" "${CLAUDE_DIR}/${dir}"
 done
+# Prompt history. Claude appends to it through the link, and leaves out its own
+# clean-up of old prompts when the file is one (that would replace it).
+rm -rf "${CLAUDE_DIR}/history.jsonl"
+ln -s /ccpod/state/history.jsonl "${CLAUDE_DIR}/history.jsonl"
 
 # Fix ownership so the node user can read/write everything. /ccpod/credentials
 # is deliberately excluded: only root reads/writes it (cp in above, cp out at
@@ -340,6 +357,11 @@ save_auth() {
   _seed="${SEED_DIR}/${_name}"
   [ -f "$_seed" ] || echo '{}' > "$_seed"
   if [ "${_name}" = ".credentials.json" ]; then
+    # A /login in a token session must not become the profile's saved login.
+    if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+      jq 'del(.claudeAiOauth)' "$_src" > "${SEED_DIR}/no-login" 2>/dev/null || return 0
+      _src="${SEED_DIR}/no-login"
+    fi
     # Per section (Claude login, MCP logins): keep the host's unless this session
     # changed it, and never replace a Claude login by one that expires earlier.
     if jq -n --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
@@ -370,7 +392,16 @@ save_auth() {
   # Written by root: give it to whoever owns the directory on the host.
   chown -h --reference=/ccpod/credentials "$_dst" 2>/dev/null || true
 }
+# If a Claude version replaced the history link by a file after all, bring what
+# is new in it back to the state. As node, which can write to both places.
+save_history() {
+  if [ -f "${CLAUDE_DIR}/history.jsonl" ] && [ ! -L "${CLAUDE_DIR}/history.jsonl" ]; then
+    "${GOSU}" node sh -c 'touch "$2" && awk "FILENAME == ARGV[1] { seen[\$0]; next } !(\$0 in seen)" "$2" "$1" > "$1.new" && cat "$1.new" >> "$2"' \
+      sh "${CLAUDE_DIR}/history.jsonl" /ccpod/state/history.jsonl || true
+  fi
+}
 save_all_auth() {
+  save_history
   save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
   save_auth "${NODE_HOME}/.claude.json" .claude.json
 }

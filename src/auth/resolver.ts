@@ -2,10 +2,10 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { getCcpodHome } from '../profile/manager.ts';
-import type { ProfileConfig } from '../types/index.ts';
+import type { ResolvedConfig } from '../types/index.ts';
 
 export function resolveAuth(
-  auth: ProfileConfig['auth'],
+  auth: ResolvedConfig['auth'],
 ): Record<string, string> {
   if (auth.type === 'proxy') {
     // Proxy mode: the auth proxy daemon handles credential injection at
@@ -20,74 +20,174 @@ export function resolveAuth(
     return {};
   }
 
+  if (auth.type === 'oauth-token') {
+    return { CLAUDE_CODE_OAUTH_TOKEN: resolveOAuthToken(auth) };
+  }
+
   const envVar = auth.keyEnv ?? 'ANTHROPIC_API_KEY';
   const fromEnv = process.env[envVar];
   if (fromEnv) {
     return { ANTHROPIC_API_KEY: fromEnv };
   }
-
-  if (auth.keyFile) {
-    const keyPath = resolvePath(auth.keyFile.replace(/^~/, homedir()));
-    // Schema already restricts auth.keyFile to "~/.ccpod/..." strings.
-    // Resolve symlinks before reading so a symlink under ~/.ccpod that
-    // targets /etc/shadow can't bypass the schema check.
-    let realKeyPath: string;
-    try {
-      realKeyPath = realpathSync(keyPath);
-    } catch {
-      // File doesn't exist yet — warn and skip the keyFile path, matching the
-      // historical behaviour for a missing file.
-      console.warn(
-        `Warning: ${envVar} not set and no keyFile found. Container may fail to authenticate.`,
-      );
-      return {};
-    }
-    // Resolve symlinks on the home dir too so the containment check is
-    // symmetric with realKeyPath (R20). Otherwise a symlinked ~/.ccpod — e.g.
-    // a macOS temp dir under /var/folders, where /var → /private/var — makes
-    // realpathSync(keyPath) diverge from a merely-normalized home and every
-    // valid keyFile is rejected as "outside ~/.ccpod". Fall back to the
-    // normalized path if the home dir cannot be realpath'd.
-    const lexicalHome = resolvePath(getCcpodHome());
-    let home: string;
-    try {
-      home = realpathSync(lexicalHome);
-    } catch {
-      home = lexicalHome;
-    }
-    if (realKeyPath !== home && !realKeyPath.startsWith(`${home}/`)) {
-      throw new Error(
-        `auth.keyFile "${auth.keyFile}" resolves to ${realKeyPath}, outside ~/.ccpod. ` +
-          'Refusing to read it — symlinks under ~/.ccpod cannot redirect to host paths.',
-      );
-    }
-    // The container can write into its mounted credentials dir (on Linux the
-    // `node` user is remapped to the host uid), so it could plant a symlink to
-    // another profile's secrets that stays "inside ~/.ccpod". Reject any
-    // symlink at all: the real path must equal the lexical path re-rooted at
-    // the real home (a symlinked home itself is still fine).
-    const rel = relative(lexicalHome, keyPath);
-    if (
-      rel.startsWith('..') ||
-      isAbsolute(rel) ||
-      realKeyPath !== join(home, rel)
-    ) {
-      throw new Error(
-        `auth.keyFile "${auth.keyFile}" must not be a symlink (resolves to ${realKeyPath}).`,
-      );
-    }
-    if (!lstatSync(realKeyPath).isFile()) {
-      throw new Error(
-        `auth.keyFile "${auth.keyFile}" must not be a symlink or non-regular file.`,
-      );
-    }
-    return { ANTHROPIC_API_KEY: readFileSync(realKeyPath, 'utf8').trim() };
+  const fromFile = auth.keyFile
+    ? readSecretFile('keyFile', auth.keyFile)
+    : undefined;
+  if (fromFile !== undefined) {
+    return { ANTHROPIC_API_KEY: fromFile };
   }
-
   console.warn(
     `Warning: ${envVar} not set and no keyFile found. Container may fail to authenticate.`,
   );
   return {};
+}
+
+export const DEFAULT_TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
+
+/** Never puts the value into an error: these end up in logs. */
+function resolveOAuthToken(auth: ResolvedConfig['auth']): string {
+  const envVar = auth.tokenEnv ?? DEFAULT_TOKEN_ENV;
+  let source = envVar;
+  let token = process.env[envVar]?.trim();
+  if (!token && auth.tokenFile) {
+    source = auth.tokenFile;
+    token = readSecretFile('tokenFile', auth.tokenFile);
+  }
+  if (!token) {
+    throw new Error(
+      `auth.type is oauth-token, but ${envVar} is not set${auth.tokenFile ? ` and ${auth.tokenFile} is missing or empty` : ''}. ` +
+        `Create a token with 'claude setup-token' and export it as ${envVar}, or save it to a file and set auth.tokenFile.`,
+    );
+  }
+  const problem = token.startsWith('sk-ant-api')
+    ? 'an API key (use auth.type: api-key for those)'
+    : token.startsWith('sk-ant-ort')
+      ? 'a refresh token'
+      : token.startsWith('{')
+        ? 'JSON'
+        : /\s/.test(token)
+          ? 'text with spaces or line breaks (was the token wrapped when it was copied?)'
+          : undefined;
+  if (problem) {
+    throw new Error(
+      `${source} holds ${problem}, not a token from 'claude setup-token' (sk-ant-oat…).`,
+    );
+  }
+  if (!token.startsWith('sk-ant-oat')) {
+    console.warn(
+      `Warning: ${source} does not look like a token from 'claude setup-token' (sk-ant-oat…).`,
+    );
+  }
+  return token;
+}
+
+// Claude prefers each of these to CLAUDE_CODE_OAUTH_TOKEN.
+// https://code.claude.com/docs/en/authentication#authentication-precedence
+const OUTRANKS_OAUTH_TOKEN = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_VERTEX',
+];
+
+export function outranksOAuthToken(
+  auth: ResolvedConfig['auth'],
+  name: string,
+): boolean {
+  return auth.type === 'oauth-token' && OUTRANKS_OAUTH_TOKEN.includes(name);
+}
+
+/** Keep other credentials from silently replacing (and billing instead of) the token. */
+export function dropOutrankingAuthEnv(
+  auth: ResolvedConfig['auth'],
+  env: Record<string, string>,
+): Record<string, string> {
+  const kept = { ...env };
+  for (const name of Object.keys(env)) {
+    if (outranksOAuthToken(auth, name)) {
+      delete kept[name];
+      console.warn(
+        `Warning: not passing ${name} to the container: Claude would use it instead of the oauth-token of this profile.`,
+      );
+    }
+  }
+  return kept;
+}
+
+/** The same for settings.json, which is the user's own file: only say so. */
+export function warnOutrankingSettings(
+  auth: ResolvedConfig['auth'],
+  settings: { apiKeyHelper?: unknown; env?: unknown },
+): void {
+  if (auth.type !== 'oauth-token') {
+    return;
+  }
+  const settingsEnv =
+    settings.env && typeof settings.env === 'object' ? settings.env : {};
+  const found = [
+    ...(settings.apiKeyHelper ? ['apiKeyHelper'] : []),
+    ...OUTRANKS_OAUTH_TOKEN.filter((name) => name in settingsEnv).map(
+      (name) => `env.${name}`,
+    ),
+  ];
+  if (found.length > 0) {
+    console.warn(
+      `Warning: the profile's settings.json sets ${found.join(', ')}, which Claude uses instead of the oauth-token of this profile.`,
+    );
+  }
+}
+
+/** Contents of auth.keyFile / auth.tokenFile, or undefined when it is absent. */
+function readSecretFile(
+  field: 'keyFile' | 'tokenFile',
+  configured: string,
+): string | undefined {
+  const path = resolvePath(configured.replace(/^~/, homedir()));
+  // Schema already restricts these to "~/.ccpod/..." strings. Resolve symlinks
+  // before reading so a symlink under ~/.ccpod that targets /etc/shadow can't
+  // bypass the schema check.
+  let realPath: string;
+  try {
+    realPath = realpathSync(path);
+  } catch {
+    return undefined;
+  }
+  // Resolve symlinks on the home dir too so the containment check is
+  // symmetric with realPath (R20). Otherwise a symlinked ~/.ccpod — e.g.
+  // a macOS temp dir under /var/folders, where /var → /private/var — makes
+  // realpathSync(path) diverge from a merely-normalized home and every
+  // valid file is rejected as "outside ~/.ccpod". Fall back to the
+  // normalized path if the home dir cannot be realpath'd.
+  const lexicalHome = resolvePath(getCcpodHome());
+  let home: string;
+  try {
+    home = realpathSync(lexicalHome);
+  } catch {
+    home = lexicalHome;
+  }
+  if (realPath !== home && !realPath.startsWith(`${home}/`)) {
+    throw new Error(
+      `auth.${field} "${configured}" resolves to ${realPath}, outside ~/.ccpod. ` +
+        'Refusing to read it — symlinks under ~/.ccpod cannot redirect to host paths.',
+    );
+  }
+  // The container can write into its mounted credentials dir (on Linux the
+  // `node` user is remapped to the host uid), so it could plant a symlink to
+  // another profile's secrets that stays "inside ~/.ccpod". Reject any
+  // symlink at all: the real path must equal the lexical path re-rooted at
+  // the real home (a symlinked home itself is still fine).
+  const rel = relative(lexicalHome, path);
+  if (rel.startsWith('..') || isAbsolute(rel) || realPath !== join(home, rel)) {
+    throw new Error(
+      `auth.${field} "${configured}" must not be a symlink (resolves to ${realPath}).`,
+    );
+  }
+  if (!lstatSync(realPath).isFile()) {
+    throw new Error(
+      `auth.${field} "${configured}" must not be a symlink or non-regular file.`,
+    );
+  }
+  return readFileSync(realPath, 'utf8').trim();
 }
 
 function interpolateHostEnv(
@@ -130,7 +230,9 @@ const PROJECT_ENV_DENYLIST = new Set([
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_BEDROCK_BASE_URL',
+  'ANTHROPIC_FOUNDRY_BASE_URL',
   'ANTHROPIC_VERTEX_BASE_URL',
+  'CLAUDE_CODE_OAUTH_TOKEN',
   // Proxy redirection (Node honors upper- and lower-case; matched via toUpperCase)
   'HTTP_PROXY',
   'HTTPS_PROXY',

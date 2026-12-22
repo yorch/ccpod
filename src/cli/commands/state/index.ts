@@ -7,5 +7,6 @@ export default defineCommand({
   },
   subCommands: {
     clear: () => import('./clear.ts').then((m) => m.default),
+    isolate: () => import('./isolate.ts').then((m) => m.default),
   },
 });

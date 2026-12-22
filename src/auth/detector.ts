@@ -10,9 +10,11 @@ import {
   readHostCredentialJsonRaw,
   readHostOAuthCredentials,
 } from './keychain.ts';
+import { DEFAULT_TOKEN_ENV } from './resolver.ts';
 
 export type DetectedAuth = {
   envKey: string | undefined;
+  envToken: boolean;
   hostKeychainToken: string | undefined;
   hostCredsFound: boolean;
   profiles: Array<{ name: string; auth: ProfileConfigInput['auth'] }>;
@@ -48,5 +50,11 @@ export function detectAuth(currentProfile: string): DetectedAuth {
       // skip unreadable profiles
     }
   }
-  return { envKey, hostCredsFound: !!hostCreds, hostKeychainToken, profiles };
+  return {
+    envKey,
+    envToken: !!process.env[DEFAULT_TOKEN_ENV],
+    hostCredsFound: !!hostCreds,
+    hostKeychainToken,
+    profiles,
+  };
 }

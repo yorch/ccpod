@@ -91,6 +91,23 @@ describe('runWizard', () => {
     });
   });
 
+  it('writes a long-lived token profile', async () => {
+    answers.push('quick', 'token-env', 'CLAUDE_CODE_OAUTH_TOKEN', true);
+    await runWizard('token');
+    answers.push('quick', 'token-file', '~/.ccpod/credentials/f/t', true);
+    await runWizard('file');
+    const auth = (name: string) =>
+      loadProfileConfig(join(dir, 'profiles', name)).auth;
+    expect(auth('token')).toMatchObject({
+      tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN',
+      type: 'oauth-token',
+    });
+    expect(auth('file')).toMatchObject({
+      tokenFile: '~/.ccpod/credentials/f/t',
+      type: 'oauth-token',
+    });
+  });
+
   it("offers to copy another profile's auth", async () => {
     answers.push('quick', 'env', 'MY_KEY', true);
     await runWizard('first');

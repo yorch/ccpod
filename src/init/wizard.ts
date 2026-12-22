@@ -7,10 +7,12 @@ import {
   writeKeychainCredentials,
 } from '../auth/credential-copy.ts';
 import { detectAuth } from '../auth/detector.ts';
+import { DEFAULT_TOKEN_ENV } from '../auth/resolver.ts';
 import {
   keyFileSchema,
   type ProfileConfigInput,
   profileConfigSchema,
+  tokenFileSchema,
 } from '../config/schema.ts';
 import { OFFICIAL_IMAGE } from '../constants.ts';
 import { downloadOfficialDockerfile } from '../image/downloader.ts';
@@ -44,6 +46,7 @@ async function promptAuth(
 ): Promise<AuthChoice> {
   const {
     envKey,
+    envToken,
     hostKeychainToken,
     hostCredsFound,
     profiles: existingProfiles,
@@ -68,13 +71,23 @@ async function promptAuth(
       value: `detected:${envKey}`,
     });
   }
+  if (envToken) {
+    authChoices.push({
+      name: `Long-lived token — ${DEFAULT_TOKEN_ENV} (detected in env)`,
+      value: 'detected-token',
+    });
+  }
   for (const { name, auth } of existingProfiles) {
     const desc =
       auth?.type === 'oauth'
         ? 'OAuth'
-        : auth?.keyFile
-          ? `keyFile: ${auth.keyFile}`
-          : `keyEnv: ${auth?.keyEnv ?? 'ANTHROPIC_API_KEY'}`;
+        : auth?.type === 'oauth-token'
+          ? 'long-lived token'
+          : auth?.type === 'proxy'
+            ? 'proxy'
+            : auth?.keyFile
+              ? `keyFile: ${auth.keyFile}`
+              : `keyEnv: ${auth?.keyEnv ?? 'ANTHROPIC_API_KEY'}`;
     authChoices.push({
       name: `Copy auth from profile '${name}' (${desc})`,
       value: `profile:${name}`,
@@ -84,6 +97,14 @@ async function promptAuth(
     { name: 'API key — environment variable', value: 'env' },
     { name: 'API key — file on disk', value: 'file' },
     { name: 'OAuth (browser login via claude)', value: 'oauth' },
+    {
+      name: "Long-lived token from 'claude setup-token' — environment variable",
+      value: 'token-env',
+    },
+    {
+      name: "Long-lived token from 'claude setup-token' — file on disk",
+      value: 'token-file',
+    },
     {
       name: 'Proxy — share host OAuth session (no credential copy)',
       value: 'proxy',
@@ -153,6 +174,36 @@ async function promptAuth(
       },
     });
     authConfig = { keyFile, type: 'api-key' };
+  } else if (authMethod === 'detected-token') {
+    authConfig = { tokenEnv: DEFAULT_TOKEN_ENV, type: 'oauth-token' };
+  } else if (authMethod === 'token-env') {
+    const tokenEnv = await input({
+      default: DEFAULT_TOKEN_ENV,
+      message: '     Env var name',
+    });
+    authConfig = { tokenEnv, type: 'oauth-token' };
+    if (!process.env[tokenEnv]) {
+      console.log(
+        chalk.yellow(
+          `     ${tokenEnv} is not set in this shell; run 'claude setup-token' and export the result before 'ccpod run'.`,
+        ),
+      );
+    }
+  } else if (authMethod === 'token-file') {
+    const tokenFile = await input({
+      default: `~/.ccpod/credentials/${profileName}/oauth_token`,
+      message: '     Token file path',
+      validate: (v) => {
+        const parsed = tokenFileSchema.safeParse(v);
+        return parsed.success || (parsed.error.issues[0]?.message ?? false);
+      },
+    });
+    authConfig = { tokenFile, type: 'oauth-token' };
+    console.log(
+      chalk.dim(
+        `     Run 'claude setup-token' and save the token to ${tokenFile} (chmod 600).`,
+      ),
+    );
   } else {
     authConfig = { type: 'oauth' };
     console.log(

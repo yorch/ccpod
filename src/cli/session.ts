@@ -33,6 +33,8 @@ export async function runSession(
 
   const { config, networkName } = await setupContainer(
     {
+      // The container may be running already, or the command not need Claude.
+      allowMissingAuth: true,
       claudeArgs: [],
       envArgs: args.env ?? [],
       noState: args.state === false,

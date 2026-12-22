@@ -261,7 +261,22 @@ describe('buildContainerSpec', () => {
       'CCPOD_ALLOWED_HOSTS=api.anthropic.com,example.com',
     );
     expect(allowed('oauth')).toContain('platform.claude.com');
+    expect(allowed('oauth-token')).toBe(allowed('api-key'));
     expect(allowed('proxy')).toBe('CCPOD_ALLOWED_HOSTS=example.com');
+  });
+
+  it('passes the long-lived token as a secret, never as a flag', () => {
+    const spec = buildContainerSpec(
+      makeConfig({
+        auth: { type: 'oauth-token' },
+        env: { CLAUDE_CODE_OAUTH_TOKEN: 'SECRET' },
+      }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(spec.env).toContain('CCPOD_TOKEN_AUTH=1');
+    expect(spec.env.join()).not.toContain('SECRET');
+    expect(spec.secretEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe('SECRET');
   });
 
   it('starts in the subdirectory ccpod was run from', () => {

@@ -243,6 +243,19 @@ describe('summarizeProfileRisks', () => {
     expect(summarizeProfileRisks(benign)).toEqual([]);
   });
 
+  it('lists where the token or a non-default API key comes from', () => {
+    const line = (auth: object) =>
+      summarizeProfileRisks({ ...benign, auth }).join('\n');
+    expect(line({ type: 'oauth-token' })).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(line({ tokenEnv: 'AWS_SECRET', type: 'oauth-token' })).toContain(
+      'AWS_SECRET',
+    );
+    expect(line({ keyEnv: 'AWS_SECRET', type: 'api-key' })).toContain(
+      'AWS_SECRET',
+    );
+    expect(line({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' })).toBe('');
+  });
+
   it('lists init commands, sidecars, ssh mount, open network and trust flags', () => {
     const lines = summarizeProfileRisks({
       ...benign,

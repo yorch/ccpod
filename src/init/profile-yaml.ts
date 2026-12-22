@@ -47,7 +47,7 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
 
   s.push('# Authentication with the Anthropic API.');
   s.push(
-    '# type: api-key (env var or file on disk) | oauth (browser login via claude) | proxy (share host OAuth session)',
+    '# type: api-key (env var or file on disk) | oauth (browser login via claude) | oauth-token (long-lived token from `claude setup-token`) | proxy (share host OAuth session)',
   );
   if (profile.auth?.type === 'api-key') {
     if (profile.auth.keyFile) {
@@ -64,6 +64,16 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
     } else {
       s.push(
         `  keyEnv: ${yamlQuote(profile.auth?.keyEnv ?? 'ANTHROPIC_API_KEY')}`,
+      );
+    }
+  }
+  if (profile.auth?.type === 'oauth-token') {
+    if (profile.auth.tokenFile) {
+      s.push(`  tokenFile: ${yamlQuote(profile.auth.tokenFile)}`);
+    }
+    if (profile.auth.tokenEnv || !profile.auth.tokenFile) {
+      s.push(
+        `  tokenEnv: ${yamlQuote(profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN')}`,
       );
     }
   }

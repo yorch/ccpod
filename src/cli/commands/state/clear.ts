@@ -17,6 +17,28 @@ interface ClearDeps {
   list: (filter: StateFilter) => ReturnType<typeof listCcpodContainers>;
   remove: () => void;
 }
+/** Throw when a container that mounts this state may be using it. */
+export async function assertStateInactive(
+  profileName: string,
+  scope: string,
+  filter: StateFilter,
+  list: ClearDeps['list'],
+): Promise<void> {
+  const active = (await list(filter)).find(
+    (container) =>
+      // Only the main and shell containers mount /ccpod/state. A running
+      // sidecar (redis, postgres, ...) shares the profile label but never
+      // touches this profile's conversation state, so it must not block.
+      (container.type === 'main' || container.type === 'shell') &&
+      !['exited', 'dead', 'removing'].includes(container.state),
+  );
+  if (active) {
+    throw new Error(
+      `A ccpod container for '${profileName}' (${scope}) is ${active.state}${active.workdir ? ` in ${active.workdir}` : ''}. Stop it first with: ccpod down`,
+    );
+  }
+}
+
 export async function clearStateSafely(
   profileName: string,
   scope: string,
@@ -24,23 +46,8 @@ export async function clearStateSafely(
   force: boolean,
   deps: ClearDeps,
 ): Promise<boolean> {
-  const verifyInactive = async () => {
-    const containers = await deps.list(filter);
-    const active = containers.find(
-      (container) =>
-        // Only the main and shell containers mount /ccpod/state. A running
-        // sidecar (redis, postgres, ...) shares the profile label but never
-        // touches this profile's conversation state, so it must not block
-        // clearing it.
-        (container.type === 'main' || container.type === 'shell') &&
-        !['exited', 'dead', 'removing'].includes(container.state),
-    );
-    if (active) {
-      throw new Error(
-        `A ccpod container for '${profileName}' (${scope}) is ${active.state}. Stop it first with: ccpod down`,
-      );
-    }
-  };
+  const verifyInactive = () =>
+    assertStateInactive(profileName, scope, filter, deps.list);
   await verifyInactive();
   if (!force) {
     const confirmed = await deps.confirmRemoval();

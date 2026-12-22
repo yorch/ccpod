@@ -32,6 +32,7 @@ When `state: persistent`, the entrypoint symlinks these into the volume:
 - `todos/`, `tasks/`, `plans/`
 - `file-history/` (what `/rewind` restores)
 - `statsig/`
+- `history.jsonl` (your earlier prompts, for the up arrow and `Ctrl+R`)
 
 Settings, plugins, skills, `CLAUDE.md`, and credentials are *not* in this volume — they come from the merged config and credential mounts, so they regenerate cleanly on every run.
 
@@ -49,12 +50,19 @@ This deletes the relevant state directory. The next `ccpod run` recreates it emp
 
 ## Per-project isolation
 
-Profiles created by `ccpod init` set `stateIsolation: per-project`. A profile without the field shares one state directory (`~/.ccpod/state/<profile>/`) between all its projects, so conversation history, todos, and Claude's per-project memory are visible, and writable, across projects. Every project is `/workspace` inside its container, so Claude cannot tell them apart. For such a profile, enable isolation:
+Profiles created by `ccpod init` set `stateIsolation: per-project`. A profile without the field shares one state directory (`~/.ccpod/state/<profile>/`) between all its projects, so conversation history, todos, and Claude's per-project memory are visible, and writable, across projects. Every project is `/workspace` inside its container, so Claude cannot tell them apart. To switch such a profile, stop its containers and run this in the project that should get the existing history:
 
-```yaml
-state: persistent
-stateIsolation: per-project
+```sh
+ccpod state isolate                    # asks what to do with the shared history
+ccpod state isolate --project ~/app    # copy it to another project than the current one
+ccpod state isolate --fresh            # copy it nowhere: every project starts empty
 ```
+
+It sets `stateIsolation: per-project` in `profile.yml` and copies the shared history to that project. ccpod cannot split the history, because nothing in it says which project a conversation belongs to: the project gets all of it. Pick a project you trust, or use `--fresh`.
+
+Nothing is deleted or moved. The original stays in `~/.ccpod/state/<profile>/`, so you can run the command again in another project before its first session to give that one a copy too. A project that already has its own history is left alone. To undo the switch, set `stateIsolation: per-profile`. To delete the original once you no longer need it, remove everything in that directory except the subdirectories with a 16-character hash for a name (`ccpod state clear --all` removes those too).
+
+If a profile keeps state and does not have the field, ccpod mentions this once when a session starts, and in `ccpod doctor`. Set `stateIsolation: per-profile` if you want to share.
 
 Each project gets its own state directory at `~/.ccpod/state/<profile>/<projectHash>/`, where `<projectHash>` is derived from the project path. State from one project is not visible to another.
 

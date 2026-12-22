@@ -24,7 +24,7 @@ network:
     - registry.npmjs.org
 ```
 
-The hosts Claude Code itself needs are always allowed, so do not list them: `api.anthropic.com`, plus `claude.ai` and `platform.claude.com` for `auth.type: oauth`. With `auth.type: proxy` only the proxy's port on the host is allowed.
+The hosts Claude Code itself needs are always allowed, so do not list them: `api.anthropic.com`, plus `claude.ai` and `platform.claude.com` for `auth.type: oauth`. With `auth.type: oauth-token` that is `api.anthropic.com` alone: the token is never refreshed. With `auth.type: proxy` only the proxy's port on the host is allowed.
 
 What happens:
 

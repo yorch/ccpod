@@ -33,6 +33,8 @@ export interface ProxyInjection {
 const ANTHROPIC_HOSTS: Record<ResolvedConfig['auth']['type'], string[]> = {
   'api-key': ['api.anthropic.com'],
   oauth: ['api.anthropic.com', 'claude.ai', 'platform.claude.com'],
+  // Never refreshed, so no login hosts.
+  'oauth-token': ['api.anthropic.com'],
   // The host-side proxy talks to the API; the container only needs the proxy.
   proxy: [],
 };
@@ -244,6 +246,9 @@ export function buildContainerSpec(
 
   if (isProxyAuth) {
     env.push('CCPOD_PROXY_AUTH=1');
+  }
+  if (config.auth.type === 'oauth-token') {
+    env.push('CCPOD_TOKEN_AUTH=1');
   }
 
   if (config.plugins.length > 0) {

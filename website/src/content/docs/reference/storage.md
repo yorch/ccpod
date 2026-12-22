@@ -15,6 +15,7 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 │   ├── default/
 │   │   ├── profile.yml             # the profile definition
 │   │   ├── .ccpod-sync-lock        # last git-sync timestamp (if source: git)
+│   │   ├── .ccpod-state-notice     # the shared-state notice was shown
 │   │   └── config/                 # cloned Claude config (only if source: git)
 │   └── team/
 │       └── profile.yml
@@ -40,7 +41,7 @@ Plus one network per profile and project for sidecars: `ccpod-net-<profile>-<pro
 
 ## Host state directory
 
-When `state: persistent`, Claude's projects, todos, and statsig data are stored on the host at:
+When `state: persistent`, Claude's projects, todos, prompt history and statsig data are stored on the host at:
 
 ```
 ~/.ccpod/state/<profile>/

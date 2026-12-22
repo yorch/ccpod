@@ -117,11 +117,13 @@ const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
-const CACHE_FORMAT_VERSION = 7;
+const CACHE_FORMAT_VERSION = 8;
 
 // VCS metadata, at any depth (a vendored skill repository has its own): useless
-// to Claude, and .git/config can hold a token embedded in the remote URL.
-const IGNORED_ASSETS = new Set(['.git']);
+// to Claude, and .git/config can hold a token embedded in the remote URL. The
+// notice marker is ccpod's own (a profile without a config/ dir is its own
+// config dir).
+const IGNORED_ASSETS = new Set(['.git', '.ccpod-state-notice']);
 
 // Credential files must never be copied into the (container-visible) config
 // dir; auth is handled by `auth.type`.

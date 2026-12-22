@@ -256,6 +256,16 @@ Deletes the persistent state directory: `~/.ccpod/state/<profile>/` (or only the
 - `--all` — clear all projects' state for the profile
 - `--force` / `--yes` — skip the confirmation prompt
 
+### `ccpod state isolate`
+
+For a profile whose projects share one persistent state directory: sets `stateIsolation: per-project` in its `profile.yml` (comments are kept) and copies the shared history to one project, the current one by default. The shared original is kept, so the command can be repeated in other projects. A project that already has its own history is not touched, and running it twice changes nothing. Refuses while a container of the profile is running or Docker cannot be reached. See [State](../../features/state/#per-project-isolation).
+
+**Flags:**
+- `--profile <name>` — target profile
+- `--project <dir>` — project that gets the copy (default: the current one)
+- `--fresh` — copy nothing; every project starts empty
+- `--yes` — copy without asking
+
 ## Config commands
 
 ```sh
@@ -267,7 +277,7 @@ ccpod config set <key> <value>                  # set a global config value
 
 ### `ccpod config show`
 
-Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a CLAUDE.md preview. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. Env values are redacted and host env values are never resolved.
+Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. Env values are redacted and host env values are never resolved.
 
 ### `ccpod config validate`
 
