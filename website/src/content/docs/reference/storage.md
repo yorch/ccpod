@@ -11,6 +11,7 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 ~/.ccpod/
 ├── config.yml                      # global ccpod config (autoCheckUpdates, etc.)
 ├── trusted-projects.json           # projects approved to select a non-default profile (0600)
+├── locks/                          # locks for ccpod commands running at once
 ├── profiles/
 │   ├── default/
 │   │   ├── profile.yml             # the profile definition

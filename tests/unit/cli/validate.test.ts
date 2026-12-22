@@ -1,5 +1,28 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import { validateProfileArg } from '../../../src/cli/validate.ts';
+import {
+  validateProfileArg,
+  validateSessionArg,
+} from '../../../src/cli/validate.ts';
+
+describe('validateSessionArg', () => {
+  it('accepts names that fit a container name and rejects the rest', () => {
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit');
+    }) as never);
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const ok of [undefined, 'a', 'Docs-2_x', 'x'.repeat(32)]) {
+        expect(() => validateSessionArg(ok)).not.toThrow();
+      }
+      for (const bad of ['', '-a', 'a b', 'a/b', '../a', 'x'.repeat(33)]) {
+        expect(() => validateSessionArg(bad)).toThrow('process.exit');
+      }
+    } finally {
+      exitSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+});
 
 describe('validateProfileArg', () => {
   it('does nothing when name is undefined', () => {

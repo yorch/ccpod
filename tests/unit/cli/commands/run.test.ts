@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import type { ContainerSpec } from '../../../../src/container/builder.ts';
+import type {
+  BuildSpecOptions,
+  ContainerSpec,
+} from '../../../../src/container/builder.ts';
 import type { ResolvedConfig } from '../../../../src/types/index.ts';
 
 const state: {
@@ -8,6 +11,7 @@ const state: {
   signals: (AbortSignal | undefined)[];
   exits: number[];
   claudeArgs: string[];
+  specOpts?: BuildSpecOptions;
 } = {
   authType: 'proxy',
   claudeArgs: [],
@@ -28,8 +32,10 @@ mock.module('../../../../src/cli/commands/_setup.ts', () => ({
 const realBuilder = await import('../../../../src/container/builder.ts');
 mock.module('../../../../src/container/builder.ts', () => ({
   ...realBuilder,
-  buildContainerSpec: () =>
-    ({ name: 'ccpod-run-test', proxyAuth: true }) as ContainerSpec,
+  buildContainerSpec: (...args: unknown[]) => {
+    state.specOpts = args[4] as BuildSpecOptions;
+    return { name: 'ccpod-run-test', proxyAuth: true } as ContainerSpec;
+  },
 }));
 const realRunner = await import('../../../../src/container/runner.ts');
 
@@ -143,6 +149,23 @@ describe('run arguments', () => {
   it('puts claude options first and separates the prompt with --', async () => {
     await run(['fix it', '--', '--model', 'opus']);
     expect(state.claudeArgs).toEqual(['--model', 'opus', '-p', '--', 'fix it']);
+  });
+
+  it('gives a headless run a one-off container unless it is named', async () => {
+    await run(['fix it']);
+    expect(state.specOpts?.oneOff).toBe(true);
+    const first = state.specOpts?.session;
+    expect(first).toMatch(/^run-[0-9a-f]{8}$/);
+    await run(['fix it']);
+    expect(state.specOpts?.session).not.toBe(first);
+
+    await run(['--session', 'ci', 'fix it'], { session: 'ci' });
+    expect(state.claudeArgs.at(-1)).toBe('fix it');
+    expect(state.specOpts).toMatchObject({ oneOff: false, session: 'ci' });
+
+    await run([]);
+    expect(state.specOpts?.oneOff).toBe(false);
+    expect(state.specOpts?.session).toBeUndefined();
   });
 
   it('rejects an unquoted prompt instead of running its first word', async () => {

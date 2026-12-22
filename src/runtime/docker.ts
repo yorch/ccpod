@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { detectRuntime } from './detector.ts';
 import {
   assertSafeInlineEnv,
@@ -212,6 +212,22 @@ export function removeContainerSync(id: string): void {
       stdio: 'ignore',
       timeout: SYNC_REMOVE_TIMEOUT_MS,
     });
+  } catch {
+    // Best effort only: the container may already be gone.
+  }
+}
+
+/** Best-effort `docker stop` that outlives this process. Never throws. */
+export function stopContainerDetached(id: string): void {
+  try {
+    const { binary, env } = runtimeContext();
+    spawn(binary, ['stop', '-t', '5', id], {
+      detached: true,
+      env,
+      stdio: 'ignore',
+    })
+      .on('error', () => {})
+      .unref();
   } catch {
     // Best effort only: the container may already be gone.
   }

@@ -2,6 +2,7 @@ import { dockerExec } from '../runtime/docker.ts';
 import {
   LABEL_PROFILE,
   LABEL_PROJECT,
+  LABEL_SESSION,
   LABEL_TYPE,
   LABEL_WORKDIR,
 } from './builder.ts';
@@ -15,6 +16,8 @@ export interface CcpodContainer {
   profile: string;
   project: string;
   running: boolean;
+  /** Name given with `run --session`; absent for the default session. */
+  session?: string;
   /** Docker lifecycle state: running, paused, restarting, exited, created, dead, removing. */
   state: string;
   status: string;
@@ -30,6 +33,7 @@ export interface ListFilter {
   profile?: string;
   project?: string;
   service?: string;
+  session?: string;
 }
 
 /** The container has (or is about to have) live processes. */
@@ -50,6 +54,7 @@ const FORMAT = [
   `{{.Label "${LABEL_PROJECT}"}}`,
   `{{.Label "${LABEL_WORKDIR}"}}`,
   `{{.Label "${LABEL_TYPE}"}}`,
+  `{{.Label "${LABEL_SESSION}"}}`,
 ].join(SEP);
 
 /**
@@ -75,6 +80,9 @@ export async function listCcpodContainers(
   if (filter.service) {
     args.push('--filter', `label=${LABEL_TYPE}=${filter.service}`);
   }
+  if (filter.session) {
+    args.push('--filter', `label=${LABEL_SESSION}=${filter.session}`);
+  }
   args.push('--format', FORMAT);
 
   const { exitCode, stderr, stdout } = await exec(args);
@@ -96,6 +104,7 @@ export async function listCcpodContainers(
         project = '',
         workdir = '',
         type = '',
+        session = '',
       ] = line.split(SEP);
       return {
         id,
@@ -104,6 +113,7 @@ export async function listCcpodContainers(
         profile,
         project,
         running: state === 'running',
+        ...(session ? { session } : {}),
         state,
         status,
         type,

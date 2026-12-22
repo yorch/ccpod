@@ -20,6 +20,7 @@ ccpod run --env KEY=VALUE              # set/override an env var (repeatable)
 ccpod run --rebuild                    # pull the base image and rebuild without cache, or repull
 ccpod run --no-state                   # force ephemeral state for this run
 ccpod run --resume <session-id>        # resume a previous Claude session
+ccpod run --session docs               # a second session next to the default one
 ccpod run -- --dangerously-skip-permissions   # pass flags directly to claude
 ```
 
@@ -29,9 +30,28 @@ An inline prompt or `--file` starts a non-interactive run: ccpod reads the promp
 
 Everything after `--` is forwarded verbatim to the `claude` command inside the container and appended after any `claudeArgs` declared in the profile or project config. The prompt is only ever taken from arguments *before* `--`, so both can be used together: `ccpod run "fix it" -- --model opus`. An interactive run needs a terminal; passing Claude's own `-p` after `--` counts as headless.
 
+Each headless run gets a container of its own, removed when it ends, so it works while a session is open and several can run at once. To keep the container (for `ccpod logs`), name it with `--session <name>`.
+
+Ctrl-C reaches Claude as SIGINT, and ccpod exits with 130. If Claude has not ended after 5 seconds, ccpod stops the container. A second Ctrl-C exits right away.
+
 ### Reattaching
 
-Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
+Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first, or start another session next to it with `--session`. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
+
+### Parallel sessions
+
+`ccpod run --session <name>` runs another interactive session of the same project and profile in its own container. Running it again with the same name reattaches to it, as above. Names have up to 32 letters, digits, `-` and `_`.
+
+```sh
+ccpod run                        # the default session
+ccpod run --session docs         # another one, in a second terminal
+ccpod shell --session docs       # a shell in its container
+ccpod down --session docs        # stop only that one
+```
+
+All sessions work on the same project directory, saved state, plugins and sidecars. A port that another session of the project already publishes is left out, with a warning. With `auth.type: oauth`, each container holds a copy of the login; changes are merged when a session ends, but if one refreshes the login, another long-running one may have to sign in again. `auth.type: proxy` avoids that.
+
+This name is unrelated to the session ID that `--resume` takes.
 
 ### Resuming sessions
 
@@ -53,11 +73,12 @@ ccpod shell --profile team     # use a specific profile
 ccpod shell --env KEY=VALUE    # set/override an env var
 ccpod shell --no-state         # force ephemeral state
 ccpod shell --rebuild          # force image rebuild or repull
+ccpod shell --session docs     # use the container of `ccpod run --session docs`
 ```
 
 `ccpod shell` takes no positional arguments; use `ccpod exec -- <command>` to run a command.
 
-If a container for this project/profile is already running (e.g. Claude is active), `ccpod shell` exec's into it with `docker exec -it` — a second shell alongside the running session. Otherwise it starts a separate `ccpod-<profile>-<hash>-shell` container (so `ccpod run` never attaches to a bash session). The shell container does not publish the project's ports.
+If a container for this project/profile is already running (e.g. Claude is active), `ccpod shell` exec's into it with `docker exec -it` — a second shell alongside the running session. Otherwise it starts a container of its own, `ccpod-<profile>-<hash>-shell-<id>`, which is removed when the shell ends. `--session <name>` picks a named session, which must be running. A shell container does not publish the project's ports.
 
 :::note
 The target image must have `/bin/bash`. Alpine-based images typically only have `/bin/sh` and will fail. The official ccpod image always includes bash.
@@ -73,7 +94,7 @@ ccpod exec --profile team -- npm test
 ccpod exec -- cat /workspace/package.json | jq .name   # stdout stays clean for piping
 ```
 
-Everything after `--` is the command; anything before `--` that is not a flag (for example `ccpod exec ls`) is rejected rather than dropped. It uses the same container selection as `ccpod shell` (exec into the running container, else a separate `-shell` container); flags are `--profile`, `--env`, `--rebuild`, and `--no-state`. Setup progress is printed to stderr so stdout contains only the command's output. The command runs as the `node` user. `--env`, `--no-state` and `--rebuild` only take effect when a new container is started; if ccpod attaches to one that is already running it warns that they were ignored.
+Everything after `--` is the command; anything before `--` that is not a flag (for example `ccpod exec ls`) is rejected rather than dropped. It uses the same container selection as `ccpod shell` (exec into the running container, else one of its own, so commands running at the same time do not affect each other); flags are `--profile`, `--session`, `--env`, `--rebuild`, and `--no-state`. Setup progress is printed to stderr so stdout contains only the command's output. The command runs as the `node` user. `--env`, `--no-state` and `--rebuild` only take effect when a new container is started; if ccpod attaches to one that is already running it warns that they were ignored.
 
 ## `ccpod doctor`
 
@@ -207,8 +228,8 @@ After editing the Dockerfile, run `ccpod image build --apply` to build and activ
 
 ```sh
 ccpod ps [--all] [--profile <name>] [--json] [--details]  # list ccpod containers
-ccpod logs [--tail <n|all>] [--follow] [--all] [--profile <name>] [--service <name>]
-ccpod down [--all] [--force] [--profile <name>]  # stop + remove containers (and sidecars)
+ccpod logs [--tail <n|all>] [--follow] [--all] [--profile <name>] [--service <name>] [--session <name>]
+ccpod down [--all] [--force] [--profile <name>] [--session <name>]  # stop + remove containers (and sidecars)
 ccpod prune [--dry-run] [--force] [--profile <name>]
 ccpod state clear [--profile <name>] [--all] [--force]
 ```
@@ -219,7 +240,7 @@ Lists ccpod containers (running only by default). `--all` includes stopped ones,
 
 ### `ccpod logs`
 
-Shows logs for containers belonging to the current project and selected profile. Use `--all` for all projects, `--service <name>` to select a sidecar, `--tail <n|all>` (default `100`) to bound output, and `--follow` to stream. Logs can contain application secrets; ccpod prints a warning before streaming them.
+Shows logs for containers belonging to the current project and selected profile. Use `--all` for all projects, `--service <name>` to select a sidecar, `--session <name>` to select a named session, `--tail <n|all>` (default `100`) to bound output, and `--follow` to stream. Logs can contain application secrets; ccpod prints a warning before streaming them.
 
 ```sh
 ccpod logs
@@ -229,7 +250,7 @@ ccpod logs --all --follow --profile team
 
 ### `ccpod down`
 
-Stops and removes the containers for the current project (matched by the `ccpod.project` label, which holds the project hash of the resolved project path; run it from the project directory). A container that is already gone is reported as such; any other stop/remove failure sets a non-zero exit code. `--all` targets every project on this machine; in a terminal it first asks if that would stop running containers of other projects (`--force` / `--yes` skips the question, and scripts are never asked); `--profile <name>` narrows either form to one profile.
+Stops and removes the containers for the current project (matched by the `ccpod.project` label, which holds the project hash of the resolved project path; run it from the project directory). A container that is already gone is reported as such; any other stop/remove failure sets a non-zero exit code. `--all` targets every project on this machine; in a terminal it first asks if that would stop running containers of other projects (`--force` / `--yes` skips the question, and scripts are never asked); `--profile <name>` narrows either form to one profile. All sessions are stopped, unless `--session <name>` picks one; that leaves the sidecars running, because other sessions may use them.
 
 ### `ccpod prune`
 

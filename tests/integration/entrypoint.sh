@@ -52,6 +52,18 @@ in_container b '! grep -q trust ~/.claude.json && grep -q theme ~/.claude.json' 
 in_container b "echo '{\"theme\":\"light\",\"projects\":{\"/workspace\":{\"trust\":\"b\"}}}' > ~/.claude.json"
 in_container a 'jq -e ".projects[\"/workspace\"].trust == \"a\" and .theme == \"light\" and .ccpodProjects == null" ~/.claude.json' >/dev/null || fail "another project erased this one's entries"
 
+# Two sessions of one project, each adding something while the other is open.
+echo '{"theme":"dark","ccpodProjects":{"a":{"/workspace":{"mcpServers":{"both":{}}}}}}' > "$CREDS/.claude.json"
+edit() { echo "sleep $1; jq '$2' ~/.claude.json > /tmp/n && cat /tmp/n > ~/.claude.json"; }
+in_container a "$(edit 2 '.oauthAccount=1 | .projects["/workspace"].mcpServers.one={}')" &
+in_container a "$(edit 2 '.tips=2 | .projects["/workspace"].mcpServers.two={} | .projects["/workspace"].trust=true')" &
+in_container b "$(edit 2 '.projects["/workspace"].trust="b"')" &
+wait
+jq -e '.theme == "dark" and .oauthAccount == 1 and .tips == 2 and .ccpodProjects ==
+  {a:{"/workspace":{mcpServers:{both:{},one:{},two:{}},trust:true}},b:{"/workspace":{trust:"b"}}}' \
+  "$CREDS/.claude.json" >/dev/null || fail "parallel sessions lost each other's changes: $(cat "$CREDS/.claude.json")"
+[ "$(ls -A "$CREDS" | sort | xargs)" = ".claude.json .credentials.json" ] || fail "leftovers next to the saved logins"
+
 echo '{"enabledPlugins":{"off@m":false}}' > "$CONFIG/settings.json"
 chmod -R a+rX "$CONFIG"
 # A plugin installed by an earlier container is enabled, unless the profile's own
@@ -97,12 +109,27 @@ out="$(docker run --rm -i -e CCPOD_SHELL_MODE=1 "$IMAGE" sh -c 'cat; exit 0' <<<
 
 # Without a TTY the command must see a stop request, or it outlives ccpod.
 name="ccpod-check-$$"
-docker run -d --name "$name" -e CCPOD_SHELL_MODE=1 "$IMAGE" sh -c 'trap "exit 4" TERM; while :; do sleep 0.1; done' >/dev/null
-sleep 2
-docker stop -t 10 "$name" >/dev/null
-rc="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
-docker rm -f "$name" >/dev/null
+# signalled <command> <docker args to signal it>: prints the exit code
+signalled() {
+  local cmd="$1" rc
+  shift
+  docker run -d --name "$name" -e CCPOD_SHELL_MODE=1 -v "$CREDS:/ccpod/credentials" "$IMAGE" sh -c "$cmd" >/dev/null
+  sleep 2
+  docker "$@" "$name" >/dev/null
+  rc="$(timeout 10 docker wait "$name" || true)"
+  docker logs "$name" >&2
+  docker rm -f "$name" >/dev/null
+  echo "${rc:-timeout}"
+}
+rc="$(signalled 'trap "exit 4" TERM; while :; do sleep 0.1; done' stop -t 10 2>/dev/null)"
 [ "$rc" = 4 ] || fail "a stop request did not reach the command (rc $rc)"
+# Ctrl-C arrives as SIGINT, and the login is saved after it.
+rc="$(signalled "trap 'echo \"\$LOGIN\" > ~/.claude/.credentials.json; exit 5' INT; LOGIN='$(login INT 2000000000009)'; while :; do sleep 0.1; done" kill -s INT 2>/dev/null)"
+[ "$rc" = 5 ] || fail "Ctrl-C did not reach the command as SIGINT (rc $rc)"
+grep -q INT "$CREDS/.credentials.json" || fail "login was not saved after Ctrl-C"
+# ... and at what the command started, which does not ignore it.
+rc="$(signalled 'sleep 60; exit 6' kill -s INT 2>/dev/null)"
+[ "$rc" = 130 ] || fail "Ctrl-C did not end a child process (rc $rc)"
 
 rc=0
 docker run --rm --cap-add NET_ADMIN -e CCPOD_NETWORK_POLICY=restricted -e CCPOD_ALLOWED_HOSTS=nope.invalid \

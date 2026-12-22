@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import {
@@ -17,6 +17,8 @@ import { sshAccess } from './ssh.ts';
 
 export const LABEL_PROFILE = 'ccpod.profile';
 export const LABEL_PROJECT = 'ccpod.project';
+/** Name given with `--session` (absent on the default session). */
+export const LABEL_SESSION = 'ccpod.session';
 export const LABEL_TYPE = 'ccpod.type';
 export const LABEL_VERSION = 'ccpod.version';
 export const LABEL_WORKDIR = 'ccpod.workdir';
@@ -47,12 +49,17 @@ export interface BuildSpecOptions {
   /** Where to start inside the project (default: its root). */
   cwd?: string;
   mode?: ContainerMode;
+  /** Remove the container when it exits. */
+  oneOff?: boolean;
   proxy?: ProxyInjection;
+  /** Claude mode: container to create. Shell mode: container to join. */
+  session?: string;
   /** Keep stdin open (default: only with a TTY). */
   stdin?: boolean;
 }
 
 export interface ContainerSpec {
+  autoRemove?: boolean;
   /** `-v` or `--mount` values, see mounts.ts. */
   binds: string[];
   capAdd?: string[];
@@ -79,6 +86,11 @@ export interface ContainerSpec {
   tmpfs?: Record<string, string>;
   tty: boolean;
   workingDir: string;
+}
+
+/** Short random suffix for the name of a one-off container. */
+export function randomSuffix(): string {
+  return randomBytes(4).toString('hex');
 }
 
 export function computeProjectHash(projectDir: string): string {
@@ -204,6 +216,10 @@ export function buildContainerSpec(
 ): ContainerSpec {
   const mode = opts.mode ?? 'claude';
   const hash = computeProjectHash(projectDir);
+  const defaultName = `ccpod-${config.profileName}-${hash}`;
+  const mainName = opts.session
+    ? `${defaultName}-s-${opts.session}`
+    : defaultName;
   const credentialsDir = getCredentialsDir(config.profileName);
   const isProxyAuth = config.auth.type === 'proxy';
 
@@ -334,19 +350,26 @@ export function buildContainerSpec(
   env.push(...ssh.env);
 
   return {
+    // A shell container serves one command, so it would only pile up.
+    ...(opts.oneOff || mode === 'shell' ? { autoRemove: true } : {}),
     binds,
     env,
     image: config.image,
     labels: {
       [LABEL_PROFILE]: config.profileName,
       [LABEL_PROJECT]: hash,
+      ...(opts.session && mode === 'claude'
+        ? { [LABEL_SESSION]: opts.session }
+        : {}),
       [LABEL_TYPE]: mode === 'shell' ? 'shell' : 'main',
       [LABEL_VERSION]: VERSION,
       [LABEL_WORKDIR]: projectDir,
     },
     ...(capAdd.length > 0 ? { capAdd } : {}),
     ...(securityOpt.length > 0 ? { securityOpt } : {}),
-    name: `ccpod-${config.profileName}-${hash}${mode === 'shell' ? '-shell' : ''}`,
+    // Unique: sharing one would end the second command with the first.
+    name:
+      mode === 'shell' ? `${defaultName}-shell-${randomSuffix()}` : mainName,
     networkMode: networkName ?? 'bridge',
     openStdin: opts.stdin ?? tty,
     // A shell container must not publish the main container's ports, or it
@@ -360,7 +383,7 @@ export function buildContainerSpec(
     ...(mode === 'shell'
       ? {
           cmd: opts.cmd ?? ['/bin/bash'],
-          execTarget: `ccpod-${config.profileName}-${hash}`,
+          execTarget: mainName,
         }
       : config.claudeArgs.length > 0
         ? { cmd: ['claude', ...config.claudeArgs] }

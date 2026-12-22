@@ -6,10 +6,10 @@ const state: {
   nextSignal: 'SIGINT' | 'SIGTERM' | null;
   target: string | null;
   signals: (AbortSignal | undefined)[];
-  proxyCreateAllowed: boolean[];
+  createAllowed: boolean[];
 } = {
+  createAllowed: [],
   nextSignal: null,
-  proxyCreateAllowed: [],
   signals: [],
   target: null,
 };
@@ -35,10 +35,10 @@ mock.module('../../../src/container/runner.ts', () => ({
     _spec: ContainerSpec,
     _deps: unknown,
     signal?: AbortSignal,
-    options?: { allowProxyCreate?: boolean },
+    options?: { allowCreate?: boolean },
   ) => {
     state.signals.push(signal);
-    state.proxyCreateAllowed.push(options?.allowProxyCreate ?? false);
+    state.createAllowed.push(options?.allowCreate ?? false);
     if (state.nextSignal) {
       process.emit(state.nextSignal);
       state.nextSignal = null;
@@ -65,7 +65,7 @@ beforeEach(() => {
   state.nextSignal = null;
   state.target = null;
   state.signals = [];
-  state.proxyCreateAllowed = [];
+  state.createAllowed = [];
   proxyOptions.length = 0;
 });
 
@@ -82,9 +82,9 @@ describe('runSession proxy cancellation wiring', () => {
 
     expect(code).toBe(130);
     expect(state.signals).toHaveLength(1);
-    expect(state.proxyCreateAllowed).toEqual([true]);
+    expect(state.createAllowed).toEqual([true]);
     expect(state.signals[0]?.aborted).toBe(true);
-    expect(state.proxyCreateAllowed).toEqual([true]);
+    expect(state.createAllowed).toEqual([true]);
     expect(proxyOptions).toEqual([true]);
     expect(process.listenerCount('SIGINT')).toBe(before);
   });
@@ -97,7 +97,7 @@ describe('runSession proxy cancellation wiring', () => {
 
     expect(code).toBe(130);
     expect(state.signals[0]?.aborted).toBe(true);
-    expect(state.proxyCreateAllowed).toEqual([true]);
+    expect(state.createAllowed).toEqual([true]);
     expect(proxyOptions).toEqual([true]);
     expect(process.listenerCount('SIGTERM')).toBe(before);
   });
@@ -110,8 +110,17 @@ describe('runSession proxy cancellation wiring', () => {
 
     expect(code).toBe(0);
     expect(state.signals).toEqual([undefined]);
-    expect(state.proxyCreateAllowed).toEqual([false]);
+    expect(state.createAllowed).toEqual([false]);
     expect(proxyOptions).toEqual([false]);
     expect(process.listenerCount('SIGTERM')).toBe(before);
+  });
+
+  it('fails for a named session that is not running', async () => {
+    const before = process.listenerCount('SIGINT');
+    await expect(runSession({ session: 'a' })).rejects.toThrow(
+      "Session 'a' is not running",
+    );
+    expect(state.signals).toEqual([]);
+    expect(process.listenerCount('SIGINT')).toBe(before);
   });
 });

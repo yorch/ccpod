@@ -1,6 +1,11 @@
 #!/bin/sh
 set -e
 
+# PID 1 ignores a signal without a handler, so a Ctrl-C or stop request during
+# the setup below would have to wait for the kill.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 # Entrypoint runs as root for setup (iptables, file seeding), then drops to
 # the 'node' user (uid 1000) before exec'ing claude. This satisfies Claude
 # Code's refusal to run --dangerously-skip-permissions as root.
@@ -520,17 +525,37 @@ save_auth() {
         return 0
       fi
     fi
-  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile d "$_cur" '
-      ($s[0]) as $s | ($d[0] // {}) as $d |
-      if $p == "" then $s + {ccpodProjects: ($d.ccpodProjects // {})}
-      else $s + {projects: ($d.projects // {}),
-                 ccpodProjects: (($d.ccpodProjects // {}) + {($p): ($s.projects // {})})}
+  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
+      # Per key, like the logins above: what this session changed, else what the
+      # host has. Another session may have added a trust decision or MCP server.
+      def merge($s; $b; $d):
+        if $s == $b then $d
+        elif ($s | type) == "object" and ($d | type) == "object" then
+          (if ($b | type) == "object" then $b else {} end) as $b |
+          reduce (($s + $d) | keys[]) as $k ({};
+            merge($s[$k]; $b[$k]; $d[$k]) as $v |
+            if $v == null then . else .[$k] = $v end)
+        else $s end;
+      ($s[0]) as $s | ($b[0] // {}) as $b | ($d[0] // {}) as $d |
+      if $p == "" then
+        merge($s; $b; $d | del(.ccpodProjects)) + {ccpodProjects: ($d.ccpodProjects // {})}
+      else
+        merge($s | del(.projects); $b | del(.projects); $d | del(.projects, .ccpodProjects)) +
+        {projects: ($d.projects // {}),
+         ccpodProjects: (($d.ccpodProjects // {}) +
+           {($p): merge($s.projects // {}; $b.projects // {}; $d.ccpodProjects[$p] // $b.projects // {})})}
       end' > "${SEED_DIR}/merged" 2>/dev/null; then
     _src="${SEED_DIR}/merged"
   fi
-  (umask 077; cp -P -f --remove-destination "$_src" "$_dst" 2>/dev/null) || return 0
+  # Renamed into place: a container starting right now must not see half a file.
+  _tmp="${_dst}.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  (umask 077; cp -P -f --remove-destination "$_src" "$_tmp" 2>/dev/null) || {
+    rm -f "$_tmp"
+    return 0
+  }
   # Written by root: give it to whoever owns the directory on the host.
-  chown -h --reference=/ccpod/credentials "$_dst" 2>/dev/null || true
+  chown -h --reference=/ccpod/credentials "$_tmp" 2>/dev/null || true
+  mv -fT "$_tmp" "$_dst" 2>/dev/null || rm -f "$_tmp"
 }
 # If a Claude version replaced the history link by a file after all, bring what
 # is new in it back to the state. As node, which can write to both places.
@@ -541,9 +566,17 @@ save_history() {
   fi
 }
 save_all_auth() {
-  save_history
-  save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
-  save_auth "${NODE_HOME}/.claude.json" .claude.json
+  [ ! -d /ccpod/state ] || (
+    flock -w 5 9 2>/dev/null || true
+    save_history
+  ) 9< /ccpod/state
+  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d /ccpod/credentials ] || return 0
+  (
+    # Sessions that end together must not both merge into the same old file.
+    flock -w 5 9 2>/dev/null || true
+    save_auth "${CLAUDE_DIR}/.credentials.json" .credentials.json
+    save_auth "${NODE_HOME}/.claude.json" .claude.json
+  ) 9< /ccpod/credentials
 }
 
 # Drop to node user. An interactive shell runs in the foreground so bash gets TTY
@@ -551,6 +584,7 @@ save_all_auth() {
 # exit). Without a TTY the path below is used, because it forwards signals: this
 # script is PID 1, and the command would never see them.
 if [ "${CCPOD_SHELL_MODE}" = "1" ] && [ -t 0 ]; then
+  trap - INT TERM HUP
   STATUS=0
   HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
   save_all_auth
@@ -560,9 +594,26 @@ fi
 # A backgrounded child gets stdin=/dev/null in a non-interactive sh; keep the
 # real stdin via fd 3 (`<&0` alone does not work).
 exec 3<&0
-HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" <&3 3<&- &
+# It also ignores SIGINT there, and so would everything it starts. Undo that,
+# and give the command its own process group, so that a Ctrl-C can go to all of
+# it like in a terminal. Absolute paths: see GOSU.
+set -- "${GOSU}" node "$@"
+if [ ! -t 0 ] && _setsid="$(command -v setsid)"; then
+  set -- "${_setsid}" "$@"
+fi
+if env --default-signal=INT,QUIT true 2>/dev/null; then
+  set -- "$(command -v env)" --default-signal=INT,QUIT "$@"
+fi
+HOME="${NODE_HOME}" PATH="${USER_PATH}" "$@" <&3 3<&- &
 CHILD_PID=$!
-trap "kill -TERM $CHILD_PID 2>/dev/null" TERM INT HUP
+trap 'kill -TERM "$CHILD_PID" 2>/dev/null' TERM HUP
+if [ -t 0 ]; then
+  # The terminal has already sent it to the command as well.
+  trap : INT
+else
+  # Once: `docker start --attach` and ccpod may both pass on the same Ctrl-C.
+  trap '[ -n "${INTERRUPTED}" ] || kill -INT "-$CHILD_PID" 2>/dev/null || kill -INT "$CHILD_PID" 2>/dev/null; INTERRUPTED=1' INT
+fi
 # `wait` returns early (>128) when a trapped signal arrives while the child is
 # still alive; keep waiting so we copy back credentials only after it exits.
 # STATUS is overwritten on every pass so the final value is the child's own.

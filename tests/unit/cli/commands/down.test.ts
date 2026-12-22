@@ -119,6 +119,33 @@ describe('ccpod down --profile validation', () => {
 });
 
 describe('ccpod down scoping and failure handling', () => {
+  it('--session stops only that session and keeps the shared network', async () => {
+    const row = (id: string, type: string) =>
+      [id, id, 'exited', 'img', 'Exited', 'p', 'h', '/w', type].join('\t');
+    execResults = [
+      { exitCode: 0, stderr: '', stdout: row('a1', 'main') },
+      { exitCode: 0, stderr: '', stdout: '' }, // rm
+      { exitCode: 0, stderr: '', stdout: row('db', 'db') }, // still there
+    ];
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const writeSpy = spyOn(process.stdout, 'write').mockImplementation(
+      (() => true) as never,
+    );
+    try {
+      await downCommand.run?.({
+        args: { all: false, session: 'a' },
+        rawArgs: [],
+      } as never);
+      const calls = dockerExecMock.mock.calls.map(([a]) => a);
+      expect(calls[0]).toContain('label=ccpod.session=a');
+      expect(calls[1]).toEqual(['rm', 'a1']);
+      expect(calls.some(([c]) => c === 'network')).toBe(false);
+    } finally {
+      logSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+  });
+
   it('--all --profile X keeps the profile filter', async () => {
     execResults = [{ exitCode: 0, stderr: '', stdout: '' }];
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});

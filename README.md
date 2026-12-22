@@ -146,6 +146,7 @@ ccpod run --env KEY=VALUE        Pass/override env var for this run
 ccpod run --rebuild              Force image rebuild or repull
 ccpod run --no-state             Force ephemeral state for this run
 ccpod run --resume <session-id>  Resume a previous Claude session
+ccpod run --session <name>       Another session next to the default one, in its own container
 
 ccpod shell                      Open an interactive shell in the container
 ccpod exec -- <command>          Run a one-off command in the project container
@@ -179,6 +180,7 @@ ccpod logs --all --follow        Follow logs from every project
 ccpod down                       Stop Claude container + sidecars for $PWD
 ccpod down --all [--force]       Stop every ccpod container on this machine
 ccpod down --profile <name>      Limit teardown to a specific profile
+ccpod down --session <name>      Stop only that session (sidecars keep running)
 
 ccpod state clear [--profile <name>]      Delete state directory (resets projects/todos)
 ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state

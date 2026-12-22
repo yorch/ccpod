@@ -4,13 +4,14 @@ import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { findProjectRoot } from '../../config/loader.ts';
 import { isInsideDir } from '../../config/project-files.ts';
-import { buildContainerSpec } from '../../container/builder.ts';
+import { buildContainerSpec, randomSuffix } from '../../container/builder.ts';
 import { runContainer } from '../../container/runner.ts';
 import { dockerExec } from '../../runtime/docker.ts';
 import { leadingPositionals, repeatedFlag, splitPassthrough } from '../args.ts';
 import { withAuthProxy } from '../auth-proxy.ts';
 import { exitWithError } from '../errors.ts';
 import { installSignalForwarding } from '../signals.ts';
+import { validateSessionArg } from '../validate.ts';
 import { setupContainer } from './_setup.ts';
 
 const MAX_PROMPT_BYTES = 100_000;
@@ -64,7 +65,13 @@ export function readPromptFile(
 }
 
 // Flags of `ccpod run` that consume the following token as their value.
-const RUN_VALUE_FLAGS = ['--env', '--file', '--profile', '--resume'];
+const RUN_VALUE_FLAGS = [
+  '--env',
+  '--file',
+  '--profile',
+  '--resume',
+  '--session',
+];
 
 export default defineCommand({
   args: {
@@ -95,6 +102,11 @@ export default defineCommand({
       description: 'Resume a previous Claude session by ID',
       type: 'string',
     },
+    session: {
+      description:
+        'Name of a parallel session: runs in its own container, next to the others',
+      type: 'string',
+    },
     // Declared as `state` (default true) because citty parses `--no-<name>` as
     // `<name>: false` — a literal `no-state` arg would never be set by it.
     state: {
@@ -109,6 +121,7 @@ export default defineCommand({
     name: 'run',
   },
   async run({ args, rawArgs }) {
+    validateSessionArg(args.session);
     try {
       const cwd = process.cwd();
       const projectDir = findProjectRoot(cwd);
@@ -181,8 +194,12 @@ export default defineCommand({
       // so their owned ID is stopped before the per-run proxy is torn down.
       const forwarding =
         !tty || config.auth.type === 'proxy'
-          ? installSignalForwarding(config.auth.type === 'proxy')
+          ? installSignalForwarding()
           : undefined;
+      // A headless run gets a container of its own, so it can run next to an
+      // open session and next to other headless runs.
+      const oneOff = headless && !args.session;
+      const session = oneOff ? `run-${randomSuffix()}` : args.session;
       let exitCode: number;
       let spec: ReturnType<typeof buildContainerSpec>;
       try {
@@ -197,6 +214,8 @@ export default defineCommand({
               networkName,
               {
                 cwd,
+                oneOff,
+                ...(session ? { session } : {}),
                 ...(proxy ? { proxy } : {}),
                 // `cat log | ccpod run "explain"`: hand piped input to claude.
                 stdin: tty || !process.stdin.isTTY,

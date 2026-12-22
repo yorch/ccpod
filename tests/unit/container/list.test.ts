@@ -47,6 +47,7 @@ describe('listCcpodContainers', () => {
         profile: 'work',
         project: 'deadbeefdeadbeef',
         service: 'redis',
+        session: 'a',
       },
       exec,
     );
@@ -57,6 +58,7 @@ describe('listCcpodContainers', () => {
     expect(args).toContain('label=ccpod.profile=work');
     expect(args).toContain('label=ccpod.project=deadbeefdeadbeef');
     expect(args).toContain('label=ccpod.type=redis');
+    expect(args).toContain('label=ccpod.session=a');
   });
 
   it('inspects exit code and health only when details are requested', async () => {

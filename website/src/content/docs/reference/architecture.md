@@ -123,7 +123,8 @@ All ccpod-managed containers get these labels for discovery (used by `ccpod ps` 
 |---|---|
 | `ccpod.profile` | profile name |
 | `ccpod.project` | First 16 hex chars of SHA-256 over the resolved (realpath) project path |
-| `ccpod.type` | `main` or sidecar service name |
+| `ccpod.type` | `main`, `shell` or sidecar service name |
+| `ccpod.session` | name given with `ccpod run --session`, or `run-<id>` for a headless run; absent on the default session |
 | `ccpod.version` | ccpod binary version |
 
 ## Security invariants

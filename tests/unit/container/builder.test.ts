@@ -516,6 +516,23 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(spec.secretEnv.ANTHROPIC_API_KEY).toBe('sk-ant-api03-x');
   });
 
+  it('a named session gets its own container and label', () => {
+    const config = makeConfig();
+    const main = buildContainerSpec(config, PROJECT_DIR, true);
+    const named = buildContainerSpec(config, PROJECT_DIR, true, undefined, {
+      session: 'a',
+    });
+    expect(named.name).toBe(`${main.name}-s-a`);
+    expect(named.labels['ccpod.session']).toBe('a');
+    expect(named.labels['ccpod.type']).toBe('main');
+    expect(main.labels['ccpod.session']).toBeUndefined();
+    const shell = buildContainerSpec(config, PROJECT_DIR, true, undefined, {
+      mode: 'shell',
+      session: 'a',
+    });
+    expect(shell.execTarget).toBe(named.name);
+  });
+
   it('shell mode uses a distinct name/label, bash cmd and exec target', () => {
     const main = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
     const shell = buildContainerSpec(
@@ -527,7 +544,10 @@ describe('buildContainerSpec — proxy auth mode', () => {
         mode: 'shell',
       },
     );
-    expect(shell.name).toBe(`${main.name}-shell`);
+    // Two at once must not share a container.
+    expect(shell.name).toMatch(new RegExp(`^${main.name}-shell-[0-9a-f]{8}$`));
+    expect(shell.autoRemove).toBe(true);
+    expect(main.autoRemove).toBeUndefined();
     expect(shell.execTarget).toBe(main.name);
     expect(shell.labels['ccpod.type']).toBe('shell');
     expect(shell.cmd).toEqual(['/bin/bash']);

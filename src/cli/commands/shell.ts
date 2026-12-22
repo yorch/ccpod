@@ -2,6 +2,7 @@ import { defineCommand } from 'citty';
 import { rejectExtraPositionals, repeatedFlag } from '../args.ts';
 import { exitWithError } from '../errors.ts';
 import { runSession } from '../session.ts';
+import { validateSessionArg } from '../validate.ts';
 
 export default defineCommand({
   args: {
@@ -18,6 +19,10 @@ export default defineCommand({
       description: 'Force image rebuild/repull',
       type: 'boolean',
     },
+    session: {
+      description: 'Use the running session of this name (run --session)',
+      type: 'string',
+    },
     // Declared as `state` because citty parses `--no-state` as `state: false`.
     state: {
       default: true,
@@ -32,6 +37,7 @@ export default defineCommand({
   },
   async run({ args, rawArgs }) {
     rejectExtraPositionals(args);
+    validateSessionArg(args.session);
     try {
       process.exit(
         await runSession({ ...args, env: repeatedFlag(rawArgs, 'env') }),

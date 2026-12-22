@@ -11,7 +11,7 @@ import { dockerExec } from '../../runtime/docker.ts';
 import { isGoneOrGoing } from '../../runtime/docker-errors.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { exitWithError } from '../errors.ts';
-import { validateProfileArg } from '../validate.ts';
+import { validateProfileArg, validateSessionArg } from '../validate.ts';
 
 export default defineCommand({
   args: {
@@ -27,6 +27,11 @@ export default defineCommand({
       type: 'boolean',
     },
     profile: { description: 'Limit to a specific profile', type: 'string' },
+    session: {
+      description:
+        'Stop only the session of this name (run --session); keeps sidecars',
+      type: 'string',
+    },
   },
   meta: {
     description: 'Stop and remove ccpod containers for the current project',
@@ -39,12 +44,14 @@ export default defineCommand({
     );
 
     validateProfileArg(args.profile);
+    validateSessionArg(args.session);
 
     let rows: Awaited<ReturnType<typeof listCcpodContainers>>;
     try {
       rows = await listCcpodContainers({
         all: true,
         ...(args.profile ? { profile: args.profile } : {}),
+        ...(args.session ? { session: args.session } : {}),
         ...(args.all ? {} : { project: currentProjectHash }),
       });
     } catch (err) {
@@ -53,7 +60,7 @@ export default defineCommand({
 
     if (rows.length === 0) {
       console.log(
-        `No ccpod containers found${args.all ? '.' : ' for this project.'}`,
+        `No ccpod containers found${args.session ? ` for session '${args.session}'` : ''}${args.all ? '.' : ' for this project.'}`,
       );
       return;
     }
@@ -139,7 +146,8 @@ export default defineCommand({
         // Unknown is not "none": leave it for `ccpod prune`.
         continue;
       }
-      if (remaining.length === 0) {
+      // A one-off container removes itself, which can still be under way.
+      if (remaining.every((c) => c.state === 'removing')) {
         await removeSidecarNetwork(network).catch(() => {});
       }
     }
