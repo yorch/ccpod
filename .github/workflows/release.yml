@@ -157,8 +157,8 @@ jobs:
             target="${entry%%:*}"
             out="${entry##*:}"
             echo "::group::Compiling $out ($target)"
-            bun build --compile --minify --target="$target" \
-              --outfile "dist/$out" src/cli/index.ts
+            bun run compile --target="$target" \
+              --outfile "dist/$out"
             test -s "dist/$out"
             echo "::endgroup::"
           done

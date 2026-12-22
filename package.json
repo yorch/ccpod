@@ -11,7 +11,8 @@
   },
   "scripts": {
     "dev": "bun run src/cli/index.ts",
-    "build": "bun build --compile --minify src/cli/index.ts --outfile dist/ccpod",
+    "compile": "bun build --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/cli/index.ts",
+    "build": "bun run compile --outfile dist/ccpod",
     "typecheck": "tsc --noEmit",
     "test": "bun test --isolate",
     "lint": "biome check .",
