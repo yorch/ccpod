@@ -3,7 +3,7 @@ title: Project Config (.ccpod.yml)
 description: Add a .ccpod.yml to a repo to choose a profile and add ports, env vars, and CLAUDE.md content for that project. Project config is untrusted by default.
 ---
 
-A profile is global to your machine. A **project config** lives in a repo and overlays the profile for that project. ccpod walks up from `$PWD` to find a `.ccpod.yml`, so any subdirectory of the repo works: the directory that holds the file is mounted at `/workspace`, and Claude starts in the subdirectory you ran ccpod from. A `.ccpod.yml` in your home directory applies to every project below it but never causes your home to be mounted.
+A profile is global to your machine. A **project config** lives in a repo and overlays the profile for that project. ccpod walks up from `$PWD` to find a `.ccpod.yml`, so any subdirectory of the repo works: the directory that holds the file is mounted at `/workspace`, and Claude starts in the subdirectory you ran ccpod from. A `.ccpod.yml` in your home directory applies to every project below it but never causes your home to be mounted. Likewise, a git repository below the file is mounted by itself, so a `.ccpod.yml` shared by a folder of clones does not expose them to each other.
 
 ## Why use one
 

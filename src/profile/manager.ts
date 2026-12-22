@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -120,20 +121,17 @@ export function getStateDir(
 }
 
 /**
- * Clear a profile's `config/` before the profile is overwritten. A git checkout
- * is only a cache and is deleted; anything else may be hand-written, so it is
- * moved aside. Returns the backup path, if one was made.
+ * Clear a profile's `config/` before the profile is overwritten. It is moved
+ * aside, never deleted: even a git checkout may be the user's own repository
+ * with unpushed work. Returns the backup path, if one was made.
  */
 export function retireConfigDir(profileDir: string): string | undefined {
   const configDir = join(profileDir, 'config');
   if (!existsSync(configDir)) {
     return undefined;
   }
-  if (
-    existsSync(join(configDir, '.git')) ||
-    readdirSync(configDir).length === 0
-  ) {
-    rmSync(configDir, { force: true, recursive: true });
+  if (readdirSync(configDir).length === 0) {
+    rmdirSync(configDir);
     return undefined;
   }
   const backup = `${configDir}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`;

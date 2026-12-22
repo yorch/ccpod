@@ -61,7 +61,7 @@ services:
 
 ## Field reference
 
-Unknown keys are reported with a warning, and a suggestion when they look like a typo.
+Unknown keys are reported with a warning, and a suggestion when they look like a typo. Top-level keys starting with `x-` are ignored, so they can hold YAML anchors.
 
 ### `name` *(required)*
 
@@ -72,7 +72,7 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | Field | Type | Notes |
 |---|---|---|
 | `source` | `local` \| `git` | Where to read the Claude config tree. |
-| `path` | string | `source: local` only. Tilde-expanded; relative paths are resolved against the profile directory. Defaults to `config/` in the profile directory. A configured path that does not exist is an error. |
+| `path` | string | `source: local` only. Tilde-expanded; relative paths are resolved against the profile directory. Defaults to `config/` in the profile directory. If the path does not exist, `ccpod run` warns and starts without the profile's settings, and `ccpod config validate` fails. |
 | `repo` | string | Required when `source: git`. Accepts `https://`, `http://`, `ssh://`, `git://`, or scp-style `user@host:path` URLs; values starting with `-` are rejected. Cached checkouts are verified as clean, owned Git repositories with the configured origin before reuse or reset. Unsafe destinations fail closed; a failed remote fetch may use a previously verified cached copy. |
 | `sync` | `always` \| `daily` \| `pin` | When to refresh the clone. `pin` never re-pulls. |
 | `ref` | string | Branch, tag, or commit to check out. Defaults to remote HEAD. |

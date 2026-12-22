@@ -9,7 +9,7 @@ Config mistakes and CLI typos are now reported instead of silently ignored.
 - Errors are one line that names the file, not a stack trace. `ccpod help [command]` works, and Ctrl+C at a prompt says "Cancelled.".
 - A relative `config.path` is resolved against the profile directory. It used to be resolved against the current directory, so the project being opened could supply the trusted profile config.
 - A local profile without `config.path` reads `config/` in the profile directory when it exists, and ccpod warns when the config directory is missing.
-- Overwriting a profile moves hand-written `config/` files to `config.bak-<timestamp>`.
+- Overwriting a profile moves its `config/` to `config.bak-<timestamp>`.
 - `.git` from git-sourced profiles is no longer copied into the container; it could contain a token from the remote URL.
 - Git-sourced profiles work when your git config uses `insteadOf` rewrites.
 - Only loopback URLs in `.mcp.json` publish a port on the host.

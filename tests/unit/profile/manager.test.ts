@@ -243,11 +243,14 @@ describe('retireConfigDir', () => {
     expect(readFileSync(join(backup ?? '', 'CLAUDE.md'), 'utf8')).toBe('mine');
   });
 
-  it('deletes a git checkout (a cache) and an empty directory', () => {
+  it('keeps a git repository, which may hold unpushed work', () => {
     mkdirSync(join(profileDir(), 'config', '.git'), { recursive: true });
-    expect(retireConfigDir(profileDir())).toBeUndefined();
-    expect(existsSync(join(profileDir(), 'config'))).toBe(false);
-    mkdirSync(join(profileDir(), 'config'));
+    const backup = retireConfigDir(profileDir());
+    expect(existsSync(join(backup ?? '', '.git'))).toBe(true);
+  });
+
+  it('just removes an empty directory', () => {
+    mkdirSync(join(profileDir(), 'config'), { recursive: true });
     expect(retireConfigDir(profileDir())).toBeUndefined();
     expect(existsSync(join(profileDir(), 'config'))).toBe(false);
   });

@@ -64,17 +64,18 @@ if [ -z "${CCPOD_PROXY_AUTH}" ]; then
   fi
   if [ -f /ccpod/credentials/.claude.json ] && [ ! -L /ccpod/credentials/.claude.json ]; then
     cp -P -f --remove-destination /ccpod/credentials/.claude.json "${NODE_HOME}/.claude.json"
-    # Claude files folder trust, allowed tools and MCP approvals under the path,
-    # which is /workspace for every project. Drop them when the file was last
-    # saved by another project, or trusting one repo would trust them all.
-    if command -v jq >/dev/null 2>&1; then
+    # Claude files folder trust, allowed tools and MCP servers under the path,
+    # which is /workspace for every project, so trusting one repo would trust
+    # them all. The host copy keeps them per project in `ccpodProjects`; only
+    # this project's entry enters the container. `projects` itself is what older
+    # versions shared: take over its MCP servers, but not its trust.
+    if [ -n "${CCPOD_PROJECT_HASH}" ]; then
       jq --arg p "${CCPOD_PROJECT_HASH}" \
-        'if .ccpodProject == $p and $p != "" then . else del(.projects) end' \
+        '.projects = (.ccpodProjects[$p] // ((.projects // {}) | map_values({mcpServers: (.mcpServers // {})}))) | del(.ccpodProjects)' \
         "${NODE_HOME}/.claude.json" > "${SEED_DIR}/filtered" 2>/dev/null && \
-        cat "${SEED_DIR}/filtered" > "${NODE_HOME}/.claude.json"
+        cat "${SEED_DIR}/filtered" > "${NODE_HOME}/.claude.json" || \
+        echo "ccpod: warning: could not separate projects in .claude.json (is jq installed?); folder trust is shared" >&2
       rm -f "${SEED_DIR}/filtered"
-    else
-      echo "ccpod: warning: jq not found; folder trust is shared between projects" >&2
     fi
     cp -P -f "${NODE_HOME}/.claude.json" "${SEED_DIR}/.claude.json"
   fi
@@ -277,16 +278,40 @@ save_auth() {
   if cmp -s "$_src" "${SEED_DIR}/${_name}"; then
     return 0
   fi
-  if [ "${_name}" = ".credentials.json" ] && [ -f "$_dst" ] && [ ! -L "$_dst" ]; then
-    _new=$(expires_at "$_src"); _old=$(expires_at "$_dst")
-    if [ "${_old:-0}" -gt "${_new:-0}" ]; then
-      return 0
-    fi
+  # What the host has now, which another container may have changed meanwhile.
+  _cur="${SEED_DIR}/current"
+  echo '{}' > "$_cur"
+  if [ -f "$_dst" ] && [ ! -L "$_dst" ]; then
+    cp -P -f "$_dst" "$_cur" 2>/dev/null || true
   fi
-  if [ "${_name}" = ".claude.json" ] && command -v jq >/dev/null 2>&1; then
-    # Remember whose trust decisions these are (see the restore step).
-    jq --arg p "${CCPOD_PROJECT_HASH}" '.ccpodProject = $p' "$_src" \
-      > "${SEED_DIR}/tagged" 2>/dev/null && _src="${SEED_DIR}/tagged"
+  _seed="${SEED_DIR}/${_name}"
+  [ -f "$_seed" ] || echo '{}' > "$_seed"
+  if [ "${_name}" = ".credentials.json" ]; then
+    # Per section (Claude login, MCP logins): keep the host's unless this session
+    # changed it, and never replace a Claude login by one that expires earlier.
+    if jq -n --slurpfile s "$_src" --slurpfile b "$_seed" --slurpfile d "$_cur" '
+        ($s[0]) as $s | ($b[0] // {}) as $b | ($d[0] // {}) as $d |
+        reduce (($s + $d) | keys[]) as $k ({};
+          (if $s[$k] == $b[$k] or ($k == "claudeAiOauth" and
+              ($d[$k].expiresAt // 0) > ($s[$k].expiresAt // 0))
+           then $d[$k] else $s[$k] end) as $v |
+          if $v == null then . else .[$k] = $v end)' \
+        > "${SEED_DIR}/merged" 2>/dev/null; then
+      _src="${SEED_DIR}/merged"
+    else
+      # No jq, or a file that is not JSON: all or nothing.
+      _new=$(expires_at "$_src"); _old=$(expires_at "$_cur")
+      if [ "${_old:-0}" -gt "${_new:-0}" ]; then
+        return 0
+      fi
+    fi
+  elif jq -n --arg p "${CCPOD_PROJECT_HASH}" --slurpfile s "$_src" --slurpfile d "$_cur" '
+      ($s[0]) as $s | ($d[0] // {}) as $d |
+      if $p == "" then $s + {ccpodProjects: ($d.ccpodProjects // {})}
+      else $s + {projects: ($d.projects // {}),
+                 ccpodProjects: (($d.ccpodProjects // {}) + {($p): ($s.projects // {})})}
+      end' > "${SEED_DIR}/merged" 2>/dev/null; then
+    _src="${SEED_DIR}/merged"
   fi
   (umask 077; cp -P -f --remove-destination "$_src" "$_dst" 2>/dev/null) || return 0
   # Written by root: give it to whoever owns the directory on the host.
@@ -297,9 +322,11 @@ save_all_auth() {
   save_auth "${NODE_HOME}/.claude.json" .claude.json
 }
 
-# Drop to node user. In shell mode run in the foreground so bash gets TTY process
-# group control (backgrounding prevents tcsetpgrp and causes immediate exit).
-if [ "${CCPOD_SHELL_MODE}" = "1" ]; then
+# Drop to node user. An interactive shell runs in the foreground so bash gets TTY
+# process group control (backgrounding prevents tcsetpgrp and causes immediate
+# exit). Without a TTY the path below is used, because it forwards signals: this
+# script is PID 1, and the command would never see them.
+if [ "${CCPOD_SHELL_MODE}" = "1" ] && [ -t 0 ]; then
   STATUS=0
   HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@" || STATUS=$?
   save_all_auth

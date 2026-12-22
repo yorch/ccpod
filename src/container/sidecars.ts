@@ -164,6 +164,8 @@ type ContainerStatus = {
   health: string;
   healthcheck: boolean;
   id: string;
+  /** Undefined when Docker did not report them. */
+  networks: string[] | undefined;
   spec: string;
   state: string;
 };
@@ -178,7 +180,7 @@ async function inspectSidecar(
       '--format',
       // `.ID`, not `.Id`: Docker falls back to the raw JSON for unknown fields
       // and there a missing Health is an error, not an empty value.
-      '{{.ID}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{if .Config.Healthcheck}}yes{{end}}|{{index .Config.Labels "ccpod.spec"}}',
+      '{{.ID}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{if .Config.Healthcheck}}yes{{end}}|{{index .Config.Labels "ccpod.spec"}}|{{range $name, $_ := .NetworkSettings.Networks}}{{$name}},{{end}}',
       containerRef,
     ],
     undefined,
@@ -192,13 +194,14 @@ async function inspectSidecar(
       `Could not inspect sidecar container '${containerRef}': ${stderr || `exit ${exitCode}`}`,
     );
   }
-  const [id, state, health = '', healthcheck = '', spec = ''] = stdout
+  const [id, state, health = '', healthcheck = '', spec = '', networks] = stdout
     .trim()
     .split('|');
   return {
     health,
     healthcheck: healthcheck === 'yes',
     id: id ?? '',
+    networks: networks?.split(',').filter(Boolean),
     spec,
     state: state ?? '',
   };
@@ -227,6 +230,22 @@ async function startSidecar(
   );
   if (existing?.state === 'running') {
     console.log(`  Sidecar already running: ${chalk.cyan(serviceName)}`);
+    // Started by an older version, whose networks were named differently.
+    if (existing.networks && !existing.networks.includes(networkName)) {
+      const connected = await dockerExec([
+        'network',
+        'connect',
+        '--alias',
+        serviceName,
+        networkName,
+        existing.id,
+      ]);
+      if (connected.exitCode !== 0) {
+        throw new Error(
+          `Sidecar '${serviceName}' is not on the network ${networkName}: ${connected.stderr}. Run 'ccpod down' and try again.`,
+        );
+      }
+    }
     // Not recreated behind the user's back: another session may be using it.
     if (existing.spec !== '' && existing.spec !== spec) {
       console.warn(

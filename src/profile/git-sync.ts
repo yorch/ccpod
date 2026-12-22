@@ -8,7 +8,7 @@ import {
 import chalk from 'chalk';
 import type { SyncStrategy } from '../types/index.ts';
 import { createGit } from './git.ts';
-import { shouldSync, writeSyncLock } from './lock.ts';
+import { recordSyncedRef, shouldSync, writeSyncLock } from './lock.ts';
 
 export async function syncGitConfig(
   profileDir: string,
@@ -70,6 +70,7 @@ export async function syncGitConfig(
   // strategies control freshness only; they are not an ownership boundary.
   await verifyGitCheckout(configDir, repo);
   if (!shouldSync(profileDir, strategy, ref)) {
+    recordSyncedRef(profileDir, ref);
     return;
   }
 

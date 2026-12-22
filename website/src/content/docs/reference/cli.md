@@ -9,7 +9,7 @@ Profile selection is uniform: commands that act on a profile take `--profile <na
 
 ## `ccpod run`
 
-Start an interactive Claude session, or run a single headless prompt. The project is mounted at `/workspace`: the nearest parent directory with a `.ccpod.yml` (never your home directory), otherwise the current directory. Claude starts in the subdirectory you ran ccpod from. `shell`, `exec`, `down`, `logs`, `state clear` and `config show` find the project the same way.
+Start an interactive Claude session, or run a single headless prompt. The project is mounted at `/workspace`: the nearest parent directory with a `.ccpod.yml` (never your home directory, and not above the git repository you are in), otherwise the current directory. Claude starts in the subdirectory you ran ccpod from. `shell`, `exec`, `down`, `logs`, `state clear` and `config show` find the project the same way.
 
 ```sh
 ccpod run                              # interactive session, default profile
@@ -17,7 +17,7 @@ ccpod run "fix all lint errors"        # headless: inline prompt text
 ccpod run --file prompt.txt            # headless: prompt read from a file
 ccpod run --profile team               # use a specific profile
 ccpod run --env KEY=VALUE              # set/override an env var (repeatable)
-ccpod run --rebuild                    # rebuild without cache from a fresh base image, or repull
+ccpod run --rebuild                    # pull the base image and rebuild without cache, or repull
 ccpod run --no-state                   # force ephemeral state for this run
 ccpod run --resume <session-id>        # resume a previous Claude session
 ccpod run -- --dangerously-skip-permissions   # pass flags directly to claude

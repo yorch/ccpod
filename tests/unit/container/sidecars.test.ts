@@ -468,6 +468,30 @@ describe('service names and drift', () => {
     ).rejects.toThrow(/template parsing error/);
   });
 
+  it('connects a sidecar left on the network of an older version', async () => {
+    containers.set(containerName('db'), {
+      health: '',
+      healthcheck: false,
+      id: 'existing-id',
+      state: 'running',
+    });
+    let network = 'ccpod-net-abc123,';
+    inspectHook = () => ({
+      exitCode: 0,
+      stderr: '',
+      stdout: `existing-id|running||||${network}`,
+    });
+    const connects = () =>
+      execCalls.filter((c) => c.args[1] === 'connect').map((c) => c.args);
+    await startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+    expect(connects()).toEqual([
+      ['network', 'connect', '--alias', 'db', 'n', 'existing-id'],
+    ]);
+    network = 'n,';
+    await startSidecars({ db: { image: 'db' } }, 'n', 'prof', 'abc123');
+    expect(connects()).toHaveLength(1);
+  });
+
   it('warns when a running sidecar was started with another config', async () => {
     containers.set(containerName('db'), {
       health: '',

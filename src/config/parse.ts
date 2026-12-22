@@ -5,16 +5,36 @@ import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
 import { closest } from '../util/suggest.ts';
 import { profileConfigSchema, projectConfigSchema } from './schema.ts';
 
-/** `init:` with every item commented out parses as null; treat it as unset. */
-function dropNulls(value: unknown): unknown {
+function childSchema(schema: unknown, key: string): unknown {
+  if (schema instanceof z.ZodRecord) {
+    return unwrap(schema.valueType);
+  }
+  return schema instanceof z.ZodObject
+    ? unwrap((schema.shape as Record<string, unknown>)[key])
+    : undefined;
+}
+
+/**
+ * `init:` with every item commented out parses as null; treat such a list or
+ * section as unset. A blank single value (`policy:`) stays null and is rejected
+ * by the schema: falling back to the default could silently weaken it.
+ */
+function dropNullSections(value: unknown, schema: unknown): unknown {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return value;
   }
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, v]) => v !== null)
-      .map(([k, v]) => [k, dropNulls(v)]),
-  );
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    const target = childSchema(schema, key);
+    const isSection =
+      target instanceof z.ZodArray ||
+      target instanceof z.ZodObject ||
+      target instanceof z.ZodRecord;
+    if (child !== null || !isSection) {
+      out[key] = dropNullSections(child, target);
+    }
+  }
+  return out;
 }
 
 function unwrap(schema: unknown): unknown {
@@ -56,6 +76,10 @@ export function findUnknownKeys(
   } else if (target instanceof z.ZodObject) {
     const shape = target.shape as Record<string, ZodType>;
     for (const [key, child] of Object.entries(value)) {
+      // `x-` keys are the usual place for YAML anchors (as in Compose files).
+      if (prefix === '' && key.startsWith('x-')) {
+        continue;
+      }
       if (!Object.hasOwn(shape, key)) {
         const hint = closest(key, Object.keys(shape));
         out.push(
@@ -92,7 +116,7 @@ function parseConfigFile<T>(
   if (raw === undefined) {
     throw new Error(`profile.yml is empty: ${path}`);
   }
-  const cleaned = dropNulls(raw);
+  const cleaned = dropNullSections(raw, unwrap(schema));
   const result = schema.safeParse(cleaned);
   if (!result.success) {
     const issues = result.error.issues.map(

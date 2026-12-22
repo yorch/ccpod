@@ -1,8 +1,13 @@
 import { forceRemoveOwnedContainers } from '../container/runner.ts';
 
 // SIGHUP: closing the terminal must stop the container like Ctrl+C does, or it
-// would outlive the auth proxy it depends on.
-const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+// would outlive the auth proxy it depends on. Not without a TTY on stdout:
+// `nohup` always redirects it, and a handler would undo the ignored signal.
+function handledSignals(): ('SIGHUP' | 'SIGINT' | 'SIGTERM')[] {
+  return process.stdout.isTTY
+    ? ['SIGINT', 'SIGTERM', 'SIGHUP']
+    : ['SIGINT', 'SIGTERM'];
+}
 
 /**
  * Turn termination signals into an AbortSignal so the caller can stop its own
@@ -16,6 +21,7 @@ export function installSignalForwarding(keepListening = false): {
   detach: () => void;
   signal: AbortSignal;
 } {
+  const signals = handledSignals();
   const controller = new AbortController();
   const handler = () => {
     if (controller.signal.aborted) {
@@ -28,11 +34,11 @@ export function installSignalForwarding(keepListening = false): {
     }
   };
   const detach = () => {
-    for (const name of SIGNALS) {
+    for (const name of signals) {
       process.off(name, handler);
     }
   };
-  for (const name of SIGNALS) {
+  for (const name of signals) {
     process.on(name, handler);
   }
   return { detach, signal: controller.signal };

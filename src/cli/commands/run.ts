@@ -112,6 +112,9 @@ export default defineCommand({
     try {
       const cwd = process.cwd();
       const projectDir = findProjectRoot(cwd);
+      if (projectDir !== cwd) {
+        console.error(chalk.dim(`Project: ${projectDir}`));
+      }
 
       // Everything after `--` belongs to claude. citty's own `prompt`
       // positional also grabs the first token after `--`, so derive the prompt

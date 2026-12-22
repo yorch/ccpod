@@ -25,6 +25,17 @@ export function writeSyncLock(profileDir: string, ref?: string): void {
   );
 }
 
+/**
+ * Give a lock from an older version the ref it is assumed to hold, so that a
+ * later change of `ref` is noticed. The sync time is kept.
+ */
+export function recordSyncedRef(profileDir: string, ref: string): void {
+  const [time, syncedRef] = readLock(profileDir);
+  if (time && !syncedRef) {
+    writeFileSync(join(profileDir, LOCK_FILE), `${time}\n${ref}`, 'utf8');
+  }
+}
+
 export function shouldSync(
   profileDir: string,
   strategy: 'always' | 'daily' | 'pin',

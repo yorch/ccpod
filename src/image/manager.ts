@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { dockerExec, dockerSpawn } from '../runtime/docker.ts';
 
@@ -29,6 +29,33 @@ export async function ensureImage(
   await pullImage(image, deps);
 }
 
+/**
+ * Pull the images a Dockerfile starts from. Not `docker build --pull`, which
+ * fails for a base image that only exists locally, or when offline.
+ */
+async function refreshBaseImages(
+  dockerfilePath: string,
+  deps: ImageDeps,
+): Promise<void> {
+  const stages = new Set(['scratch']);
+  const text = readFileSync(dockerfilePath, 'utf8');
+  for (const [, image = '', stage] of text.matchAll(
+    /^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*(\S+)(?:[ \t]+AS[ \t]+(\S+))?/gim,
+  )) {
+    // `$` is a build argument whose value only the build knows.
+    if (!stages.has(image.toLowerCase()) && !image.includes('$')) {
+      if ((await deps.dockerSpawn(['pull', image])) !== 0) {
+        console.warn(
+          `Warning: could not pull ${image}; building with the local copy.`,
+        );
+      }
+    }
+    if (stage) {
+      stages.add(stage.toLowerCase());
+    }
+  }
+}
+
 export async function buildImage(
   dockerfile: string,
   tag: string,
@@ -42,6 +69,9 @@ export async function buildImage(
       ? join(contextDir, dockerfile)
       : dockerfile;
 
+  if (fresh && existsSync(dockerfilePath)) {
+    await refreshBaseImages(dockerfilePath, deps);
+  }
   console.log(`Building image: ${tag}`);
   const exitCode = await deps.dockerSpawn([
     'build',
@@ -49,9 +79,9 @@ export async function buildImage(
     dockerfilePath,
     '-t',
     tag,
-    // Otherwise every layer comes from the cache and a "rebuild" picks up
-    // neither a newer base image nor a newer Claude Code.
-    ...(fresh ? ['--pull', '--no-cache'] : []),
+    // Otherwise every layer comes from the cache and a "rebuild" does not pick
+    // up a newer Claude Code.
+    ...(fresh ? ['--no-cache'] : []),
     contextDir,
   ]);
   if (exitCode !== 0) {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
@@ -53,22 +53,37 @@ export function getConfigSourceDir(
     return resolveConfigPath(profile.config.path, profileDir);
   }
   const configDir = join(profileDir, 'config');
+  if (profile.config.source === 'git') {
+    return configDir;
+  }
   // Older profiles without `path` keep their files next to profile.yml.
-  return profile.config.source === 'git' || existsSync(configDir)
-    ? configDir
-    : profileDir;
+  const legacy = ['CLAUDE.md', 'settings.json'].filter((name) =>
+    existsSync(join(profileDir, name)),
+  );
+  if (!existsSync(configDir) || readdirSync(configDir).length === 0) {
+    return legacy.length > 0 || !existsSync(configDir) ? profileDir : configDir;
+  }
+  if (legacy.length > 0) {
+    warnOnce(
+      `Warning: ${profileDir}: using config/ and ignoring ${legacy.join(' and ')} next to profile.yml. Move them into config/ or delete them.`,
+    );
+  }
+  return configDir;
 }
 
-// Several commands load the same file more than once; report each typo once.
-const warnedKeys = new Set<string>();
+// Several commands load the same file more than once; say each thing once.
+const warned = new Set<string>();
+
+function warnOnce(line: string): void {
+  if (!warned.has(line)) {
+    warned.add(line);
+    console.warn(line);
+  }
+}
 
 function warnUnknownKeys(path: string, unknownKeys: string[]): void {
   for (const message of unknownKeys) {
-    const line = `Warning: ${path}: ${message}; ignoring it.`;
-    if (!warnedKeys.has(line)) {
-      warnedKeys.add(line);
-      console.warn(line);
-    }
+    warnOnce(`Warning: ${path}: ${message}; ignoring it.`);
   }
 }
 
@@ -123,7 +138,9 @@ export function findProjectConfig(startDir: string): string | null {
 /**
  * The project that `cwd` belongs to: the directory holding the `.ccpod.yml`
  * that applies to it, else `cwd` itself. Never the home directory: a
- * `~/.ccpod.yml` sets defaults, it does not ask to mount all of $HOME.
+ * `~/.ccpod.yml` sets defaults, it does not ask to mount all of $HOME. For the
+ * same reason a git repository below the file is its own project: a
+ * `.ccpod.yml` in a workspace of many clones must not expose them to each other.
  */
 export function findProjectRoot(cwd: string): string {
   const configPath = findProjectConfig(cwd);
@@ -138,7 +155,16 @@ export function findProjectRoot(cwd: string): string {
       return path;
     }
   };
-  return root === real(cwd) || root === real(homedir()) ? cwd : root;
+  const start = real(cwd);
+  if (root === start || root === real(homedir())) {
+    return cwd;
+  }
+  for (let dir = start; dir !== root; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) {
+      return dir;
+    }
+  }
+  return root;
 }
 
 export function loadProjectConfig(projectDir: string): ProjectConfig | null {

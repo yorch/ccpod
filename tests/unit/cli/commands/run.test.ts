@@ -68,12 +68,16 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 }));
 
 const command = (await import('../../../../src/cli/commands/run.ts')).default;
+const { installSignalForwarding } = await import(
+  '../../../../src/cli/signals.ts'
+);
 const originalExit = process.exit;
 const originalTty = process.stdin.isTTY;
 const originalLog = console.log;
+const originalStdoutTty = process.stdout.isTTY;
 
-function setTty(value: boolean | undefined): void {
-  Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value });
+function setTty(value: boolean | undefined, stream: object = process.stdin) {
+  Object.defineProperty(stream, 'isTTY', { configurable: true, value });
 }
 
 beforeEach(() => {
@@ -82,6 +86,7 @@ beforeEach(() => {
   state.signals = [];
   state.exits = [];
   setTty(true);
+  setTty(true, process.stdout);
   process.exit = ((code?: number) => {
     state.exits.push(code ?? 0);
   }) as typeof process.exit;
@@ -91,6 +96,7 @@ afterEach(() => {
   process.exit = originalExit;
   console.log = originalLog;
   setTty(originalTty);
+  setTty(originalStdoutTty, process.stdout);
   state.nextSignal = null;
 });
 
@@ -166,4 +172,16 @@ describe('run arguments', () => {
     expect(state.exits).toEqual([0]);
     expect(console.log).toBe(console.error);
   });
+});
+
+it('leaves SIGHUP alone without a terminal, so nohup keeps working', () => {
+  const before = process.listenerCount('SIGHUP');
+  setTty(false, process.stdout);
+  const redirected = installSignalForwarding();
+  expect(process.listenerCount('SIGHUP')).toBe(before);
+  redirected.detach();
+  setTty(true, process.stdout);
+  const interactive = installSignalForwarding();
+  expect(process.listenerCount('SIGHUP')).toBe(before + 1);
+  interactive.detach();
 });

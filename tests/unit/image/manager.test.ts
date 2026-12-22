@@ -181,3 +181,36 @@ describe('buildImage absolute dockerfile', () => {
     expect(args[args.indexOf('-f') + 1]).toBe('/abs/elsewhere/Dockerfile');
   });
 });
+
+describe('rebuild', () => {
+  it('refreshes registry base images but survives local-only ones', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ccpod-rebuild-'));
+    const file = join(dir, 'Dockerfile');
+    writeFileSync(
+      file,
+      'ARG V=1\nFROM --platform=linux/amd64 node:26 AS build\nFROM my-local-base\nCOPY --from=build /a /a\nFROM build\nFROM x:$V\nFROM scratch\n',
+    );
+    const calls: string[][] = [];
+    const deps = {
+      dockerExec: mock(async () => ({ exitCode: 0, stderr: '', stdout: '' })),
+      dockerSpawn: mock(async (args: string[]) => {
+        calls.push(args);
+        return args[1] === 'my-local-base' ? 1 : 0;
+      }),
+    } as unknown as ImageDeps;
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+      await buildImage(file, 'tag', dir, deps, true);
+    } finally {
+      console.warn = originalWarn;
+      rmSync(dir, { force: true, recursive: true });
+    }
+    expect(calls.slice(0, 2)).toEqual([
+      ['pull', 'node:26'],
+      ['pull', 'my-local-base'],
+    ]);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toContain('--no-cache');
+  });
+});

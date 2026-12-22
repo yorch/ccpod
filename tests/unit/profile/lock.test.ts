@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getLastSync,
+  recordSyncedRef,
   shouldSync,
   writeSyncLock,
 } from '../../../src/profile/lock.ts';
@@ -57,5 +58,17 @@ describe('getLastSync', () => {
     writeSyncLock(tmpDir);
     const result = getLastSync(tmpDir);
     expect(result).toBeInstanceOf(Date);
+  });
+});
+
+describe('recordSyncedRef', () => {
+  it('adds the ref to a lock from an older version and keeps its time', () => {
+    writeFileSync(join(tmpDir, '.ccpod-sync-lock'), '1700000000000');
+    expect(shouldSync(tmpDir, 'pin', 'v2')).toBe(false);
+    recordSyncedRef(tmpDir, 'v1');
+    recordSyncedRef(tmpDir, 'v2');
+    expect(getLastSync(tmpDir)?.getTime()).toBe(1700000000000);
+    expect(shouldSync(tmpDir, 'pin', 'v1')).toBe(false);
+    expect(shouldSync(tmpDir, 'pin', 'v2')).toBe(true);
   });
 });

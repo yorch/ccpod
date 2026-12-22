@@ -55,6 +55,22 @@ describe('parseProfileFile', () => {
     expect(config.network.allow).toEqual([]);
   });
 
+  it('rejects a blank single value instead of using the weaker default', () => {
+    for (const yaml of ['network:\n  policy:\n', 'isolation:\n']) {
+      expect(() => parseProfileFile(write(BASE + yaml))).toThrow(
+        /policy|isolation/,
+      );
+    }
+  });
+
+  it('allows x- keys as YAML anchor holders', () => {
+    const { config, unknownKeys } = parseProfileFile(
+      write(`${BASE}x-net: &net\n  policy: restricted\nnetwork: *net\n`),
+    );
+    expect(unknownKeys).toEqual([]);
+    expect(config.network.policy).toBe('restricted');
+  });
+
   it('names the file in YAML, schema and empty-file errors', () => {
     for (const yaml of ['a: [', 'name: p\nstate: nope\n', '']) {
       const path = write(yaml);

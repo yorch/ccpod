@@ -236,6 +236,21 @@ describe('findProjectRoot', () => {
     }
   });
 
+  it('does not go above a git repository nested in a workspace', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-ws-')));
+    const repo = join(root, 'thirdparty');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    mkdirSync(join(repo, 'src'));
+    writeFileSync(join(root, '.ccpod.yml'), '');
+    try {
+      expect(findProjectRoot(repo)).toBe(repo);
+      expect(findProjectRoot(join(repo, 'src'))).toBe(repo);
+      expect(findProjectConfig(repo)).toBe(join(root, '.ccpod.yml'));
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it('never mounts the home directory because of a ~/.ccpod.yml', () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-home-')));
     const project = join(home, 'code', 'app');
@@ -251,6 +266,30 @@ describe('findProjectRoot', () => {
       expect(result.stdout.toString().trim()).toBe(project);
     } finally {
       rmSync(home, { force: true, recursive: true });
+    }
+  });
+});
+
+describe('getConfigSourceDir without config.path', () => {
+  it('uses legacy files beside profile.yml until config/ has content', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ccpod-legacy-'));
+    const source = () =>
+      getConfigSourceDir({ config: { source: 'local' } } as never, dir);
+    const original = console.warn;
+    const warnings: string[] = [];
+    console.warn = (line: string) => warnings.push(line);
+    try {
+      mkdirSync(join(dir, 'config'));
+      expect(source()).toBe(join(dir, 'config'));
+      writeFileSync(join(dir, 'settings.json'), '{}');
+      expect(source()).toBe(dir);
+      expect(warnings).toEqual([]);
+      writeFileSync(join(dir, 'config', 'CLAUDE.md'), 'x');
+      expect(source()).toBe(join(dir, 'config'));
+      expect(warnings.join()).toContain('ignoring settings.json');
+    } finally {
+      console.warn = original;
+      rmSync(dir, { force: true, recursive: true });
     }
   });
 });

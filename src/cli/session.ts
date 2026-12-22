@@ -26,6 +26,9 @@ export async function runSession(
 ): Promise<number> {
   const cwd = process.cwd();
   const projectDir = findProjectRoot(cwd);
+  if (projectDir !== cwd) {
+    console.error(chalk.dim(`Project: ${projectDir}`));
+  }
   console.log(chalk.dim('Loading config...'));
 
   const { config, networkName } = await setupContainer(
