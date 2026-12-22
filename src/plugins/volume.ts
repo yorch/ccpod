@@ -55,7 +55,13 @@ export async function volumeExists(name: string): Promise<boolean> {
 export async function removeVolume(name: string): Promise<void> {
   const { exitCode, stderr } = await dockerExec(['volume', 'rm', name]);
   if (exitCode !== 0) {
-    throw new Error(`docker volume rm failed: ${stderr}`);
+    throw new Error(
+      `docker volume rm failed: ${stderr}${
+        /in use|being used/i.test(stderr)
+          ? "\nA container still uses it, maybe a stopped one. Run 'ccpod down' in its project, or 'ccpod prune' to remove all stopped ccpod containers."
+          : ''
+      }`,
+    );
   }
 }
 

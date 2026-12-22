@@ -10,7 +10,6 @@ const GROUPS: Record<string, string[]> = {
     'downloads.claude.ai',
     'code.claude.com',
   ],
-  'Debian packages': ['deb.debian.org'],
   'GitHub: clones over HTTPS, API, source and release downloads, LFS': [
     'github.com',
     'api.github.com',

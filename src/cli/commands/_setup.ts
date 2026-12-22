@@ -127,7 +127,7 @@ export async function setupContainer(
   ) {
     console.error(
       chalk.yellow(
-        `Note: profile '${profileName}' shares one conversation history between all its projects. To keep them apart, run 'ccpod state isolate'${args.profile ? ` --profile ${profileName}` : ''}; to keep it shared, do nothing. (Shown once.)`,
+        `Note: profile '${profileName}' shares one conversation history between all its projects. To keep them apart, run 'ccpod state isolate'${args.profile ? ` --profile ${profileName}` : ''}; to keep it shared, do nothing. For a marketplace you added yourself, put 'claude plugin marketplace add <source>' under 'init:'. (Shown once.)`,
       ),
     );
   }

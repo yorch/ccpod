@@ -17,11 +17,16 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 │   │   ├── profile.yml             # the profile definition
 │   │   ├── .ccpod-sync-lock        # last git-sync timestamp (if source: git)
 │   │   ├── .ccpod-state-notice     # the shared-state notice was shown
+│   │   ├── .ccpod-plugins-notice   # the per-project plugins notice was shown
 │   │   └── config/                 # cloned Claude config (only if source: git)
 │   └── team/
 │       └── profile.yml
 ├── credentials/
 │   ├── default/                    # auth tokens for "default" profile
+│   │   ├── .credentials.json       # Claude login, shared by the projects
+│   │   ├── .claude.json            # account, preferences, folder trust per project
+│   │   ├── .credentials.<projectHash>.json  # one project's MCP logins
+│   │   └── .claude.<projectHash>.json       # one project's MCP servers and settings
 │   └── team/                       # auth tokens for "team" profile
 ├── git-links/<projectHash>/        # link files mounted into worktree and submodule sessions
 └── state/                          # only when state: persistent
@@ -30,6 +35,8 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
     │       └── .ccpod-project      # marker holding the project path (used by prune)
     └── team/
 ```
+
+Delete a project's two `<projectHash>` files under `credentials/` to forget its MCP servers and their logins. `ccpod prune` does not remove them.
 
 In tests this can be redirected with `CCPOD_TEST_DIR`.
 

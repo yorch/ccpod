@@ -31,7 +31,7 @@ Each teammate runs:
 ccpod profile create team
 ```
 
-…and edits `~/.ccpod/profiles/team/profile.yml`:
+…and changes these parts of `~/.ccpod/profiles/team/profile.yml`. Keep the rest, such as `network`, `ssh` and `stateIsolation`: without them the profile gets an open network, your SSH agent and shared state.
 
 ```yaml
 name: team

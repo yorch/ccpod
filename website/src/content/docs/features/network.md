@@ -18,7 +18,6 @@ With the choice "Filtered", the new profile gets `policy: restricted`, `filter: 
 | Go modules | `proxy.golang.org`, `sum.golang.org` |
 | GitHub: clones, API, downloads, LFS downloads | `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-cloud.githubusercontent.com` |
 | GitLab | `gitlab.com` |
-| Debian packages | `deb.debian.org` |
 | Claude's check before a WebFetch (only with `auth.type: proxy`; other types always have it) | `api.anthropic.com` |
 
 Everything else is blocked. You will notice that with:

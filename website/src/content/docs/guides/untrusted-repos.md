@@ -41,8 +41,7 @@ ssh:
 network:
   policy: restricted
   filter: hostname
-  allow:
-    - api.anthropic.com
+  allow: []   # what Claude itself needs is always allowed
 ```
 
 `config.path` can point at an empty directory if you do not want your usual settings and skills inside the sandbox, or at a trimmed copy of your config as described in [Move your `~/.claude` config into a profile](../migrate-claude-config/).
@@ -53,14 +52,13 @@ Each section below explains one of these choices.
 
 With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars declared in the profile are reachable, those of a project are not. If the rules cannot be installed, the container exits instead of running open.
 
-Start with only `api.anthropic.com` instead of the wizard's list, and add hosts as Claude needs them, for example a package registry:
+Start with an empty list instead of the wizard's, and add hosts as Claude needs them, for example a package registry:
 
 ```yaml
 network:
   policy: restricted
   filter: hostname
   allow:
-    - api.anthropic.com
     - registry.npmjs.org
 ```
 

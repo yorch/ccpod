@@ -143,6 +143,15 @@ plugins:
 
 `per-project` (default) gives each project its own Docker volume for installed plugins, so the plugins above are installed once per project. A plugin you install by hand with `/plugin` exists only in that project; list it under `plugins` to have it everywhere.
 
+Marketplaces you add are kept with the plugins, so each project needs them too. Only the official one is there from the start. Let `init`, which runs before plugins are installed, add the others:
+
+```yaml
+init:
+  - claude plugin marketplace add your-org/your-marketplace
+plugins:
+  - some-plugin@your-marketplace
+```
+
 `per-profile` shares one volume between all projects of the profile. Code running in any of them can then alter an installed plugin, and the next project runs that plugin, hooks included, with its own files and login. Use it only for a profile whose projects you all trust.
 
 Switching keeps the other mode's volumes. ccpod never copies plugins from the shared volume to a project, because it cannot tell whether they were altered.

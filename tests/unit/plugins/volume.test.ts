@@ -54,6 +54,14 @@ describe('plugins volume', () => {
     await expect(ensureVolume(volume)).rejects.toThrow(/Cannot connect/);
   });
 
+  it('says what to do about a volume that a container still uses', async () => {
+    result = failed('remove v: volume is in use - [abc]');
+    await expect(removeVolume('v')).rejects.toThrow(/ccpod down/);
+
+    result = unreachable;
+    await expect(removeVolume('v')).rejects.not.toThrow(/ccpod down/);
+  });
+
   it('throws when a volume cannot be removed', async () => {
     result = failed('volume is in use');
     await expect(removeVolume('v')).rejects.toThrow(/in use/);
