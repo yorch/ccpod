@@ -81,6 +81,14 @@ export function getCredentialsDir(profileName: string): string {
   return dir;
 }
 
+/**
+ * Files named after a project hash that hold the project's path. No container
+ * can write here, unlike the state and (older images) credentials directories.
+ */
+export function projectRecordsDir(profileName: string): string {
+  return join(baseDir(), 'projects', profileName);
+}
+
 export const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 // Per-project state dirs record which project they belong to. The dir name is
@@ -209,6 +217,7 @@ export function deleteProfile(name: string): void {
   if (existsSync(stateDir)) {
     rmSync(stateDir, { force: true, recursive: true });
   }
+  rmSync(projectRecordsDir(name), { force: true, recursive: true });
 }
 
 export function updateProfileImage(profileName: string, tag: string): void {

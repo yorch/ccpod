@@ -294,12 +294,13 @@ Releases are Changeset-driven and PR-gated. Merging PRs with `.changeset/*.md` f
 
 ### Garbage collection (`ccpod prune`)
 
-Over time, stopped containers, orphaned networks, and unreferenced plugin volumes accumulate. `ccpod prune` cleans them up:
+Over time, stopped containers, orphaned networks, and the volumes, state and logins of deleted projects accumulate. `ccpod prune` cleans them up:
 
 - **Stopped containers** — any ccpod-labeled container that is not `running`, `paused`, or `restarting` is removed. Use `--profile` to restrict to one profile.
 - **Orphaned networks** — `ccpod-net-*` networks with no attached endpoints are removed.
 - **Unreferenced plugin volumes** — plugins volumes that no container references are removed if their profile no longer exists on disk, or if the project path in their `ccpod.workdir` label no longer exists (its parent must exist and be readable, as for state dirs). A per-project volume without that label is kept, and so is a shared volume of a profile that has moved to `per-project`: it may hold plugins installed by hand, so prune only names it. `--profile` narrows the list and changes none of these rules. Volume removal prompts for confirmation unless `--force` is given.
 - **Orphaned per-project state dirs** — `~/.ccpod/state/<profile>/<projectHash>/` directories whose `.ccpod-project` marker names a project path that no longer exists are removed (container existence is not evidence; dirs without a marker are never auto-deleted). Only applies to `stateIsolation: per-project` profiles. State dir removal prompts for confirmation unless `--force` is given.
+- **Saved logins of deleted projects** — `.claude.<projectHash>.json` and `.credentials.<projectHash>.json` (and their `.invalid` copies) in `~/.ccpod/credentials/<profile>/`, and the project's `ccpodProjects` entry in the common `.claude.json` there. `ccpod run`, `shell` and `exec` record the project's path in `~/.ccpod/projects/<profile>/<projectHash>`, not in the credentials directory, which containers of older images can write to; a record whose content does not hash to its name is not believed. The rules are those of state dirs: the project must be gone, no container may belong to it, and what has no record is only counted. Sessions rewrite `.claude.json` when they end, under a `flock` that the host cannot take everywhere (macOS), so the entry is removed only while the profile has no container at all. Otherwise it stays, with the record, for a later prune. Symlinks are neither followed nor removed.
 
 `--dry-run` lists what would be removed without executing any `docker rm`/`network rm`/`volume rm`/`rm`. The `--profile` flag is validated with `PROFILE_NAME_REGEX` before any Docker command is constructed.
 

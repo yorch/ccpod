@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -23,6 +24,7 @@ import {
   updateProfileDockerfile,
   updateProfileImage,
 } from '../../../src/profile/manager.ts';
+import { recordProject } from '../../../src/profile/project-logins.ts';
 
 let testBase: string;
 
@@ -92,13 +94,16 @@ describe('deleteProfile', () => {
     expect(existsSync(join(testBase, 'profiles', 'todelete'))).toBe(false);
   });
 
-  it('removes credentials and state dirs when they exist', () => {
+  it('removes credentials, state and project records when they exist', () => {
     makeProfile('todelete');
+    recordProject('todelete', testBase);
+    recordProject('other', testBase);
     mkdirSync(join(testBase, 'credentials', 'todelete'), { recursive: true });
     mkdirSync(join(testBase, 'state', 'todelete'), { recursive: true });
     deleteProfile('todelete');
     expect(existsSync(join(testBase, 'credentials', 'todelete'))).toBe(false);
     expect(existsSync(join(testBase, 'state', 'todelete'))).toBe(false);
+    expect(readdirSync(join(testBase, 'projects'))).toEqual(['other']);
   });
 });
 

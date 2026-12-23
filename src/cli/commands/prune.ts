@@ -18,6 +18,11 @@ import {
   PROJECT_MARKER_FILE,
   profileExists,
 } from '../../profile/manager.ts';
+import {
+  listProjectLogins,
+  type ProjectLogins,
+  removeProjectLogins,
+} from '../../profile/project-logins.ts';
 import { dockerExec } from '../../runtime/docker.ts';
 import { isGoneOrGoing } from '../../runtime/docker-errors.ts';
 import { rejectExtraPositionals } from '../args.ts';
@@ -147,6 +152,22 @@ function usesSharedVolume(profileName: string): boolean {
   }
 }
 
+/** `<profile>/<project hash>` of every container (docker unreachable => throw). */
+async function listProjectsInUse(
+  ignored: Set<string>,
+  profile?: string,
+): Promise<Set<string>> {
+  const containers = await listCcpodContainers({
+    all: true,
+    ...(profile ? { profile } : {}),
+  });
+  return new Set(
+    containers
+      .filter((c) => !ignored.has(c.id))
+      .map((c) => `${c.profile}/${c.project}`),
+  );
+}
+
 interface OrphanedStateDir {
   path: string;
   profile: string;
@@ -175,16 +196,7 @@ async function scanStateDirs(
     return result;
   }
 
-  // Still protect state in use right now (docker unreachable => stop).
-  const containers = await listCcpodContainers({
-    all: true,
-    ...(profile ? { profile } : {}),
-  });
-  const activeKeys = new Set(
-    containers
-      .filter((c) => !ignored.has(c.id))
-      .map((c) => `${c.profile}/${c.project}`),
-  );
+  const activeKeys = await listProjectsInUse(ignored, profile);
 
   const profileDirs = profile
     ? [profile]
@@ -229,6 +241,64 @@ async function scanStateDirs(
   return result;
 }
 
+type OrphanedLogins = ProjectLogins & { projectPath: string };
+
+interface LoginsScan {
+  // Recorded, gone, and without anything saved: only the record is left.
+  empty: OrphanedLogins[];
+  orphaned: OrphanedLogins[];
+  unknown: number;
+}
+
+// Same rules as for state dirs, for what a project saved among the logins of
+// its profile.
+async function scanLogins(
+  ignored: Set<string>,
+  profile?: string,
+): Promise<LoginsScan> {
+  const inUse = await listProjectsInUse(ignored, profile);
+  const result: LoginsScan = { empty: [], orphaned: [], unknown: 0 };
+  for (const logins of listProjectLogins(profile)) {
+    const { files, hasEntry, projectPath } = logins;
+    if (inUse.has(`${logins.profile}/${logins.projectHash}`)) {
+      continue;
+    }
+    if (projectPath === undefined) {
+      result.unknown++;
+    } else if (isProjectGone(projectPath)) {
+      const found = files.length > 0 || hasEntry ? 'orphaned' : 'empty';
+      result[found].push({ ...logins, projectPath });
+    }
+  }
+  return result;
+}
+
+async function removeLogins(logins: OrphanedLogins): Promise<void> {
+  const { profile, projectHash, projectPath } = logins;
+  const label = `${profile}/${projectHash} (${projectPath})`;
+  process.stdout.write(`  Removing ${chalk.cyan(label)}... `);
+  try {
+    // A session may have started since the scan.
+    const containers = await listCcpodContainers({ all: true, profile });
+    if (
+      containers.some((c) => c.project === projectHash) ||
+      !isProjectGone(projectPath)
+    ) {
+      console.log(chalk.dim('skipped (in use again)'));
+      return;
+    }
+    console.log(
+      removeProjectLogins(logins, containers.length === 0)
+        ? chalk.green('done')
+        : `${chalk.green('done')}${chalk.dim(`, except for its entry in the profile's .claude.json: other sessions of '${profile}' may be writing to it. Run 'ccpod prune' again after they end.`)}`,
+    );
+  } catch (err) {
+    process.exitCode = 1;
+    console.log(chalk.red('failed'));
+    console.error(`  ${err instanceof Error ? err.message : err}`);
+  }
+}
+
 export default defineCommand({
   args: {
     'dry-run': {
@@ -249,7 +319,7 @@ export default defineCommand({
   },
   meta: {
     description:
-      'Remove stopped ccpod containers, orphaned networks, and unreferenced plugin volumes',
+      'Remove stopped ccpod containers, orphaned networks, and what deleted projects left behind',
     name: 'prune',
   },
   async run({ args }) {
@@ -457,6 +527,55 @@ export default defineCommand({
       }
     } else {
       console.log(chalk.dim('No orphaned state dirs found.'));
+    }
+
+    // --- MCP servers and logins of deleted projects ---
+    let loginsScan: LoginsScan;
+    try {
+      loginsScan = await scanLogins(ignored, args.profile);
+    } catch (err) {
+      exitWithError(err);
+    }
+    const { empty, orphaned: logins, unknown } = loginsScan;
+    if (unknown > 0) {
+      console.log(
+        chalk.dim(
+          `Kept the MCP servers and logins of ${unknown} project(s) with no recorded path (saved with an older ccpod; the path is recorded the next time the project runs).`,
+        ),
+      );
+    }
+    if (!dryRun) {
+      for (const project of empty) {
+        removeProjectLogins(project, true);
+      }
+    }
+    if (logins.length > 0) {
+      console.log(
+        chalk.bold(`\n${logins.length} deleted project(s) with saved logins`),
+      );
+      const ok =
+        dryRun ||
+        args.force ||
+        (await (
+          await import('@inquirer/prompts')
+        ).confirm({
+          default: false,
+          message: `Remove the MCP servers, MCP logins and settings of ${logins.length} project(s) whose directory no longer exists? The Claude login of the profile stays.`,
+        }));
+      if (!ok) {
+        console.log(chalk.dim('Skipped logins.'));
+      }
+      for (const project of ok ? logins : []) {
+        if (dryRun) {
+          console.log(
+            `  ${chalk.dim(action)} ${chalk.cyan(`${project.profile}/${project.projectHash} (${project.projectPath})`)}`,
+          );
+        } else {
+          await removeLogins(project);
+        }
+      }
+    } else {
+      console.log(chalk.dim('No saved logins of deleted projects found.'));
     }
 
     console.log(

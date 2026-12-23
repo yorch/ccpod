@@ -8,7 +8,14 @@ import {
   spyOn,
 } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify as yamlStringify } from 'yaml';
@@ -72,6 +79,9 @@ mock.module('../../../../src/profile/git-sync.ts', () => ({
   syncGitConfig: mock(async () => {}),
 }));
 
+const { computeProjectHash } = await import(
+  '../../../../src/container/builder.ts'
+);
 const { setupContainer } = await import(
   '../../../../src/cli/commands/_setup.ts'
 );
@@ -180,6 +190,9 @@ describe('setupContainer error handling (M7)', () => {
       const { config } = await setupContainer({ profile: name }, tmpDir);
       expect(config.privateCredentials).toBe(calls === 1);
       expect(supportsPrivateCredentialsMock).toHaveBeenCalledTimes(calls);
+      // For `ccpod prune`.
+      const record = join(tmpDir, 'projects', name, computeProjectHash(tmpDir));
+      expect(readFileSync(record, 'utf8')).toBe(realpathSync(tmpDir));
     }
   });
 

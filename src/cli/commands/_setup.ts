@@ -45,6 +45,7 @@ import {
   profileExists,
   resolveProfileDockerfile,
 } from '../../profile/manager.ts';
+import { recordProject } from '../../profile/project-logins.ts';
 import {
   claimStateNotice,
   sharesStateByDefault,
@@ -268,6 +269,7 @@ export async function setupContainer(
     privateCredentials,
   };
 
+  recordProject(profileName, cwd);
   const hash = computeProjectHash(cwd);
   let networkName: string | undefined;
 

@@ -265,11 +265,12 @@ Garbage-collects ccpod leftovers:
 - stopped ccpod containers;
 - orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
 - unreferenced plugins volumes whose profile is gone from disk, or whose project directory no longer exists. A shared volume that an existing profile no longer uses is kept, and prune prints the command to remove it;
-- per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept.
+- per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept;
+- the MCP servers, MCP logins and settings that such a project saved in `~/.ccpod/credentials/<profile>/`. The Claude login and everything else the projects share stays. ccpod records the project's path when it runs (from 0.11.1 on); prune keeps what has no recorded path and says for how many projects. The project's entry in the common `.claude.json` is only removed while the profile has no containers; if it has, prune asks you to run it again later.
 
 **Flags:**
 - `--dry-run` — show what would be removed, including volumes held only by containers that would go too
-- `--force` / `--yes` — skip confirmation prompts for volumes and state dirs
+- `--force` / `--yes` — skip confirmation prompts for volumes, state dirs and saved logins
 - `--profile <name>` — restrict to one profile
 
 Exits non-zero if something could not be removed.

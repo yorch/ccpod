@@ -185,7 +185,7 @@ ccpod down --profile <name>      Limit teardown to a specific profile
 ccpod down --session <name>      Stop only that session (sidecars keep running)
 
 ccpod state clear [--profile <name>]      Delete state directory (resets projects/todos)
-ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state
+ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state/logins
 
 ccpod config get <key>           Get a global config value
 ccpod config set <key> <value>   Set a global config value
@@ -222,6 +222,7 @@ Reset: `ccpod state clear [--profile <name>]` — deletes `~/.ccpod/state/<profi
     .ccpod-sync-lock        # timestamp of last git sync
     config/                 # cloned Claude config (only if source: git)
   credentials/<name>/       # auth tokens — persist across container restarts
+  projects/<name>/<hash>    # file holding the project path (used by prune)
   state/<name>/             # projects, todos, statsig (persistent mode only)
     <projectHash>/          # per-project dirs when stateIsolation: per-project
       .ccpod-project        # marker holding the project path (used by prune)
