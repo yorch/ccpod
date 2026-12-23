@@ -58,7 +58,36 @@ const STRIP_HEADERS = new Set([
   'transfer-encoding',
   'connection',
   'content-length',
+  // Some servers take the path or method from these, past the checks here.
+  'x-http-method',
+  'x-http-method-override',
+  'x-method-override',
+  'x-original-url',
+  'x-rewrite-url',
 ]);
+
+const MAX_DECODE_PASSES = 8;
+
+/**
+ * Whether a server that decodes the path, even more than once, could find a
+ * `..` in it. `%2F` alone is fine: gateways use it in model ids.
+ */
+function hasHiddenParent(target: string): boolean {
+  let path = target.split('?', 1)[0] ?? '';
+  for (let pass = 0; pass < MAX_DECODE_PASSES; pass++) {
+    if (path.split(/[/\\;?#]/).includes('..')) {
+      return true;
+    }
+    const decoded = path.replace(/%([0-9a-f]{2})/gi, (_match, hex) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+    if (decoded === path) {
+      return false;
+    }
+    path = decoded;
+  }
+  return true;
+}
 
 interface AuthProxyOptions {
   // Inject this API key as x-api-key instead of the host's OAuth login. It is
@@ -849,7 +878,8 @@ export class AuthProxy {
       upstreamUrl = new URL(prefix + requestTarget, base);
       if (
         upstreamUrl.origin !== base.origin ||
-        !upstreamUrl.pathname.startsWith(`${prefix}/`)
+        !upstreamUrl.pathname.startsWith(`${prefix}/`) ||
+        (prefix !== '' && hasHiddenParent(requestTarget))
       ) {
         this.sendError(res, 400, 'invalid request target');
         return;

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { type ZodType, z } from 'zod';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
+import { printableLine } from '../util/printable.ts';
 import { closest } from '../util/suggest.ts';
 import {
   profileConfigSchema,
@@ -89,7 +90,7 @@ export function findUnknownKeys(
       if (!Object.hasOwn(shape, key)) {
         const hint = closest(key, Object.keys(shape));
         out.push(
-          `unknown key '${prefix}${key}'${hint ? ` (did you mean '${hint}'?)` : ''}`,
+          `unknown key '${printableLine(prefix + key)}'${hint ? ` (did you mean '${hint}'?)` : ''}`,
         );
         continue;
       }

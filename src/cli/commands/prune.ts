@@ -17,6 +17,7 @@ import {
   isProjectGone,
   PROJECT_MARKER_FILE,
   profileExists,
+  projectStatus,
 } from '../../profile/manager.ts';
 import {
   listProjectLogins,
@@ -25,10 +26,13 @@ import {
 } from '../../profile/project-logins.ts';
 import { dockerExec } from '../../runtime/docker.ts';
 import { isGoneOrGoing } from '../../runtime/docker-errors.ts';
+import { printable, printableLine } from '../../util/printable.ts';
 import { rejectExtraPositionals } from '../args.ts';
-import { exitWithError } from '../errors.ts';
+import { exitWithError, formatCliError } from '../errors.ts';
 import { validateProfileArg } from '../validate.ts';
 
+const CLEANUP_DOCS =
+  'https://ccpod.brnby.com/reference/storage/#remove-what-a-deleted-project-left';
 const PROJECT_HASH_RE = /^[a-f0-9]{16}$/;
 
 async function listOrphanedNetworks(): Promise<string[]> {
@@ -41,7 +45,7 @@ async function listOrphanedNetworks(): Promise<string[]> {
     '{{.Name}}',
   ]);
   if (exitCode !== 0) {
-    console.warn(`Warning: docker network ls failed: ${stderr}`);
+    console.warn(`Warning: docker network ls failed: ${printable(stderr)}`);
     return [];
   }
   const names = stdout
@@ -64,7 +68,9 @@ async function listOrphanedNetworks(): Promise<string[]> {
     ]);
     if (inspectCode !== 0) {
       // Skip networks we can't inspect — treat as in-use to avoid accidental removal.
-      console.warn(`Warning: could not inspect network ${name}: ${inspectErr}`);
+      console.warn(
+        `Warning: could not inspect network ${name}: ${printable(inspectErr)}`,
+      );
       continue;
     }
     // Empty container map means no endpoints attached. Docker returns `{}`,
@@ -91,6 +97,7 @@ interface VolumeScan {
 
 async function scanVolumes(
   ignored: Set<string>,
+  unreachable: Set<string>,
   profile?: string,
 ): Promise<VolumeScan> {
   const result: VolumeScan = { kept: [], orphaned: [] };
@@ -98,17 +105,20 @@ async function scanVolumes(
   try {
     volumes = await listPluginsVolumes(profile);
   } catch (err) {
-    console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    console.warn(`Warning: ${formatCliError(err)}`);
     return result;
   }
   for (const volume of volumes) {
     // Only a volume whose profile or project is gone from disk is orphaned. Not
     // even --profile overrides this: step 1 of prune removes that profile's
     // stopped containers, which would make a volume it needs look unreferenced.
-    if (
-      profileExists(volume.profile) &&
-      !(volume.projectPath && isProjectGone(volume.projectPath))
-    ) {
+    const status = volume.projectPath
+      ? projectStatus(volume.projectPath)
+      : 'there';
+    if (profileExists(volume.profile) && status !== 'gone') {
+      if (volume.projectPath && status === 'unreachable') {
+        unreachable.add(volume.projectPath);
+      }
       if (!volume.projectHash && !usesSharedVolume(volume.profile)) {
         result.kept.push(volume);
       }
@@ -130,7 +140,7 @@ async function scanVolumes(
     if (refCode !== 0) {
       // Can't determine if the volume is in use — skip it to avoid accidental removal.
       console.warn(
-        `Warning: could not check volume references for ${volume.name}: ${refErr}`,
+        `Warning: could not check volume references for ${volume.name}: ${printable(refErr)}`,
       );
       continue;
     }
@@ -188,6 +198,7 @@ interface StateScan {
 // and none of that means the user is done with the project's history.
 async function scanStateDirs(
   ignored: Set<string>,
+  unreachable: Set<string>,
   profile?: string,
 ): Promise<StateScan> {
   const stateBase = join(getCcpodHome(), 'state');
@@ -227,7 +238,11 @@ async function scanStateDirs(
         result.unknown++;
         continue;
       }
-      if (!isProjectGone(projectPath)) {
+      const status = projectStatus(projectPath);
+      if (status !== 'gone') {
+        if (status === 'unreachable') {
+          unreachable.add(projectPath);
+        }
         continue;
       }
       result.orphaned.push({
@@ -254,6 +269,7 @@ interface LoginsScan {
 // its profile.
 async function scanLogins(
   ignored: Set<string>,
+  unreachable: Set<string>,
   profile?: string,
 ): Promise<LoginsScan> {
   const inUse = await listProjectsInUse(ignored, profile);
@@ -263,11 +279,14 @@ async function scanLogins(
     if (inUse.has(`${logins.profile}/${logins.projectHash}`)) {
       continue;
     }
+    const status = projectPath && projectStatus(projectPath);
+    const saved = files.length > 0 || hasEntry;
     if (projectPath === undefined) {
       result.unknown++;
-    } else if (isProjectGone(projectPath)) {
-      const found = files.length > 0 || hasEntry ? 'orphaned' : 'empty';
-      result[found].push({ ...logins, projectPath });
+    } else if (status === 'gone') {
+      result[saved ? 'orphaned' : 'empty'].push({ ...logins, projectPath });
+    } else if (status === 'unreachable' && saved) {
+      unreachable.add(projectPath);
     }
   }
   return result;
@@ -410,8 +429,10 @@ export default defineCommand({
     }
 
     // --- Unreferenced plugin volumes ---
+    const unreachable = new Set<string>();
     const { kept, orphaned: volumes } = await scanVolumes(
       ignored,
+      unreachable,
       args.profile,
     );
     for (const { name, profile } of kept) {
@@ -461,7 +482,7 @@ export default defineCommand({
     // --- Orphaned per-project state dirs ---
     let stateScan: StateScan;
     try {
-      stateScan = await scanStateDirs(ignored, args.profile);
+      stateScan = await scanStateDirs(ignored, unreachable, args.profile);
     } catch (err) {
       exitWithError(err);
     }
@@ -532,7 +553,7 @@ export default defineCommand({
     // --- MCP servers and logins of deleted projects ---
     let loginsScan: LoginsScan;
     try {
-      loginsScan = await scanLogins(ignored, args.profile);
+      loginsScan = await scanLogins(ignored, unreachable, args.profile);
     } catch (err) {
       exitWithError(err);
     }
@@ -540,7 +561,7 @@ export default defineCommand({
     if (unknown > 0) {
       console.log(
         chalk.dim(
-          `Kept the MCP servers and logins of ${unknown} project(s) with no recorded path (saved with an older ccpod; the path is recorded the next time the project runs).`,
+          `Kept the MCP servers and logins of ${unknown} project(s) with no recorded path (saved with an older ccpod; the path is recorded when the project runs again). To remove those of projects you deleted: ${CLEANUP_DOCS}`,
         ),
       );
     }
@@ -576,6 +597,14 @@ export default defineCommand({
       }
     } else {
       console.log(chalk.dim('No saved logins of deleted projects found.'));
+    }
+
+    if (unreachable.size > 0) {
+      console.log(
+        chalk.dim(
+          `Kept what ${unreachable.size} project(s) left behind that may be on a drive that is not mounted: ${[...unreachable].map(printableLine).join(', ')}. If you deleted them: ${CLEANUP_DOCS}`,
+        ),
+      );
     }
 
     console.log(

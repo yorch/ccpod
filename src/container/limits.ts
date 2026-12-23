@@ -26,12 +26,20 @@ export function chosenLimits(limits: Limits = {}): [string, unknown][] {
   );
 }
 
-/** What to add when Docker would not create or start the container, or ''. */
-export function limitsHint(limits: Limits = {}): string {
+/**
+ * What to add when Docker would not create or start the container, or ''.
+ * The default limit is only worth a mention if Docker's `error` is about it.
+ */
+export function limitsHint(limits: Limits = {}, error = ''): string {
   const set = chosenLimits(limits).map(([key, value]) => `${key}: ${value}`);
+  if (limits.pids === DEFAULT_PIDS_LIMIT && /pids|cgroup/i.test(error)) {
+    set.push(
+      `pids: ${DEFAULT_PIDS_LIMIT}, the default; 'unlimited' turns it off`,
+    );
+  }
   return set.length === 0
     ? ''
-    : `The profile limits the container (resources: ${set.join(', ')}). If that is what the message above is about, this Docker host cannot apply it: lower or remove it in the profile's profile.yml.`;
+    : `The profile limits the container (resources: ${set.join(', ')}). If that is what the message above is about, this Docker host cannot apply it: change it in the profile's profile.yml.`;
 }
 
 /** Say what an exit code may have to do with the limits. */

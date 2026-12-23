@@ -1,5 +1,9 @@
 import chalk from 'chalk';
 import { ZodError } from 'zod';
+import { printable } from '../util/printable.ts';
+
+// Bold and dim are all that ccpod itself puts into an error message.
+const OWN_STYLE = new RegExp(`(${String.fromCharCode(27)}\\[(?:1|2|22)m)`);
 
 /** Human-readable message for any thrown value (Zod issues listed per path). */
 export function formatCliError(err: unknown): string {
@@ -7,9 +11,12 @@ export function formatCliError(err: unknown): string {
     const lines = err.issues.map(
       (i) => `  ${i.path.join('.') || '(root)'}: ${i.message}`,
     );
-    return `Config validation failed:\n${lines.join('\n')}`;
+    return printable(`Config validation failed:\n${lines.join('\n')}`);
   }
-  return err instanceof Error ? err.message : String(err);
+  return (err instanceof Error ? err.message : String(err))
+    .split(OWN_STYLE)
+    .map((part, i) => (i % 2 === 1 ? part : printable(part)))
+    .join('');
 }
 
 /** Print `error: <message>` to stderr and exit 1. */

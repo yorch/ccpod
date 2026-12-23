@@ -163,7 +163,7 @@ Installs a profile from any source — auto-detected:
 | `/path/...`, `./path/...`, `~/...` | Local file |
 | Anything else | Base64-encoded profile string |
 
-Git and URL sources ask for confirmation before fetching. Sources beginning with `-` are rejected (they would be parsed as git options). After parsing, ccpod lists anything notable the profile enables — init commands, sidecar images, a non-default image or local Dockerfile, extra `claudeArgs`, plugins, published ports, `config.path`, the permissive permissions preset, restricted-network allow-lists, `auth.keyFile`, literal env vars, a `~/.ssh` mount, unrestricted network, `allowProject*` trust flags — and asks you to confirm before writing it. `--yes` (`-y`) skips both prompts. If a profile with the same name already exists, you're prompted to overwrite, rename, or cancel.
+Git and URL sources ask for confirmation before fetching. Sources beginning with `-` are rejected (they would be parsed as git options). After parsing, ccpod lists anything notable the profile enables — init commands, sidecar images, a non-default image or local Dockerfile, extra `claudeArgs`, plugins, published ports, `config.path`, a config repo, `config.allowSharedSetup`, the permissive permissions preset, `security.privileges: docker`, plugins shared between projects, restricted-network allow-lists, `auth.keyFile`, literal env vars, an `ANTHROPIC_BASE_URL` that sends prompts and the credential elsewhere, a `~/.ssh` mount, unrestricted network, `allowProject*` trust flags — and asks you to confirm before writing it. `--yes` (`-y`) skips both prompts. If a profile with the same name already exists, you're prompted to overwrite, rename, or cancel.
 
 ### `ccpod profile export <name>`
 
@@ -266,7 +266,9 @@ Garbage-collects ccpod leftovers:
 - orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
 - unreferenced plugins volumes whose profile is gone from disk, or whose project directory no longer exists. A shared volume that an existing profile no longer uses is kept, and prune prints the command to remove it;
 - per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept;
-- the MCP servers, MCP logins and settings that such a project saved in `~/.ccpod/credentials/<profile>/`. The Claude login and everything else the projects share stays. ccpod records the project's path when it runs (from 0.12 on); prune keeps what has no recorded path and says for how many projects. The project's entry in the common `.claude.json` is only removed while the profile has no containers; if it has, prune asks you to run it again later.
+- the MCP servers, MCP logins and settings that such a project saved in `~/.ccpod/credentials/<profile>/`. The Claude login and everything else the projects share stays. ccpod records the project's path when it runs (from 0.12 on); prune keeps what has no recorded path and says for how many projects. To remove that of projects you deleted, see [Remove what a deleted project left](../storage/#remove-what-a-deleted-project-left). The project's entry in the common `.claude.json` is only removed while the profile has no containers; if it has, prune asks you to run it again later.
+
+A project counts as deleted only if other files are left next to where it was. If the directory above it is missing or empty, the project may be on a drive that is not mounted: prune keeps what belongs to it and names it.
 
 **Flags:**
 - `--dry-run` — show what would be removed, including volumes held only by containers that would go too

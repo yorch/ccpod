@@ -146,6 +146,20 @@ describe('mergeConfigs', () => {
         expect(warnings).toContain("add 'db' to network.allow");
         expect(warnings).toContain("add 'extra' to network.allow");
         expect(warnings).not.toContain("add 'web'");
+        const usesOwn = (name: string) =>
+          warn.mock.calls
+            .flat()
+            .some((w) => w.includes(`'${name}'`) && w.includes('own service'));
+        expect(usesOwn('db')).toBe(true);
+        expect(usesOwn('extra')).toBe(false);
+        // `web` replaces them all.
+        warn.mockClear();
+        expect(
+          Object.keys(
+            mergeConfigs(profile, { merge: 'override', services }).services,
+          ),
+        ).toEqual(['web']);
+        expect(usesOwn('db')).toBe(false);
 
         // Nothing left of the project's, so the profile's are not overridden.
         const override = mergeConfigs(profile, {
@@ -399,6 +413,25 @@ describe('mergeConfigs', () => {
     });
     const result = mergeConfigs(profile, null);
     expect(result.image).toBe('ghcr.io/ccpod/base:latest');
+  });
+
+  it('refuses service names that differ only in case', () => {
+    const db = { image: 'x' };
+    const merge = (own: string[], theirs: string[], isolation = false) =>
+      mergeConfigs(
+        makeProfile({
+          allowProjectServices: true,
+          isolation,
+          services: Object.fromEntries(own.map((n) => [n, db])),
+        }),
+        { services: Object.fromEntries(theirs.map((n) => [n, db])) },
+      );
+    expect(() => merge(['db'], ['DB'])).toThrow(/'DB' differs from .*'db'/);
+    expect(() => merge([], ['db', 'Db'])).toThrow(/Project service/);
+    expect(() => merge(['db', 'DB'], [])).toThrow(/Profile service/);
+    expect(() => merge(['db', 'DB'], [], true)).toThrow(/Profile service/);
+    expect(Object.keys(merge(['db'], ['db']).services)).toEqual(['db']);
+    expect(Object.keys(merge(['db'], ['DB'], true).services)).toEqual(['db']);
   });
 
   it('rejects project service host-path volume mount', () => {

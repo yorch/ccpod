@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { getCcpodHome } from '../profile/manager.ts';
 import type { ResolvedConfig } from '../types/index.ts';
+import { printableLine } from '../util/printable.ts';
 
 /** The container gets a sentinel key; the credential stays with src/auth/proxy.ts. */
 export function usesAuthProxy(
@@ -527,7 +528,7 @@ export function resolveEnvForwarding(
       // profile and CLI entries are the user's own and still fail loudly.
       if (!allowInterpolation && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
         console.warn(
-          `Warning: project .ccpod.yml env entry '${name}' is not a valid variable name — ignoring it.`,
+          `Warning: project .ccpod.yml env entry '${printableLine(name)}' is not a valid variable name — ignoring it.`,
         );
         continue;
       }
@@ -543,13 +544,13 @@ export function resolveEnvForwarding(
         }
         if (projectEligibility.reason === 'blocked project env key') {
           console.warn(
-            `Warning: project .ccpod.yml env entry '${name}' is not allowed ` +
+            `Warning: project .ccpod.yml env entry '${printableLine(name)}' is not allowed ` +
               '(it could redirect API traffic, run code inside Claude, or ' +
               'bypass sandbox controls). Set it in the profile if you need it — ignoring it.',
           );
         } else {
           console.warn(
-            `Warning: project .ccpod.yml env entry '${name}' forwards a host variable, ` +
+            `Warning: project .ccpod.yml env entry '${printableLine(name)}' forwards a host variable, ` +
               `but the profile does not list it in allowProjectEnvForward — ignoring it.`,
           );
         }
@@ -568,7 +569,7 @@ export function resolveEnvForwarding(
         // ${VAR}. Untrusted project config may only do it for names the
         // profile explicitly allows via allowProjectEnvForward.
         console.warn(
-          `Warning: project .ccpod.yml env entry '${name}' forwards a host variable, ` +
+          `Warning: project .ccpod.yml env entry '${printableLine(name)}' forwards a host variable, ` +
             `but the profile does not list it in allowProjectEnvForward — ignoring it.`,
         );
       } else if (process.env[name] !== undefined) {

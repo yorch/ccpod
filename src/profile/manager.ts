@@ -158,20 +158,38 @@ export function claimNotice(profileName: string, file: string): boolean {
 }
 
 /**
- * True if the directory of a project was deleted. Its parent must exist: a
- * project on an unmounted drive is not gone. Nor is one we may not look at,
- * such as another user's on a shared Docker host.
+ * Whether the directory of a project was deleted. `unreachable`: it is missing,
+ * but may be on a drive that is not mounted, because its parent is missing or
+ * empty (a mount point). One we may not look at, such as another user's on a
+ * shared Docker host, counts as there.
  */
-export function isProjectGone(projectPath: string): boolean {
-  if (!isAbsolute(projectPath) || !existsSync(dirname(projectPath))) {
-    return false;
+export function projectStatus(
+  projectPath: string,
+): 'gone' | 'there' | 'unreachable' {
+  const missing = (err: unknown) =>
+    (err as NodeJS.ErrnoException).code === 'ENOENT';
+  if (!isAbsolute(projectPath)) {
+    return 'there';
   }
   try {
     statSync(projectPath);
-    return false;
+    return 'there';
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+    if (!missing(err)) {
+      return 'there';
+    }
   }
+  try {
+    return readdirSync(dirname(projectPath)).length > 0
+      ? 'gone'
+      : 'unreachable';
+  } catch (err) {
+    return missing(err) ? 'unreachable' : 'there';
+  }
+}
+
+export function isProjectGone(projectPath: string): boolean {
+  return projectStatus(projectPath) === 'gone';
 }
 
 /**

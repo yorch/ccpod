@@ -140,6 +140,44 @@ describe('shared profile config', () => {
     }
   });
 
+  it('names everything it ignores in one line when brief', () => {
+    apply(
+      {
+        init: ['a'],
+        plugin: 1,
+        plugins: ['b'],
+        services: { db: { image: 'x' } },
+      },
+      { network: { policy: 'restricted' } },
+    );
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      withSharedConfig(loadProfileConfig(profileDir), profileDir, {
+        brief: true,
+      });
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]?.[0]).toEndWith(
+        "ignoring 'plugin', init, plugins, services.db. For the reasons, run 'ccpod config show --explain --profile team'.",
+      );
+      apply({ plugins: ['b'] });
+      warn.mockClear();
+      withSharedConfig(loadProfileConfig(profileDir), profileDir, {
+        brief: true,
+      });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('refuses a service that Docker would mix up with another', () => {
+    const db = { image: 'x' };
+    expect(() => apply({ services: { DB: db } }, { services: { db } })).toThrow(
+      /Shared service 'DB' differs/,
+    );
+    expect(() => apply({ services: { DB: db, db } })).toThrow(/Shared service/);
+  });
+
   it('fails on invalid values and names the way out', () => {
     expect(() => apply({ permissions: 'all' })).toThrow(
       /ccpod-shared\.yml is invalid:\n {2}permissions: [\s\S]*shared: false/,

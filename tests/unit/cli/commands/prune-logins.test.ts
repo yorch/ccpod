@@ -67,6 +67,8 @@ let home: string;
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'ccpod-prune-logins-')));
   process.env.CCPOD_TEST_DIR = home;
+  // An empty parent could be the mount point of a drive.
+  mkdirSync(join(home, 'code', 'other'), { recursive: true });
   containers = [];
   dockerFails = false;
   confirmMock.mockClear();
@@ -273,6 +275,17 @@ describe('ccpod prune: saved logins', () => {
     await prune();
     expect(saved('work')).toEqual(expect.arrayContaining(filesOf(gone)));
     expect(records('work')).toEqual([gone]);
+  });
+
+  it('keeps and names what may be on an unmounted drive', async () => {
+    const hash = project('gone');
+    rmSync(join(home, 'code', 'other'), { recursive: true });
+    const before = saved('work');
+    const output = await prune();
+    expect(output).toContain('Kept what 1 project(s) left behind');
+    expect(output).toContain(join(home, 'code', 'gone'));
+    expect(saved('work')).toEqual(before);
+    expect(records('work')).toEqual([hash]);
   });
 
   it('forgets a deleted project that saved nothing', async () => {

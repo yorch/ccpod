@@ -626,6 +626,7 @@ describe('ccpod prune', () => {
         ].sort(),
       );
       expect(output).toContain('Kept ccpod-plugins-work: the shared plugins');
+      expect(output).toContain('not mounted: /unmounted-drive/project');
 
       dockerExecMock.mockClear();
       const scoped = await prune(volumes, { 'dry-run': true, profile: 'work' });

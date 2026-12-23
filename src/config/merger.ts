@@ -126,30 +126,78 @@ function warnReplacedServices(
 // could connect to the Claude container, which answers. So it does not start,
 // unless the profile lists its name.
 function dropUnlistedServices(
-  network: ProfileConfig['network'],
+  profile: ProfileConfig,
   projectServices: Record<string, ServiceConfig>,
+  strategy: ProjectConfig['merge'],
 ): Record<string, ServiceConfig> {
-  if (network.policy !== 'restricted') {
+  if (profile.network.policy !== 'restricted') {
     return projectServices;
   }
-  return Object.fromEntries(
-    Object.entries(projectServices).filter(([name]) => {
-      // `pypi.org` would be on the list, but mean the internet host.
-      if (name.includes('.')) {
-        throw new Error(
-          `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
-        );
-      }
-      if (network.allow.includes(name)) {
-        return true;
-      }
-      console.warn(
-        `Warning: the profile restricts the network, so the project's service '${name}' is not started: sidecars have unrestricted network access. ` +
-          `To allow it, add '${name}' to network.allow in the profile.`,
+  for (const name of Object.keys(projectServices)) {
+    // `pypi.org` would be on the list, but mean the internet host.
+    if (name.includes('.')) {
+      throw new Error(
+        `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
       );
-      return false;
-    }),
+    }
+  }
+  const unlisted = unlistedProjectServices(profile, {
+    services: projectServices,
+  });
+  const listed = Object.fromEntries(
+    Object.entries(projectServices).filter(
+      ([name]) => !unlisted.includes(name),
+    ),
   );
+  const keepsProfiles =
+    strategy !== 'override' || Object.keys(listed).length === 0;
+  for (const name of unlisted) {
+    console.warn(
+      `Warning: the profile restricts the network, so the project's service '${name}' is not started: sidecars have unrestricted network access. ` +
+        (keepsProfiles && Object.hasOwn(profile.services, name)
+          ? "The profile's own service of that name is used instead. "
+          : '') +
+        `To allow the project's, add '${name}' to network.allow in the profile.`,
+    );
+  }
+  return listed;
+}
+
+/** Services of the project that only `network.allow` keeps from starting. */
+export function unlistedProjectServices(
+  profile: ProfileConfig,
+  project: Pick<ProjectConfig, 'services'> | null,
+): string[] {
+  return profile.network.policy === 'restricted' &&
+    profile.allowProjectServices &&
+    !profile.isolation
+    ? Object.keys(project?.services ?? {}).filter(
+        (name) => !profile.network.allow.includes(name),
+      )
+    : [];
+}
+
+/**
+ * Docker's DNS ignores case, so `DB` would also answer for `db`. `services` are
+ * the ones that `owner` declares, `others` those they are combined with.
+ */
+export function assertDistinctServiceNames(
+  owner: 'Profile' | 'Project' | 'Shared',
+  services: Record<string, unknown>,
+  others: Record<string, unknown> = {},
+): void {
+  const seen = new Map(
+    Object.keys(others).map((name) => [name.toLowerCase(), name]),
+  );
+  for (const name of Object.keys(services)) {
+    const other = seen.get(name.toLowerCase());
+    if (other !== undefined && other !== name) {
+      throw new Error(
+        `${owner} service '${name}' differs from the service '${other}' only in upper and lower case, which Docker's DNS ignores. Rename one of them, or use exactly the same name.`,
+      );
+    }
+    seen.set(name.toLowerCase(), name);
+  }
 }
 
 // For the profile's own services the profile owner has declared both.
@@ -273,6 +321,7 @@ export function mergeConfigs(
     stateIsolation: profile.stateIsolation,
   };
 
+  assertDistinctServiceNames('Profile', profile.services);
   if (profile.isolation) {
     return {
       ...base,
@@ -331,10 +380,15 @@ export function mergeConfigs(
           'profile does not set allowProjectServices: true — ignoring them.',
       );
     } else {
+      assertDistinctServiceNames('Project', project.services, profile.services);
       projectServices = profile.allowProjectHostMounts
         ? (project.services ?? {})
         : sanitizeServices(project.services ?? {}, 'Project');
-      projectServices = dropUnlistedServices(profile.network, projectServices);
+      projectServices = dropUnlistedServices(
+        profile,
+        projectServices,
+        strategy,
+      );
     }
   }
   if (strategy === 'deep') {

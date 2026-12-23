@@ -23,6 +23,7 @@ import {
 import { sharesStateByDefault } from '../../profile/state-isolation.ts';
 import { detectRuntime } from '../../runtime/detector.ts';
 import { dockerExec } from '../../runtime/docker.ts';
+import { printableLine } from '../../util/printable.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { validateProfileArg } from '../validate.ts';
 
@@ -47,7 +48,7 @@ function firstLine(value: string): string {
       .find((entry) => entry !== '') ?? '';
   // Redact BEFORE truncating: cutting inside `user:password@` would leave the
   // credential prefix behind with no `@` left for the redactor to match.
-  const redacted = redactLocation(line);
+  const redacted = redactLocation(printableLine(line));
   return redacted.length > DETAIL_MAX
     ? `${redacted.slice(0, DETAIL_MAX)}…`
     : redacted;

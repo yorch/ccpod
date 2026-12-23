@@ -41,6 +41,22 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 
 In tests this can be redirected with `CCPOD_TEST_DIR`.
 
+### Remove what a deleted project left
+
+`ccpod prune` keeps the files of projects whose path it does not know (they last ran with ccpod 0.11 or older), and of projects that may be on a drive that is not mounted. If you deleted such a project, remove them by hand:
+
+1. Get its `<projectHash>` from the path it had, without a slash at the end and with symlinks resolved:
+
+   ```sh
+   printf %s /home/me/code/old-project | sha256sum | cut -c1-16   # macOS: shasum -a 256
+   ```
+
+2. End the sessions of the profile (`ccpod down --all --profile <profile>`).
+3. Delete `.claude.<projectHash>.json` and `.credentials.<projectHash>.json` in `~/.ccpod/credentials/<profile>/`, and the entry `<projectHash>` under `ccpodProjects` in the `.claude.json` there.
+4. Delete `~/.ccpod/state/<profile>/<projectHash>/` and `~/.ccpod/projects/<profile>/<projectHash>`, and run `docker volume rm ccpod-plugins-<profile>.<projectHash>`, if they exist.
+
+If you no longer have the path, compare the hashes in the file names with those of the projects you still use.
+
 ## Docker named volumes
 
 | Name | Purpose | Lifetime |

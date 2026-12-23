@@ -12,6 +12,7 @@ import {
   isNoSuchContainer,
 } from '../runtime/docker-errors.ts';
 import type { ServiceConfig } from '../types/index.ts';
+import { printable, printableLine } from '../util/printable.ts';
 import { withProcessLock } from '../util/process-lock.ts';
 import { VERSION } from '../version.ts';
 import {
@@ -21,6 +22,7 @@ import {
   LABEL_TYPE,
   LABEL_VERSION,
 } from './builder.ts';
+import { listCcpodContainers } from './list.ts';
 
 const SIDECAR_ROLLBACK_TIMEOUT_MS = 5000;
 // Another run may be waiting for several services to become ready.
@@ -43,8 +45,10 @@ function sidecarContainerName(
   return `${SIDECAR_PREFIX}${profileName}-${projectHash}-${serviceName}`;
 }
 
+/** `unlisted`: services left out because of `network.allow`, for the message. */
 export function validateServiceDependencies(
   services: Record<string, ServiceConfig>,
+  unlisted: string[] = [],
 ): [string, ServiceConfig][] {
   const names = Object.keys(services).sort();
   for (const name of names) {
@@ -55,7 +59,11 @@ export function validateServiceDependencies(
     for (const dependency of service.dependsOn ?? []) {
       if (!Object.hasOwn(services, dependency)) {
         throw new Error(
-          `Sidecar '${name}' depends on missing service '${dependency}'`,
+          `Sidecar '${name}' depends on missing service '${dependency}'${
+            unlisted.includes(dependency)
+              ? `, which is not started because the profile restricts the network and does not list '${dependency}' in network.allow`
+              : ''
+          }`,
         );
       }
     }
@@ -89,13 +97,18 @@ export function validateServiceDependencies(
   return ordered;
 }
 
+/**
+ * `restrictedAllow` is `network.allow` of a profile with a restricted network.
+ * With it, sidecars that may not run there are removed first.
+ */
 export async function startSidecars(
   services: Record<string, ServiceConfig>,
   networkName: string,
   profileName: string,
   projectHash: string,
+  restrictedAllow?: string[],
 ): Promise<void> {
-  if (Object.keys(services).length === 0) {
+  if (Object.keys(services).length === 0 && !restrictedAllow) {
     return;
   }
 
@@ -105,7 +118,24 @@ export async function startSidecars(
   // and then finds them running.
   await withProcessLock(
     networkName,
-    () => startOrdered(orderedServices, networkName, profileName, projectHash),
+    async () => {
+      if (restrictedAllow) {
+        await removeForbidden(
+          services,
+          restrictedAllow,
+          profileName,
+          projectHash,
+        );
+      }
+      if (orderedServices.length > 0) {
+        await startOrdered(
+          orderedServices,
+          networkName,
+          profileName,
+          projectHash,
+        );
+      }
+    },
     {
       label: 'sidecar start',
       optional: true,
@@ -113,6 +143,62 @@ export async function startSidecars(
       waitMs: SIDECAR_LOCK_WAIT_MS,
     },
   );
+}
+
+/**
+ * Sidecars started by an older ccpod, or before the profile restricted its
+ * network or changed the list. They have an open network and can connect to the
+ * Claude containers, so they must be gone before one starts or is joined. Other
+ * sessions of the project lose them too: these may not use them either.
+ */
+async function removeForbidden(
+  services: Record<string, ServiceConfig>,
+  restrictedAllow: string[],
+  profileName: string,
+  projectHash: string,
+): Promise<void> {
+  // Not by type: a service can be called `main`.
+  const prefix = sidecarContainerName(profileName, projectHash, '');
+  const running = await listCcpodContainers({
+    all: true,
+    profile: profileName,
+    project: projectHash,
+  });
+  for (const { id, name } of running) {
+    if (!name.startsWith(prefix)) {
+      continue;
+    }
+    const service = name.slice(prefix.length);
+    let reason = 'the profile restricts the network and does not allow it';
+    if (Object.hasOwn(services, service)) {
+      // It may be the project's service in place of the profile's. A name on
+      // the list is allowed, whoever declares it.
+      if (restrictedAllow.includes(service)) {
+        continue;
+      }
+      const existing = await inspectSidecar(id);
+      if (!existing || existing.spec === specHash(services[service])) {
+        continue;
+      }
+      reason =
+        'it was started with another configuration than the one the restricted profile allows';
+    }
+    await dockerExec(['stop', '-t', '5', id]);
+    const removed = await dockerExec(['rm', '-f', id]);
+    if (removed.exitCode !== 0 && !isGoneOrGoing(removed.stderr)) {
+      throw new Error(
+        `Could not remove the sidecar '${service}' (${name}), which must not run because ${reason}: ${removed.stderr || `exit ${removed.exitCode}`}`,
+      );
+    }
+    console.warn(`Warning: removed the sidecar '${service}': ${reason}.`);
+  }
+}
+
+function specHash(svc: ServiceConfig | undefined): string {
+  return createHash('sha256')
+    .update(JSON.stringify([svc?.image, svc?.env, svc?.volumes, svc?.ports]))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 async function startOrdered(
@@ -166,7 +252,9 @@ async function startOrdered(
 export async function removeSidecarNetwork(networkName: string): Promise<void> {
   const { exitCode, stderr } = await dockerExec(['network', 'rm', networkName]);
   if (exitCode !== 0 && !/no such network|network .* not found/i.test(stderr)) {
-    console.warn(`Warning: failed to remove network ${networkName}: ${stderr}`);
+    console.warn(
+      `Warning: failed to remove network ${networkName}: ${printable(stderr)}`,
+    );
   }
 }
 
@@ -249,10 +337,7 @@ async function startSidecar(
 ): Promise<string | undefined> {
   const timeoutSeconds = svc.ready?.timeoutSeconds ?? 60;
   const readinessDeadline = Date.now() + timeoutSeconds * 1000;
-  const spec = createHash('sha256')
-    .update(JSON.stringify([svc.image, svc.env, svc.volumes, svc.ports]))
-    .digest('hex')
-    .slice(0, 16);
+  const spec = specHash(svc);
   const existing = await inspectSidecar(
     containerName,
     svc.ready
@@ -338,7 +423,7 @@ async function startSidecar(
     const k = rawK.trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
       console.warn(
-        `Warning: sidecar '${serviceName}' env key '${rawK}' is not a valid identifier — ignoring it.`,
+        `Warning: sidecar '${serviceName}' env key '${printableLine(rawK)}' is not a valid identifier — ignoring it.`,
       );
       continue;
     }

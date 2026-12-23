@@ -114,7 +114,7 @@ A repo's `.ccpod.yml` is treated as untrusted. These profile flags are off by de
 
 | Flag | What it would allow |
 |---|---|
-| `allowProjectServices` | The repo starts its own sidecar containers. |
+| `allowProjectServices` | The repo starts its own sidecar containers. With a restricted network, only those whose names are in `network.allow`. |
 | `allowProjectClaudeArgs` | The repo passes any flag to `claude`, for example to skip permission prompts or to redirect API traffic. |
 | `allowProjectInit` | The repo runs its own init commands. |
 | `allowProjectHostMounts` | The repo's sidecars mount host paths. Only matters when `allowProjectServices` is also on. |
@@ -124,7 +124,7 @@ The repo can never change the network policy or allow-list, the container's priv
 
 ## 7. Limit what it can use up
 
-A container has no limits by default, so a repo's code can take all memory and CPU of the machine. `resources` sets them; see the [reference](../../profiles/configuration/#resources) for the values.
+By default a container can have at most 4096 processes, which stops fork bombs, but a repo's code can take all memory and CPU of the machine. `resources` limits those too; see the [reference](../../profiles/configuration/#resources) for the values.
 
 Leave `security.privileges` at its default, `minimal`: code in the container then cannot become root there, which takes away one step towards an escape. If a repo needs system packages, put them in a Dockerfile rather than allow `sudo`.
 

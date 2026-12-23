@@ -118,7 +118,9 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.security?.privileges === 'docker') {
     out.push(
-      "lets programs in the container become root there, with Docker's default capabilities (security.privileges: docker)",
+      profile.network.policy === 'restricted'
+        ? "gives the container Docker's default capabilities (security.privileges: docker)"
+        : "lets programs in the container become root there, with Docker's default capabilities (security.privileges: docker)",
     );
   }
   if (profile.pluginIsolation === 'per-profile') {

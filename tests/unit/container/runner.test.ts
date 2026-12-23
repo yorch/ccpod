@@ -1338,6 +1338,41 @@ describe('a container that its limits stop', () => {
     expect(await messages(1)).toBe('');
   });
 
+  it('mentions the default when the error is about it', async () => {
+    const spec = makeSpec({ proxyAuth: true, resources: { pids: 4096 } });
+    const failing = (stderr: string) =>
+      runContainer(
+        spec,
+        makeDeps([absent, { exitCode: 1, stderr, stdout: '' }]).deps,
+      );
+    await expect(failing('pids cgroup is not mounted')).rejects.toThrow(
+      /pids: 4096, the default; 'unlimited'/,
+    );
+    await expect(failing('name in use')).rejects.not.toThrow(/pids/);
+
+    const { deps } = makeDeps(
+      [
+        absent,
+        { exitCode: 0, stderr: '', stdout: 'a'.repeat(64) },
+        { exitCode: 0, stderr: '', stdout: 'created' },
+        { exitCode: 0, stderr: '', stdout: 'runc: cannot set pids.max' },
+        { exitCode: 0, stderr: '', stdout: '' },
+      ],
+      128,
+    );
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runContainer(
+        makeSpec({ resources: { pids: 4096 }, tty: false }),
+        deps,
+        new AbortController().signal,
+      );
+      expect(error.mock.calls.join()).toContain('pids: 4096, the default');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('names the memory limit when the session was killed', async () => {
     expect(await messages(137)).toContain('resources.memory: 4g');
     expect(await messages(137, { cpus: 1 } as typeof resources)).toBe('');

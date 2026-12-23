@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import chalk from 'chalk';
 import type { SyncStrategy } from '../types/index.ts';
+import { printable } from '../util/printable.ts';
 import { createGit } from './git.ts';
 import { recordSyncedRef, shouldSync, writeSyncLock } from './lock.ts';
 
@@ -94,7 +95,7 @@ export async function syncGitConfig(
     // cached config remains safe to use for this run.
     console.warn(
       chalk.yellow(
-        `Warning: could not sync profile config (${err instanceof Error ? err.message : String(err)}); using the cached copy.`,
+        `Warning: could not sync profile config (${printable(err instanceof Error ? err.message : String(err))}); using the cached copy.`,
       ),
     );
     return;

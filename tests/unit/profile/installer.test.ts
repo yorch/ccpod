@@ -297,6 +297,7 @@ describe('summarizeProfileRisks', () => {
     expect(lines).toContain('~/.ssh');
     expect(lines).toContain('network.policy: full');
     expect(lines).toContain('pluginIsolation: per-profile');
+    expect(lines).toContain('become root there');
     expect(lines).toContain('security.privileges: docker');
     expect(lines).toContain('allowProjectClaudeArgs');
     expect(lines).toContain('allowProjectInit');

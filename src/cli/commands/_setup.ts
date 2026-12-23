@@ -1,14 +1,11 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { readHostOAuthCredentials } from '../../auth/keychain.ts';
 import {
-  apiKeyUpstream,
-  assertSettingsKeepProxy,
   dropOutrankingAuthEnv,
   resolveAuth,
   resolveEnvForwarding,
-  secretFilePath,
   warnOutrankingSettings,
   withholdApiKey,
 } from '../../auth/resolver.ts';
@@ -20,11 +17,12 @@ import {
 } from '../../config/loader.ts';
 import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
+import { readConfigFile, readProfileSettings } from '../../config/settings.ts';
 import {
-  isInsideDir,
-  readProjectFileIfExists,
-} from '../../config/project-files.ts';
-import { describeShared, withSharedConfig } from '../../config/shared.ts';
+  describeShared,
+  unlistedServices,
+  withSharedConfig,
+} from '../../config/shared.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
 import { OFFICIAL_IMAGE } from '../../constants.ts';
 import { computeProjectHash } from '../../container/builder.ts';
@@ -49,7 +47,6 @@ import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
 import { claimPluginsNotice } from '../../plugins/profile-volumes.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
 import {
-  getCcpodHome,
   getCredentialsDir,
   getProfileDir,
   profileExists,
@@ -63,6 +60,7 @@ import {
 import type { ResolvedConfig } from '../../types/index.ts';
 import { ensureProjectProfileTrusted } from '../project-trust.ts';
 import { validateProfileArg } from '../validate.ts';
+import { assertViaProxyWorks } from '../via-proxy.ts';
 
 interface ContainerSetupArgs {
   /** Warn instead of failing when the profile's token is unusable. */
@@ -120,7 +118,9 @@ export async function setupContainer(
     await syncGitConfig(profileDir, repo, ref ?? 'main', sync ?? 'daily');
   }
   // Only now: the sync may have changed the file.
-  const { profile, shared } = withSharedConfig(localProfile, profileDir);
+  const { profile, shared } = withSharedConfig(localProfile, profileDir, {
+    brief: true,
+  });
   if (shared) {
     console.log(
       chalk.dim(
@@ -133,9 +133,13 @@ export async function setupContainer(
   const partial = mergeConfigs(profile, projectConfig, {
     state: stateOverride,
   });
-  validateServiceDependencies(partial.services);
+  validateServiceDependencies(
+    partial.services,
+    unlistedServices(profile, projectConfig, shared),
+  );
+  const restricted = partial.network.policy === 'restricted';
   if (
-    profile.security?.privileges !== 'docker' &&
+    (restricted || profile.security?.privileges !== 'docker') &&
     partial.init.some((command) => /\bsudo\b/.test(command))
   ) {
     console.warn(
@@ -174,7 +178,10 @@ export async function setupContainer(
     if (!args.allowMissingAuth) {
       throw err;
     }
-    console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    // With viaProxy, withAuthProxy says the same if the key is needed at all.
+    if (!profile.auth.viaProxy) {
+      console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   if (args.requireAuth) {
@@ -196,38 +203,19 @@ export async function setupContainer(
     ),
     ...authEnv,
   };
-  if (profile.auth.viaProxy) {
-    // Used later by withAuthProxy. Report a mistake before starting anything.
-    apiKeyUpstream({ env, services: partial.services });
-  }
 
   const configSourceDir = getConfigSourceDir(profile, profileDir);
-  if (profile.auth.viaProxy && profile.auth.keyFile) {
-    assertNotMounted(profile.auth.keyFile, [
-      cwd,
-      configSourceDir,
-      join(getCcpodHome(), 'state'),
-    ]);
-  }
   if (!existsSync(configSourceDir)) {
     console.warn(
       `Warning: profile config directory ${configSourceDir} does not exist; running without the profile's CLAUDE.md, settings.json and skills.`,
     );
   }
 
-  // A git-sourced profile is someone else's repository: a symlink in it must not
-  // pull host files into the container.
-  const readConfigFile = (name: string) => {
-    const path = join(configSourceDir, name);
-    return profile.config.source === 'git'
-      ? readProjectFileIfExists(configSourceDir, path)
-      : readIfExists(path);
-  };
   const claudeMd = planClaudeMd({
     claudeArgs: partial.claudeArgs,
     isolation: profile.isolation,
     mode: projectConfig?.config?.claudeMd,
-    profileMd: readConfigFile('CLAUDE.md'),
+    profileMd: readConfigFile(profile, configSourceDir, 'CLAUDE.md'),
     projectDir: cwd,
   });
 
@@ -236,13 +224,17 @@ export async function setupContainer(
   // before Claude has asked whether to trust the folder.
   const mergedSettings = mergeSettings(
     expandPermissionsPreset(profile.permissions),
-    parseSettings(
-      readConfigFile('settings.json'),
-      join(configSourceDir, 'settings.json'),
-    ),
+    readProfileSettings(profile, configSourceDir),
   );
   warnOutrankingSettings(profile.auth, mergedSettings);
-  assertSettingsKeepProxy(profile.auth, mergedSettings);
+  // Before anything is started: withAuthProxy comes much later.
+  assertViaProxyWorks(profile.auth, {
+    configSourceDir,
+    env,
+    projectDir: cwd,
+    services: partial.services,
+    settings: mergedSettings,
+  });
   const mergedConfigDir = writeMergedConfig(
     configSourceDir,
     claudeMd.userLevel,
@@ -264,7 +256,7 @@ export async function setupContainer(
   if (image === OFFICIAL_IMAGE && profile.auth.type === 'proxy') {
     await warnOutdatedImage(image);
   }
-  if (partial.network.policy === 'restricted') {
+  if (restricted) {
     console.log(
       chalk.dim(
         `Network: only the hosts in network.allow are reachable (${join(profileDir, 'profile.yml')}).`,
@@ -315,8 +307,15 @@ export async function setupContainer(
   if (Object.keys(config.services).length > 0) {
     networkName = sidecarNetworkName(profileName, hash);
     console.log(chalk.bold('Starting sidecars...'));
-    await startSidecars(config.services, networkName, profileName, hash);
   }
+  // Without services too: some that may not run (any more) can still be up.
+  await startSidecars(
+    config.services,
+    sidecarNetworkName(profileName, hash),
+    profileName,
+    hash,
+    restricted ? profile.network.allow : undefined,
+  );
 
   return { config, networkName };
 }
@@ -376,27 +375,6 @@ export async function resolveImage(
   return tag;
 }
 
-// These directories are visible in the container, whatever the proxy does.
-function assertNotMounted(keyFile: string, dirs: string[]): void {
-  const path = secretFilePath(keyFile);
-  if (!existsSync(path)) {
-    return;
-  }
-  const dir = dirs.find(
-    (dir) =>
-      existsSync(dir) && isInsideDir(realpathSync(dir), realpathSync(path)),
-  );
-  if (dir) {
-    throw new Error(
-      `auth.keyFile ${keyFile} is inside ${dir}, which the container can read, so auth.viaProxy could not hide it. Move it to ~/.ccpod/credentials/<profile>/.`,
-    );
-  }
-}
-
-function readIfExists(path: string): string | null {
-  return existsSync(path) ? readFileSync(path, 'utf8') : null;
-}
-
 // The profile's own choice comes first in the list and wins: Docker cannot
 // publish one host port twice.
 function dedupePorts(ports: ResolvedConfig['ports']): ResolvedConfig['ports'] {
@@ -412,22 +390,4 @@ function dedupePorts(ports: ResolvedConfig['ports']): ResolvedConfig['ports'] {
     }
   }
   return [...byHost.values()];
-}
-
-function parseSettings(raw: string | null, path: string): object {
-  if (raw === null) {
-    return {};
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    console.warn(`Warning: ${path} is not valid JSON — ignoring it.`);
-    return {};
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    console.warn(`Warning: ${path} is not a JSON object — ignoring it.`);
-    return {};
-  }
-  return parsed;
 }

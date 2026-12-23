@@ -19,6 +19,7 @@ import {
   getProfileDir,
   listProfiles,
   profileExists,
+  projectStatus,
   resolveProfileDockerfile,
   retireConfigDir,
   updateProfileDockerfile,
@@ -234,6 +235,21 @@ describe('resolveProfileDockerfile', () => {
     expect(resolveProfileDockerfile('/opt/Dockerfile', 'work')).toBe(
       '/opt/Dockerfile',
     );
+  });
+});
+
+describe('projectStatus', () => {
+  it('does not take an unmounted drive for a deleted project', () => {
+    const drive = join(testBase, 'drive');
+    const project = join(drive, 'project');
+    expect(projectStatus(project)).toBe('unreachable');
+    mkdirSync(project, { recursive: true });
+    expect(projectStatus(project)).toBe('there');
+    rmSync(project, { recursive: true });
+    expect(projectStatus(project)).toBe('unreachable');
+    mkdirSync(join(drive, 'other'));
+    expect(projectStatus(project)).toBe('gone');
+    expect(projectStatus('relative')).toBe('there');
   });
 });
 

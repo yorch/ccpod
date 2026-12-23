@@ -199,6 +199,8 @@ describe('AuthProxy with an API key', () => {
       'anthropic-beta': 'a-1,b-2',
       'anthropic-version': '2023-06-01',
       'x-app': 'cli',
+      'x-http-method-override': 'DELETE',
+      'x-original-url': '/admin',
     });
     expect(res.status).toBe(200);
     expect(seen[0]?.url).toBe('/gw/v1/messages?beta=true');
@@ -208,6 +210,8 @@ describe('AuthProxy with an API key', () => {
     expect(headers['anthropic-beta']).toBe('a-1,b-2');
     expect(headers['anthropic-version']).toBe('2023-06-01');
     expect(headers['x-app']).toBe('cli');
+    expect(headers['x-original-url']).toBeUndefined();
+    expect(headers['x-http-method-override']).toBeUndefined();
   });
 
   it('refuses callers without the sentinel key', async () => {
@@ -257,6 +261,20 @@ describe('AuthProxy with an API key', () => {
     await raw('/../admin', 'GET');
     await raw('/%2e%2e/admin', 'GET');
     await raw('/v1/messages', 'TRACE');
+    for (const path of [
+      '/v1/..%2fadmin',
+      '/v1/%252e%252e%252fadmin',
+      '/v1/..%5cadmin',
+      '/v1/..;x=1/admin',
+      '/v1/%2e.%3bx/admin',
+      `/v1/%${'25'.repeat(20)}2e./admin`,
+    ]) {
+      expect(await raw(path, 'GET')).toBe(400);
+    }
+    expect(seen).toEqual([]);
+    for (const path of ['/v1/models/org%2Fmodel..v1', '/v1/x?next=../y%zz']) {
+      expect(await raw(path, 'GET')).toBe(200);
+    }
     expect(
       seen.filter((r) => r.method === 'TRACE' || !r.url?.startsWith('/gw/')),
     ).toEqual([]);

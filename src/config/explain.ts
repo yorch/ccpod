@@ -1,6 +1,7 @@
 import { explainProjectEnvEntry } from '../auth/resolver.ts';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
 import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
+import { unlistedProjectServices } from './merger.ts';
 import {
   describeShared,
   SHARED_FILE,
@@ -75,11 +76,7 @@ export function explainConfig(
   const ignored: Array<{ path: string; reason: string }> = [];
   const errors: Array<{ path: string; reason: string }> = [];
   const services = Object.keys(project?.services ?? {});
-  const unlisted = services.filter(
-    (name) =>
-      profile.network.policy === 'restricted' &&
-      !profile.network.allow.includes(name),
-  );
+  const unlisted = unlistedProjectServices(profile, project);
   if (profile.isolation && project) {
     ignored.push({
       path: '.ccpod.yml',
@@ -125,13 +122,11 @@ export function explainConfig(
         reason: 'profile allowProjectServices is false',
       });
     }
-    if (profile.allowProjectServices) {
-      for (const name of unlisted) {
-        ignored.push({
-          path: `project.services.${name}`,
-          reason: 'network is restricted and network.allow does not list it',
-        });
-      }
+    for (const name of unlisted) {
+      ignored.push({
+        path: `project.services.${name}`,
+        reason: 'network is restricted and network.allow does not list it',
+      });
     }
     for (const [index, entry] of (project.env ?? []).entries()) {
       const decision = explainProjectEnvEntry(

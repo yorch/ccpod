@@ -258,7 +258,9 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push(
     "# minimal: nothing in the container can become root. docker: Docker's defaults, for",
   );
-  s.push('# images and init commands that need sudo.');
+  s.push(
+    '# images and init commands that need sudo; it helps them only with network.policy: full.',
+  );
   s.push('security:');
   s.push(`  privileges: ${profile.security?.privileges ?? 'minimal'}`);
   s.push('');

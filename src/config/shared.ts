@@ -1,8 +1,13 @@
 import { join } from 'node:path';
-import type { ProfileConfig } from '../types/index.ts';
+import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
+import { printableLine } from '../util/printable.ts';
 import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
 import { getConfigSourceDir } from './loader.ts';
-import { sanitizeServices } from './merger.ts';
+import {
+  assertDistinctServiceNames,
+  sanitizeServices,
+  unlistedProjectServices,
+} from './merger.ts';
 import { parseSharedFile } from './parse.ts';
 import { readProjectFileIfExists } from './project-files.ts';
 import type { SharedConfig } from './schema.ts';
@@ -26,11 +31,8 @@ export interface SharedReport {
   ignored: { path: string; reason: string; warn: boolean }[];
   path: string;
   unknownKeys: string[];
-}
-
-// The text comes from a repo: no escape sequences on the terminal.
-function printable(text: string): string {
-  return text.replace(/[^\x20-\x7e]/g, '?');
+  /** Services that only `network.allow` keeps from starting. */
+  unlisted: string[];
 }
 
 /**
@@ -89,7 +91,9 @@ function applyText(
   const init = beforeFilter('init', file.init);
   const plugins = beforeFilter('plugins', file.plugins);
 
+  assertDistinctServiceNames('Shared', file.services ?? {}, profile.services);
   const services: ProfileConfig['services'] = {};
+  const unlisted: string[] = [];
   const declared = sanitizeServices(file.services ?? {}, 'Shared');
   for (const [name, service] of Object.entries(declared)) {
     if (name.includes('.')) {
@@ -104,8 +108,8 @@ function applyText(
         warn: false,
       });
     } else if (restricted && !profile.network.allow.includes(name)) {
-      // Not started at all, unlike a project's: it could also connect to the
-      // Claude container and carry data out from there.
+      // Like a project's, see dropUnlistedServices.
+      unlisted.push(name);
       ignored.push({
         path: `services.${name}`,
         reason: `sidecars have an unrestricted network; to start it, add '${name}' to network.allow in profile.yml`,
@@ -161,21 +165,56 @@ function applyText(
       },
       ignored,
       path,
-      unknownKeys: unknownKeys.map(printable),
+      unknownKeys: unknownKeys.map(printableLine),
+      unlisted,
     },
   };
 }
 
-/** `applySharedConfig`, with a warning for everything the file cannot do. */
+/** `applySharedConfig`, with a warning for everything the file cannot do.
+ * `brief`: one line without the reasons, for commands that run every day. */
 export function withSharedConfig(
   profile: ProfileConfig,
   profileDir: string,
+  { brief = false } = {},
 ): { profile: ProfileConfig; shared?: SharedReport } {
   const result = applySharedConfig(profile, profileDir);
-  for (const warning of sharedWarnings(result.shared)) {
-    console.warn(`Warning: ${result.shared?.path}: ${warning}.`);
+  const { shared } = result;
+  const warnings = brief
+    ? briefWarning(profile, shared)
+    : sharedWarnings(shared);
+  for (const warning of warnings) {
+    console.warn(`Warning: ${shared?.path}: ${warning}.`);
   }
   return result;
+}
+
+function briefWarning(
+  { name }: ProfileConfig,
+  shared: SharedReport | undefined,
+): string[] {
+  const items = [
+    // Only the key of "unknown key 'x' (did you mean 'y'?)".
+    ...(shared?.unknownKeys ?? []).map((m) => m.match(/'[^']*'/)?.[0] ?? m),
+    ...(shared?.ignored ?? []).filter((i) => i.warn).map((i) => i.path),
+  ];
+  return items.length === 0
+    ? []
+    : [
+        `ignoring ${items.join(', ')}. For the reasons, run 'ccpod config show --explain --profile ${name}'`,
+      ];
+}
+
+/** Services of the shared file or the project that `network.allow` lacks. */
+export function unlistedServices(
+  profile: ProfileConfig,
+  project: ProjectConfig | null,
+  shared: SharedReport | undefined,
+): string[] {
+  return [
+    ...(shared?.unlisted ?? []),
+    ...unlistedProjectServices(profile, project),
+  ];
 }
 
 export function sharedWarnings(shared: SharedReport | undefined): string[] {
@@ -212,7 +251,7 @@ export function describeShared(shared: SharedReport): string {
       .join(', ')}`,
   };
   return (
-    printable(
+    printableLine(
       sharedFields(shared)
         .map((field) => text[field])
         .join('; '),

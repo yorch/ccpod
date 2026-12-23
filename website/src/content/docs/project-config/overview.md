@@ -19,7 +19,7 @@ A profile is global to your machine. A **project config** lives in a repo and ov
 A `.ccpod.yml` ships with the code you are about to run in the container, so it is **untrusted**. The profile owner stays in control:
 
 - **`network:`** is profile-owned. A project's `network:` block is ignored with a warning, so a repo cannot weaken a `restricted` profile. The same goes for `security:` and `resources:`.
-- **`services:`** are ignored unless the profile sets `allowProjectServices: true`; even then volumes must be named volumes and ports are loopback-only unless `allowProjectHostMounts: true`.
+- **`services:`** are ignored unless the profile sets `allowProjectServices: true`; even then volumes must be named volumes and ports are loopback-only unless `allowProjectHostMounts: true`. If the profile restricts the network, a service starts only if `network.allow` in the profile lists its name.
 - **`claudeArgs:`** may contain only `--model`, `--effort`, `--fallback-model` and `--verbose`, unless the profile sets `allowProjectClaudeArgs: true`. Other flags are ignored with a warning.
 - **`init:`** is ignored unless the profile sets `allowProjectInit: true`.
 - **`env:`** may not use `${VAR}` interpolation, may not set sensitive keys (`CLAUDE_*`, `ANTHROPIC_*`, `GIT_*`, `BUN_*` and `XDG_*` except models, output limits and commit identity, package-manager settings such as `NPM_CONFIG_REGISTRY`, interpreter paths such as `PYTHONPATH`, editors, endpoints, proxies, TLS trust, `PATH`/`LD_*`-style hijack vars, `CCPOD_*`, `DOCKER_*`), and bare names that forward a host variable are ignored unless the profile lists them in `allowProjectEnvForward`.
@@ -70,7 +70,7 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `network` | — | Not honored. Network policy is profile-owned; a project `network:` block is ignored with a warning. See [Network Policy](../../features/network/). |
 | `security`, `resources` | — | Not honored, with a warning. Only the profile sets the container's privileges and limits. |
 | `ports` | object | Extra port mappings (`list`, `autoDetectMcp`). |
-| `services` | object | Extra sidecars; one with the name of a profile sidecar replaces it. **Ignored unless the profile sets `allowProjectServices: true`.** |
+| `services` | object | Extra sidecars; one with the name of a profile sidecar replaces it. **Ignored unless the profile sets `allowProjectServices: true`**, and with `network.policy: restricted` also lists the name in `network.allow`. |
 | `env` | string[] | Extra env entries. Each is `KEY=value` (literal), or a bare `KEY` (forward host var — **ignored unless the profile lists `KEY` in `allowProjectEnvForward`**). Unlike profile and `--env`, project entries may **not** use `${VAR}` interpolation — a malicious project repo could otherwise exfiltrate host secrets. See [profile env reference](../../profiles/configuration/#env). |
 
 > **Note:** If the profile has [`isolation: true`](../../profiles/configuration/#isolation), this entire file is ignored — the profile config is used as-is regardless of what `.ccpod.yml` contains.

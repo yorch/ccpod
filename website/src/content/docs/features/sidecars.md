@@ -63,13 +63,15 @@ network:
     - postgres     # the service name in the project's .ccpod.yml
 ```
 
+One that is still up, from ccpod 0.11 or because you changed the profile since, is removed when the next session starts, also for the sessions that are open. A profile sidecar whose configuration changed is replaced then, unless `network.allow` lists its name.
+
 The reason: a sidecar has unrestricted network access of its own, so a repo could pass data out through one. A project service that replaces a profile service of the same name counts as the project's. Project service names with a dot are refused under a restricted network, because they could stand for an internet host on your list.
 
 ## Lifecycle
 
 | Command | Effect |
 |---|---|
-| `ccpod run` | Start the sidecars that are not running yet, then start Claude. A running sidecar whose configuration changed is kept, with a warning; run `ccpod down` to apply the change. |
+| `ccpod run` | Start the sidecars that are not running yet, then start Claude. A running sidecar whose configuration changed is kept, with a warning; run `ccpod down` to apply the change. (Not always [with a restricted network](#with-a-restricted-network).) |
 | `ccpod ps` | List all running ccpod containers (Claude + sidecars). |
 | `ccpod down` | Stop and remove the Claude container and *all* sidecars for `$PWD`. With `--session <name>`, only that session; the sidecars stay for the others. |
 
@@ -90,5 +92,5 @@ Under deep merge, the two are combined by service name. A project entry with the
 ## Security
 
 - **Sidecar env values** are transported through a private temporary env-file (directory mode `0700`, file mode `0600`) supplied to Docker by path. Values are not put in Docker argv or the Docker client's process environment; NULs are rejected, a value containing a line break falls back to a bare `-e KEY` read from the Docker client's own environment (still not argv), and is refused outright for keys that could steer the Docker CLI itself (`HOME`, `PATH`, `XDG_*`, `*_PROXY`, `DOCKER_*`, …), and the file is removed after the Docker command completes.
-- **Project-declared services** are ignored unless the profile sets `allowProjectServices: true`. When enabled, project service volumes and ports are still sanitized (named volumes only, loopback-only ports) unless `allowProjectHostMounts` is also set. Project service volumes whose names start with `ccpod-` are rejected, since that prefix is reserved for ccpod's own volumes such as plugin installs; project ports may bind only `127.0.0.1` or `[::1]` (not `localhost`). Service names (project or profile) must match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$` and `image` may not start with `-`.
+- **Project-declared services** are ignored unless the profile sets `allowProjectServices: true`. When enabled, project service volumes and ports are still sanitized (named volumes only, loopback-only ports) unless `allowProjectHostMounts` is also set. Project service volumes whose names start with `ccpod-` are rejected, since that prefix is reserved for ccpod's own volumes such as plugin installs; project ports may bind only `127.0.0.1` or `[::1]` (not `localhost`). Service names (project or profile) must match `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`, may not differ from each other only in upper and lower case (Docker's DNS ignores it), and `image` may not start with `-`.
 - **Sidecar startup failure** rolls back any sidecars started earlier in the same call, so a partial failure does not leave orphaned containers.

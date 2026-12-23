@@ -69,7 +69,7 @@ const { validateServiceDependencies } = await import(
   '../../../../src/container/sidecars.ts'
 );
 const sidecarNetworkNameMock = mock(() => 'ccpod-net-fake');
-const startSidecarsMock = mock(async () => {});
+const startSidecarsMock = mock(async (..._args: unknown[]) => {});
 mock.module('../../../../src/container/sidecars.ts', () => ({
   sidecarNetworkName: sidecarNetworkNameMock,
   startSidecars: startSidecarsMock,
@@ -202,8 +202,12 @@ describe('setupContainer error handling (M7)', () => {
   it('says what an init command with sudo needs', async () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      for (const privileges of ['minimal', 'docker']) {
-        const name = `sudo-${privileges}`;
+      for (const [privileges, policy, warned] of [
+        ['minimal', 'full', true],
+        ['docker', 'full', false],
+        ['docker', 'restricted', true],
+      ] as const) {
+        const name = `sudo-${privileges}-${policy}`;
         const dir = join(tmpDir, 'profiles', name);
         mkdirSync(dir, { recursive: true });
         writeFileSync(
@@ -213,14 +217,13 @@ describe('setupContainer error handling (M7)', () => {
             image: { use: 'some-image' },
             init: ['sudo apt-get update'],
             name,
+            network: { policy },
             security: { privileges },
           }),
         );
         warn.mockClear();
         await setupContainer({ profile: name }, tmpDir);
-        expect(warn.mock.calls.join().includes('uses sudo')).toBe(
-          privileges === 'minimal',
-        );
+        expect(warn.mock.calls.join().includes('uses sudo')).toBe(warned);
       }
     } finally {
       warn.mockRestore();
@@ -354,6 +357,9 @@ describe('setupContainer error handling (M7)', () => {
     try {
       profile(keyFile);
       await expect(run()).rejects.toThrow(/viaProxy needs an API key/);
+      // withAuthProxy says it, if the key turns out to be needed.
+      await setupContainer({ allowMissingAuth: true, profile: 'via' }, project);
+      expect(warn).not.toHaveBeenCalled();
       process.env.ANTHROPIC_API_KEY = 'sk-SECRET';
       profile(keyFile, ['ANTHROPIC_API_KEY', 'COPY=$' + '{ANTHROPIC_API_KEY}']);
       const { config } = await run();
@@ -443,6 +449,59 @@ describe('setupContainer and the project', () => {
       );
     } finally {
       log.mockRestore();
+    }
+  });
+
+  it('has forbidden sidecars removed on every restricted start', async () => {
+    const network = { allow: ['web'], policy: 'restricted' };
+    const project = writeFiles({ allowProjectServices: true, network });
+    writeFileSync(
+      join(project, '.ccpod.yml'),
+      yamlStringify({ services: { db: { image: 'x' } } }),
+    );
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { networkName } = await setupContainer({ profile: 'p' }, project);
+      expect(networkName).toBeUndefined();
+      expect(startSidecarsMock.mock.calls[0]?.[0]).toEqual({});
+      expect(startSidecarsMock.mock.calls[0]?.[4]).toEqual(['web']);
+
+      writeFiles({ network: { policy: 'full' } });
+      await setupContainer({ profile: 'p' }, project);
+      expect(startSidecarsMock.mock.calls[1]?.[4]).toBeUndefined();
+
+      startSidecarsMock.mockImplementationOnce(async () => {
+        throw new Error('docker ps failed');
+      });
+      await expect(setupContainer({ profile: 'p' }, project)).rejects.toThrow(
+        'docker ps failed',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('says why a dependency is missing', async () => {
+    const project = writeFiles({
+      allowProjectServices: true,
+      network: { allow: ['cache'], policy: 'restricted' },
+    });
+    writeFileSync(
+      join(project, '.ccpod.yml'),
+      yamlStringify({
+        services: {
+          cache: { dependsOn: ['db'], image: 'x' },
+          db: { image: 'x' },
+        },
+      }),
+    );
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(setupContainer({ profile: 'p' }, project)).rejects.toThrow(
+        /missing service 'db', which is not started .*network\.allow/,
+      );
+    } finally {
+      warn.mockRestore();
     }
   });
 

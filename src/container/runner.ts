@@ -368,7 +368,7 @@ async function runOwnedContainer(
     throw new Error(
       [
         `Failed to create container '${spec.name}': ${created.stderr}`,
-        limitsHint(spec.resources),
+        limitsHint(spec.resources, created.stderr),
       ]
         .filter(Boolean)
         .join('\n'),
@@ -494,7 +494,14 @@ async function runOwnedContainer(
         deps.dockerExec,
       );
       if (state === 'created') {
-        const hint = limitsHint(spec.resources);
+        // `docker start` printed this already, but not to us.
+        const { stdout } = await deps.dockerExec([
+          'inspect',
+          '--format',
+          '{{.State.Error}}',
+          containerId,
+        ]);
+        const hint = limitsHint(spec.resources, stdout);
         if (hint) {
           console.error(hint);
         }
