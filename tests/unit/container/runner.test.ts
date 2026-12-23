@@ -1052,6 +1052,11 @@ describe('forceRemoveOwnedContainers', () => {
 
 describe('forced exit of a container that can hold a login', () => {
   it('asks it to stop instead of killing it before the login is saved', async () => {
+    // Tests before this one can leave containers registered.
+    forceRemoveOwnedContainers(
+      () => {},
+      () => {},
+    );
     const ownedId = 'd'.repeat(64);
     const { deps, spawnMock } = makeDeps([
       { exitCode: 1, stderr: 'No such container', stdout: '' },
