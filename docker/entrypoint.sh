@@ -756,6 +756,13 @@ while :; do
   wait $CHILD_PID || STATUS=$?
   kill -0 "$CHILD_PID" 2>/dev/null || break
 done
+# The child may end between such an early return and the check above. Then its own
+# code is still to be collected (127: it was).
+if [ "$STATUS" -gt 128 ]; then
+  LAST=0
+  wait "$CHILD_PID" 2>/dev/null || LAST=$?
+  [ "$LAST" = 127 ] || STATUS=$LAST
+fi
 
 save_all_auth
 report_refusals
