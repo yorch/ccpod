@@ -18,7 +18,7 @@ A profile is global to your machine. A **project config** lives in a repo and ov
 
 A `.ccpod.yml` ships with the code you are about to run in the container, so it is **untrusted**. The profile owner stays in control:
 
-- **`network:`** is profile-owned. A project's `network:` block is ignored with a warning, so a repo cannot weaken a `restricted` profile.
+- **`network:`** is profile-owned. A project's `network:` block is ignored with a warning, so a repo cannot weaken a `restricted` profile. The same goes for `security:` and `resources:`.
 - **`services:`** are ignored unless the profile sets `allowProjectServices: true`; even then volumes must be named volumes and ports are loopback-only unless `allowProjectHostMounts: true`.
 - **`claudeArgs:`** may contain only `--model`, `--effort`, `--fallback-model` and `--verbose`, unless the profile sets `allowProjectClaudeArgs: true`. Other flags are ignored with a warning.
 - **`init:`** is ignored unless the profile sets `allowProjectInit: true`.
@@ -68,6 +68,7 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `init` | string[] | Shell commands run in `/workspace` as `node` before Claude starts. Deep: appended after profile commands. Override: replaces. **Ignored unless the profile sets `allowProjectInit: true`**, and when profile has `isolation: true`. |
 | `config.claudeMd` | `append` \| `override` | `append`: Claude gets the profile's `CLAUDE.md` and the project's. `override`: only the project's, if it has one. |
 | `network` | — | Not honored. Network policy is profile-owned; a project `network:` block is ignored with a warning. See [Network Policy](../../features/network/). |
+| `security`, `resources` | — | Not honored, with a warning. Only the profile sets the container's privileges and limits. |
 | `ports` | object | Extra port mappings (`list`, `autoDetectMcp`). |
 | `services` | object | Extra sidecars; one with the name of a profile sidecar replaces it. **Ignored unless the profile sets `allowProjectServices: true`.** |
 | `env` | string[] | Extra env entries. Each is `KEY=value` (literal), or a bare `KEY` (forward host var — **ignored unless the profile lists `KEY` in `allowProjectEnvForward`**). Unlike profile and `--env`, project entries may **not** use `${VAR}` interpolation — a malicious project repo could otherwise exfiltrate host secrets. See [profile env reference](../../profiles/configuration/#env). |

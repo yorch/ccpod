@@ -33,6 +33,8 @@ const project = {
   ],
   init: ['echo hi'],
   network: { policy: 'full' },
+  resources: { memory: '1g' },
+  security: { privileges: 'docker' },
   services: { db: { env: { PASSWORD: 'service-secret' }, image: 'db' } },
 } as ProjectConfig;
 
@@ -85,6 +87,8 @@ describe('config explain', () => {
       ],
       ignored: [
         { path: 'project.network', reason: 'network policy is profile-owned' },
+        { path: 'project.resources', reason: 'resources is profile-owned' },
+        { path: 'project.security', reason: 'security is profile-owned' },
         { path: 'project.init', reason: 'profile allowProjectInit is false' },
         {
           path: 'project.services',
@@ -114,6 +118,8 @@ describe('config explain', () => {
         plugins: 'profile',
         ports: 'profile',
         profile: 'selected profile directory',
+        resources: 'profile (project values ignored)',
+        security: 'profile (project values ignored)',
         services: 'profile',
         ssh: 'profile',
         state: 'profile',

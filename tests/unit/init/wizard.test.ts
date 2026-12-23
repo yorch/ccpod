@@ -114,6 +114,8 @@ describe('buildAnnotatedProfileYaml()', () => {
     expect(parsed.ports.autoDetectMcp).toBe(true);
     expect(parsed.ssh.agentForward).toBe(true);
     expect(parsed.ssh.mountSshDir).toBe(false);
+    expect(parsed.security.privileges).toBe('minimal');
+    expect(parsed.resources).toBeUndefined();
   });
 
   it('includes comments for every section', () => {

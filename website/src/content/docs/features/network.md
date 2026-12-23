@@ -71,7 +71,7 @@ The hosts Claude Code itself needs are always allowed, so do not list them:
 
 What happens:
 
-1. ccpod adds `--cap-add NET_ADMIN` to the container so the entrypoint can write iptables rules, and `--security-opt no-new-privileges` so nothing can regain privileges after the firewall is set up.
+1. ccpod adds the capabilities `NET_ADMIN` and `NET_RAW` to the container so the entrypoint can write iptables rules. Claude itself does not have them, and `no-new-privileges` keeps it from getting them, whatever [`security.privileges`](../../profiles/configuration/#security) says.
 2. At container start, the entrypoint applies these OUTPUT rules **before** launching Claude:
    - `ACCEPT` loopback and established/related connections
    - `ACCEPT` DNS (UDP + TCP port 53) to the nameservers listed in `/etc/resolv.conf` only, not to any host

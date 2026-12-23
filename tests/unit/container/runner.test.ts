@@ -1292,6 +1292,76 @@ describe('security options', () => {
   it('omits --security-opt when the spec has none', async () => {
     expect(await runArgs(makeSpec())).not.toContain('--security-opt');
   });
+
+  it('drops all capabilities before adding some', async () => {
+    const args = (
+      await runArgs(makeSpec({ capAdd: ['CHOWN'], capDrop: ['ALL'] }))
+    ).join(' ');
+    expect(args).toContain('--cap-drop ALL --cap-add CHOWN');
+  });
+
+  it('passes the limits that are set', async () => {
+    const all = await runArgs(
+      makeSpec({ resources: { cpus: 1.5, memory: '4g', pids: 500 } }),
+    );
+    expect(all.join(' ')).toContain('--memory 4g --cpus 1.5 --pids-limit 500');
+    const none = (await runArgs(makeSpec({ resources: {} }))).join(' ');
+    expect(none).not.toMatch(/--memory|--cpus|--pids-limit/);
+  });
+});
+
+describe('a container that its limits stop', () => {
+  const absent = { exitCode: 1, stderr: 'No such container', stdout: '' };
+  const resources = { cpus: 64, memory: '4g' };
+  const messages = async (exitCode: number, limits = resources) => {
+    const { deps, spawnMock } = makeDeps([absent]);
+    spawnMock.mockImplementation(async () => exitCode);
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await runContainer(makeSpec({ resources: limits }), deps)).toBe(
+        exitCode,
+      );
+      return error.mock.calls.join('\n');
+    } finally {
+      error.mockRestore();
+    }
+  };
+
+  it('points at the profile when docker run fails', async () => {
+    expect(await messages(125)).toContain('resources: cpus: 64, memory: 4g');
+    expect(await messages(125, {} as typeof resources)).toBe('');
+    expect(await messages(1)).toBe('');
+  });
+
+  it('names the memory limit when the session was killed', async () => {
+    expect(await messages(137)).toContain('resources.memory: 4g');
+    expect(await messages(137, { cpus: 1 } as typeof resources)).toBe('');
+  });
+
+  it('points at the profile when docker create fails, and shows its warnings', async () => {
+    const spec = makeSpec({ proxyAuth: true, resources });
+    const failing = makeDeps([
+      absent,
+      { exitCode: 1, stderr: 'range of CPUs is from 0.01 to 4', stdout: '' },
+    ]);
+    await expect(runContainer(spec, failing.deps)).rejects.toThrow(
+      /range of CPUs.*\n.*resources: cpus: 64/,
+    );
+
+    const id = 'a'.repeat(64);
+    const ignoring = makeDeps([
+      absent,
+      { exitCode: 0, stderr: 'WARNING: Limitation discarded.', stdout: id },
+      { exitCode: 0, stderr: '', stdout: 'exited' },
+    ]);
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runContainer(spec, ignoring.deps);
+      expect(error.mock.calls.join()).toContain('Limitation discarded');
+    } finally {
+      error.mockRestore();
+    }
+  });
 });
 
 describe('docker answers', () => {

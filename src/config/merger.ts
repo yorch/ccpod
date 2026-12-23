@@ -266,6 +266,8 @@ export function mergeConfigs(
     pluginIsolation: profile.pluginIsolation,
     plugins: profile.plugins,
     profileName: profile.name,
+    resources: profile.resources,
+    security: profile.security,
     ssh: profile.ssh,
     state: overrides.state ?? profile.state,
     stateIsolation: profile.stateIsolation,
@@ -294,6 +296,15 @@ export function mergeConfigs(
       'Warning: project .ccpod.yml declares network settings, but network ' +
         'policy is controlled by the profile only — ignoring them.',
     );
+  }
+
+  // What confines the container is not for the project in it to change.
+  for (const key of ['resources', 'security'] as const) {
+    if (project?.[key] !== undefined) {
+      console.warn(
+        `Warning: project .ccpod.yml declares ${key}, which only the profile controls — ignoring it.`,
+      );
+    }
   }
 
   const autoDetectMcp =

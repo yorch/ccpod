@@ -39,6 +39,7 @@ interface RiskyProfileFields {
   pluginIsolation?: 'per-profile' | 'per-project';
   plugins?: string[];
   ports?: { list?: string[] };
+  security?: { privileges: string };
   services: Record<string, { image: string }>;
   ssh: { mountSshDir: boolean };
 }
@@ -114,6 +115,11 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   }
   if (profile.plugins && profile.plugins.length > 0) {
     out.push(`installs plugins: ${profile.plugins.join(', ')}`);
+  }
+  if (profile.security?.privileges === 'docker') {
+    out.push(
+      "lets programs in the container become root there, with Docker's default capabilities (security.privileges: docker)",
+    );
   }
   if (profile.pluginIsolation === 'per-profile') {
     out.push(

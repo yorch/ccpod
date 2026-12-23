@@ -52,6 +52,14 @@ ports:
     - "3000:3000"               # host:container, on all host interfaces
   autoDetectMcp: true           # expose HTTP/SSE MCP ports from .mcp.json
 
+security:
+  privileges: minimal           # "minimal" (default) | "docker" (needed for sudo)
+
+# resources:                    # no limits unless set
+#   memory: 8g
+#   cpus: 4
+#   pids: 4096
+
 plugins:
   - mcp-server-brave-search     # delta-installed on first run
 pluginIsolation: per-project    # "per-project" (default) | "per-profile"
@@ -214,6 +222,38 @@ Things to know in such a session:
 | `filter` | `address` (default) resolves `allow` at container start and filters by IP address. `hostname` sends HTTP(S) through a filtering proxy and blocks everything else, DNS included. It needs `policy: restricted` and also takes `*.example.com` and `host:port` entries. |
 
 See [Network Policy](../../features/network/).
+
+### `security`
+
+| `privileges` | |
+|---|---|
+| `minimal` (default) | The container starts without Docker's usual [capabilities](https://docs.docker.com/engine/security/#linux-kernel-capabilities), except the few its setup needs, and with `no-new-privileges`. Claude and everything it starts run as a normal user, and cannot become root in the container. |
+| `docker` | Docker's default capabilities, and setuid programs such as `sudo` work. ccpod 0.11 and older did this. |
+
+With `minimal`, these do not work:
+
+- `sudo`, `su` and other setuid programs, in `init` commands, custom images and sessions. `sudo` says `The "no new privileges" flag is set`. Install packages in a [Dockerfile](#image-required) instead of with `sudo apt-get` in `init`, or set `privileges: docker`.
+- Programs that were given file capabilities with `setcap`: the kernel refuses to start them (`Operation not permitted`). Only `cap_net_bind_service` is fine. `ping` from Debian needs none.
+
+Listening on a port below 1024 works as before with Docker.
+
+With `network.policy: restricted`, `no-new-privileges` stays on also with `docker`, so `sudo` does not work there: root could remove the firewall.
+
+The setting applies to the containers of `ccpod run`, `shell`, `exec` and `plugins update`, not to [sidecars](../../features/sidecars/). A project's `.ccpod.yml` cannot change it, and `ccpod profile install` lists `docker` among the things to look at.
+
+### `resources`
+
+Limits for the container that Claude runs in. Without them it can use all of the machine, or of the Docker VM on macOS. Sidecars are not limited.
+
+| Field | Notes |
+|---|---|
+| `memory` | A size with a unit: `512m`, `8g`. When it is used up, the kernel kills a process in the container, often Claude itself; ccpod then names this setting. With swap on the host, the container may use as much again in swap. |
+| `cpus` | CPU time in CPUs, for example `1.5`. Docker refuses more than the machine has, so a profile used on several machines needs the smallest. |
+| `pids` | Most processes and threads at once, at least 64. It stops fork bombs. An idle session has about 20, a Node.js test runner about 12 per worker; `4096` leaves room for large parallel builds. |
+
+ccpod passes them to Docker as `--memory`, `--cpus` and `--pids-limit`. Rootless Docker and Podman need cgroup v2 with these controllers delegated to your user; without that they refuse the container or ignore the limit. To see what applies: `ccpod exec -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max`.
+
+A project's `.ccpod.yml` cannot set them. A changed limit applies to new containers: when you reattach to a running session, ccpod warns that its options differ.
 
 ### `ports`
 

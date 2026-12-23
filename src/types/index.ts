@@ -54,6 +54,8 @@ export interface ResolvedConfig {
    */
   privateCredentials?: boolean;
   profileName: string;
+  resources?: ProfileConfig['resources'];
+  security?: ProfileConfig['security'];
   services: Record<string, ServiceConfig>;
   ssh: ProfileConfig['ssh'];
   state: ProfileConfig['state'];

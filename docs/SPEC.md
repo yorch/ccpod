@@ -116,6 +116,8 @@ The `~/.claude/` directory has three distinct categories requiring different per
 | F-51 | `restricted`: blocks all outbound except declared `allow` list (domains/IPs) |
 | F-52 | Policy configurable at profile level only. A project `network:` block is ignored with a warning, so a repo cannot weaken a restricted profile. |
 | F-53 | Restricted mode via `iptables` rules applied at container start |
+| F-54 | The container runs with the capabilities its entrypoint needs and `no-new-privileges`; `security.privileges: docker` in the profile opts out. Profile only. |
+| F-55 | `resources` (`memory`, `cpus`, `pids`) in the profile limits the container; no limit by default. Profile only. |
 
 ### SSH & Git Credentials
 

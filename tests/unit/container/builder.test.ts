@@ -572,15 +572,33 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(spec.env).toContain('CCPOD_PROXY_AUTH=1');
   });
 
-  it('adds no-new-privileges only under restricted network', () => {
+  it('limits privileges under every network policy, unless the profile opts out', () => {
     const restricted = buildContainerSpec(
       makeConfig({ network: { allow: [], policy: 'restricted' } }),
       PROJECT_DIR,
       true,
     );
     expect(restricted.securityOpt).toEqual(['no-new-privileges']);
-    const full = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
-    expect(full.securityOpt).toBeUndefined();
+    expect(restricted.capAdd).toContain('NET_ADMIN');
+    for (const mode of ['claude', 'shell'] as const) {
+      const full = buildContainerSpec(
+        makeConfig(),
+        PROJECT_DIR,
+        true,
+        undefined,
+        { mode },
+      );
+      expect(full.capDrop).toEqual(['ALL']);
+      expect(full.capAdd).not.toContain('NET_ADMIN');
+      expect(full.securityOpt).toEqual(['no-new-privileges']);
+    }
+    const optedOut = buildContainerSpec(
+      makeConfig({ security: { privileges: 'docker' } }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(optedOut.capDrop).toBeUndefined();
+    expect(optedOut.securityOpt).toBeUndefined();
   });
 
   it('mounts a project path containing ":"', () => {

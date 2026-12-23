@@ -14,7 +14,9 @@ import { pluginsVolumeName, type VolumeSpec } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
+import type { Limits } from './limits.ts';
 import { hostBind } from './mounts.ts';
+import { containerPrivileges, type Privileges } from './privileges.ts';
 import { sshAccess } from './ssh.ts';
 
 export const LABEL_PROFILE = 'ccpod.profile';
@@ -62,11 +64,10 @@ export interface BuildSpecOptions {
   stdin?: boolean;
 }
 
-export interface ContainerSpec {
+export interface ContainerSpec extends Privileges {
   autoRemove?: boolean;
   /** `-v` or `--mount` values, see mounts.ts. */
   binds: string[];
-  capAdd?: string[];
   cmd?: string[];
   env: string[];
   // Shell mode only: name of the main (claude) container to `docker exec`
@@ -83,12 +84,11 @@ export interface ContainerSpec {
   // The container depends on the auth proxy of this ccpod process: it has a
   // sentinel API key + ANTHROPIC_BASE_URL instead of the credential.
   proxyAuth?: boolean;
+  resources?: Limits;
   // Secret env vars (resolved credential + user-forwarded values). Passed to
   // the container as bare `-e KEY` flags and supplied to docker via its own
   // environment, so the values never land in the run command line.
   secretEnv: Record<string, string>;
-  // Extra `--security-opt` values (e.g. `no-new-privileges` under restricted).
-  securityOpt?: string[];
   tmpfs?: Record<string, string>;
   tty: boolean;
   workingDir: string;
@@ -379,13 +379,8 @@ export function buildContainerSpec(
     env.push(`CCPOD_PLUGINS_TO_INSTALL=${config.plugins.join(',')}`);
   }
 
-  const capAdd: string[] = [];
-  const securityOpt: string[] = [];
-  if (config.network.policy === 'restricted') {
-    capAdd.push('NET_ADMIN');
-    // The firewall is set up by root before dropping to `node`; forbid any
-    // later privilege gain (setuid binaries) from undoing that boundary.
-    securityOpt.push('no-new-privileges');
+  const restricted = config.network.policy === 'restricted';
+  if (restricted) {
     env.push('CCPOD_NETWORK_POLICY=restricted');
     // Proxy mode also needs the host-side auth proxy, but only on its one
     // port — the entrypoint derives that from ANTHROPIC_BASE_URL (see
@@ -421,8 +416,7 @@ export function buildContainerSpec(
       [LABEL_VERSION]: VERSION,
       [LABEL_WORKDIR]: projectDir,
     },
-    ...(capAdd.length > 0 ? { capAdd } : {}),
-    ...(securityOpt.length > 0 ? { securityOpt } : {}),
+    ...containerPrivileges(config.security?.privileges, restricted),
     // Unique: sharing one would end the second command with the first.
     name:
       mode === 'shell' ? `${defaultName}-shell-${randomSuffix()}` : mainName,
@@ -433,6 +427,7 @@ export function buildContainerSpec(
     // would block a later `ccpod run` with "port is already allocated".
     portBindings: mode === 'shell' ? {} : portBindings,
     ...(isProxyAuth ? { proxyAuth: true } : {}),
+    resources: config.resources,
     secretEnv,
     tty,
     workingDir: containerWorkdir(projectDir, opts.cwd ?? projectDir),

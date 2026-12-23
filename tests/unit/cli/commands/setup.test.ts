@@ -199,6 +199,34 @@ describe('setupContainer error handling (M7)', () => {
     }
   });
 
+  it('says what an init command with sudo needs', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const privileges of ['minimal', 'docker']) {
+        const name = `sudo-${privileges}`;
+        const dir = join(tmpDir, 'profiles', name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, 'profile.yml'),
+          yamlStringify({
+            config: { path: '/tmp', source: 'local' },
+            image: { use: 'some-image' },
+            init: ['sudo apt-get update'],
+            name,
+            security: { privileges },
+          }),
+        );
+        warn.mockClear();
+        await setupContainer({ profile: name }, tmpDir);
+        expect(warn.mock.calls.join().includes('uses sudo')).toBe(
+          privileges === 'minimal',
+        );
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('rejects invalid merged service dependencies before image or Docker effects', async () => {
     for (const [name, services, message] of [
       [

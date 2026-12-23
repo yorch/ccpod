@@ -51,6 +51,8 @@ describe('updatePlugins', () => {
     expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual([
       'vol:/ccpod/plugins',
     ]);
+    expect(args.join(' ')).toContain('--cap-drop ALL');
+    expect(args).toContain('no-new-privileges');
     expect(env).toEqual({ TOKEN: 'secret' });
     expect(args.join(' ')).not.toContain('secret');
     expect(args.slice(-3)).toEqual(['sh', 'a@m', 'b@m']);

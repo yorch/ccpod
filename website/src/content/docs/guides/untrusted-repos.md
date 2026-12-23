@@ -43,6 +43,11 @@ network:
   policy: restricted
   filter: hostname
   allow: []   # what Claude itself needs is always allowed
+
+resources:    # adjust to your machine
+  memory: 4g
+  cpus: 2
+  pids: 2048
 ```
 
 `config.path` can point at an empty directory if you do not want your usual settings and skills inside the sandbox, or at a trimmed copy of your config as described in [Move your `~/.claude` config into a profile](../migrate-claude-config/).
@@ -115,9 +120,15 @@ A repo's `.ccpod.yml` is treated as untrusted. These profile flags are off by de
 | `allowProjectHostMounts` | The repo's sidecars mount host paths. Only matters when `allowProjectServices` is also on. |
 | `allowProjectEnvForward` | A list of host variable names (for example `GITHUB_TOKEN`) the repo may forward into the container by name. Empty by default, so a repo cannot pull your secrets out of your shell. Keep it empty in the sandbox profile. |
 
-The repo can never change the network policy or allow-list. It cannot set environment variables that would redirect your credentials or hijack the container (`ANTHROPIC_API_KEY`, `HTTPS_PROXY`, `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, `CLAUDE_*`, `GIT_*`, and similar), and it cannot use `${VAR}` interpolation to read host variables. `CLAUDE.md` is read only when it resolves to a regular file inside the repo, so a symlink cannot point at files like `~/.ssh` or `~/.aws/credentials`; escaping links are ignored with a warning.
+The repo can never change the network policy or allow-list, the container's privileges or its limits. It cannot set environment variables that would redirect your credentials or hijack the container (`ANTHROPIC_API_KEY`, `HTTPS_PROXY`, `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, `CLAUDE_*`, `GIT_*`, and similar), and it cannot use `${VAR}` interpolation to read host variables. `CLAUDE.md` is read only when it resolves to a regular file inside the repo, so a symlink cannot point at files like `~/.ssh` or `~/.aws/credentials`; escaping links are ignored with a warning.
 
-## 7. Run it explicitly
+## 7. Limit what it can use up
+
+A container has no limits by default, so a repo's code can take all memory and CPU of the machine. `resources` sets them; see the [reference](../../profiles/configuration/#resources) for the values.
+
+Leave `security.privileges` at its default, `minimal`: code in the container then cannot become root there, which takes away one step towards an escape. If a repo needs system packages, put them in a Dockerfile rather than allow `sudo`.
+
+## 8. Run it explicitly
 
 Select the profile on the command line rather than relying on anything inside the repo. (If a repo's `.ccpod.yml` names a `profile:`, ccpod asks you to approve it the first time and remembers the answer; `--profile` never prompts and always wins.)
 
@@ -132,6 +143,6 @@ ccpod run --profile sandbox
 - **A git worktree shares its repository.** If the project is a linked worktree, the container can write to the repository it belongs to, including hooks that git on your host would run in your other checkouts. Use a separate clone, or set `git.worktree: false`. In any checkout, look at `.git/hooks` and `.git/config` before running git on the host after an untrusted session.
 - **Commits need a name.** Your global git `user.name` and `user.email` are visible in the container unless the profile sets `git.identity: false`.
 - **Without `isolation: true`, project Claude settings apply once you trust the folder.** Claude Code asks "Trust this folder?" the first time in each project; after a yes, the repo's `.claude/settings.json` (hooks, `env`, permissions) applies inside the container. **Headless runs never ask**: `ccpod run "prompt"` applies the project's settings and hooks at once, because that is how `claude -p` works. Those settings can set `ANTHROPIC_BASE_URL` and so send your API key or token to another server.
-- **Restricted mode is defense in depth, not a sandbox.** It limits where traffic can go, not what runs inside the container.
+- **The kernel is shared.** Restricted mode limits where traffic can go, and dropped privileges make an escape harder, but a kernel bug reaches the host. There is no limit on disk use either.
 
 For a full list of what ccpod enforces, see [Internals](../../reference/internals/).

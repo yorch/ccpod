@@ -85,6 +85,8 @@ describe('ccpod config show', () => {
           'plugins',
           'ports',
           'profile',
+          'resources',
+          'security',
           'services',
           'ssh',
           'state',

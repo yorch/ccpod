@@ -38,6 +38,7 @@ When the profile sets `isolation: true`, **all project config is ignored** — m
 | `claudeArgs` | The project's flags follow the profile's. Flags other than `--model`, `--effort`, `--fallback-model` and `--verbose` need `allowProjectClaudeArgs: true` in the profile; without it, `merge: override` does not drop the profile's flags either. |
 | `env` | Union of both lists. Project bare names (host-var forwarding) need `allowProjectEnvForward` in the profile. |
 | `ports.list` | Concatenated; project ports bind to `127.0.0.1` only. If the profile and the project publish the same host port, the profile's entry is used. |
+| `security`, `resources` | Ignored with a warning; profile-owned. |
 | `network` | Ignored. The policy and allow-list are profile-owned; a project that declares `network:` gets a warning. See [Network Policy](../../features/network/). |
 
 ## CLI overrides

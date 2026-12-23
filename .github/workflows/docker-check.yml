@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - docker/**
+      - src/container/privileges.ts
       - tests/integration/entrypoint.sh
       - .github/workflows/docker.yml
       - .github/workflows/docker-check.yml
@@ -60,4 +61,6 @@ jobs:
           '
 
       - name: Entrypoint behaviour
-        run: tests/integration/entrypoint.sh ccpod-check:latest
+        run: |
+          tests/integration/entrypoint.sh ccpod-check:latest
+          tests/integration/entrypoint.sh ccpod-check:latest minimal

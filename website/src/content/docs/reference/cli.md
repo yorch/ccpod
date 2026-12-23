@@ -305,7 +305,7 @@ ccpod config set <key> <value>                  # set a global config value
 
 ### `ccpod config show`
 
-Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. What a team's [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands) adds is part of the result, as of the last sync; `--explain` lists it, and what was ignored. Env values are redacted and host env values are never resolved.
+Prints the merged result for the current directory: auth, image, network, security, resources, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. What a team's [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands) adds is part of the result, as of the last sync; `--explain` lists it, and what was ignored. Env values are redacted and host env values are never resolved.
 
 ### `ccpod config validate`
 

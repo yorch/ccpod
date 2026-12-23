@@ -108,6 +108,8 @@ export function isHostnameAllowEntry(entry: string): boolean {
   );
 }
 
+const MEMORY_SIZE_MSG = 'must be a size with a unit, such as 512m or 4g';
+
 export const profileConfigSchema = z
   .object({
     allowProjectClaudeArgs: z.boolean().default(false),
@@ -180,6 +182,25 @@ export const profileConfigSchema = z
       .default('per-project'),
     plugins: z.array(z.string()).default([]),
     ports: portsConfigSchema,
+    // No limit unless set. `prefault`, so that a `.default()` on a field also
+    // applies when the section is absent.
+    resources: z
+      .object({
+        // Docker refuses more than the host has.
+        cpus: z.number().min(0.01).optional(),
+        memory: z
+          .string({ error: MEMORY_SIZE_MSG })
+          .regex(/^(?!0+(\.0+)?[a-z])\d+(\.\d+)?[mg]b?$/i, MEMORY_SIZE_MSG)
+          .optional(),
+        // Counts threads: an idle session has about 20.
+        pids: z.number().int().min(64).optional(),
+      })
+      .prefault({}),
+    security: z
+      .object({
+        privileges: z.enum(['docker', 'minimal']).default('minimal'),
+      })
+      .default({ privileges: 'minimal' }),
     services: z.record(serviceNameSchema, serviceConfigSchema).default({}),
     ssh: z
       .object({
@@ -265,6 +286,9 @@ export const projectConfigSchema = z.object({
       'Profile name may only contain letters, digits, hyphens, and underscores (max 64 chars)',
     )
     .optional(),
+  // Owned by the profile; known here only to say so.
+  resources: z.unknown().optional(),
+  security: z.unknown().optional(),
   services: z.record(serviceNameSchema, serviceConfigSchema).optional(),
 });
 

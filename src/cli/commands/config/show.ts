@@ -144,6 +144,8 @@ export default defineCommand({
       plugins: merged.plugins,
       ports: merged.ports,
       profile: merged.profileName,
+      resources: merged.resources,
+      security: merged.security,
       services: redactServiceEnv(merged.services),
       ssh: merged.ssh,
       state: merged.state,

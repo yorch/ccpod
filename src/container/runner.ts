@@ -18,8 +18,10 @@ import {
 } from '../runtime/docker-errors.ts';
 import { withProcessLock } from '../util/process-lock.ts';
 import { type ContainerSpec, LABEL_PROJECT, LABEL_SPEC } from './builder.ts';
+import { explainLimitedExit, limitArgs, limitsHint } from './limits.ts';
 import { isActiveState, listCcpodContainers } from './list.ts';
 import { mountArgs } from './mounts.ts';
+import { privilegeArgs } from './privileges.ts';
 
 type DockerExecFn = typeof dockerExec;
 type DockerSpawnFn = typeof dockerSpawn;
@@ -90,6 +92,16 @@ function defaultDeps(): RunnerDeps {
 export async function runContainer(
   spec: ContainerSpec,
   deps: RunnerDeps = defaultDeps(),
+  signal?: AbortSignal,
+): Promise<number> {
+  const exitCode = await runOrAttach(spec, deps, signal);
+  explainLimitedExit(spec.resources, exitCode);
+  return exitCode;
+}
+
+async function runOrAttach(
+  spec: ContainerSpec,
+  deps: RunnerDeps,
   signal?: AbortSignal,
 ): Promise<number> {
   throwIfAborted(signal);
@@ -296,7 +308,9 @@ export async function shellContainer(
     );
   }
 
-  return runOwnedContainer(spec, deps, signal);
+  const exitCode = await runOwnedContainer(spec, deps, signal);
+  explainLimitedExit(spec.resources, exitCode);
+  return exitCode;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -347,8 +361,17 @@ async function runOwnedContainer(
     // A name conflict may belong to a concurrent invocation. No cleanup by
     // name is safe here because this call did not obtain an owned container ID.
     throw new Error(
-      `Failed to create container '${spec.name}': ${created.stderr}`,
+      [
+        `Failed to create container '${spec.name}': ${created.stderr}`,
+        limitsHint(spec.resources),
+      ]
+        .filter(Boolean)
+        .join('\n'),
     );
+  }
+  // Such as "Your kernel does not support memory limit capabilities".
+  if (created.stderr && limitArgs(spec.resources).length > 0) {
+    console.error(created.stderr);
   }
   const containerId = created.stdout.trim();
   if (!DOCKER_ID_RE.test(containerId)) {
@@ -466,6 +489,10 @@ async function runOwnedContainer(
         deps.dockerExec,
       );
       if (state === 'created') {
+        const hint = limitsHint(spec.resources);
+        if (hint) {
+          console.error(hint);
+        }
         await removeOwnedContainer(containerId, deps);
       } else if (
         state === 'running' ||
@@ -744,12 +771,7 @@ function buildBaseArgs(spec: ContainerSpec): string[] {
     }
   }
 
-  for (const cap of spec.capAdd ?? []) {
-    args.push('--cap-add', cap);
-  }
-  for (const opt of spec.securityOpt ?? []) {
-    args.push('--security-opt', opt);
-  }
+  args.push(...privilegeArgs(spec), ...limitArgs(spec.resources));
 
   // Proxy auth mode: ensure host.docker.internal resolves inside the
   // container. Docker Desktop and OrbStack provide it automatically, but

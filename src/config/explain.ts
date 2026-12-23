@@ -92,6 +92,14 @@ export function explainConfig(
         reason: 'network policy is profile-owned',
       });
     }
+    for (const key of ['resources', 'security'] as const) {
+      if (project[key] !== undefined) {
+        ignored.push({
+          path: `project.${key}`,
+          reason: `${key} is profile-owned`,
+        });
+      }
+    }
     const refusedArgs = profile.allowProjectClaudeArgs
       ? []
       : filterProjectClaudeArgs(project.claudeArgs ?? []).refused;
@@ -183,6 +191,8 @@ export function explainConfig(
         ? 'profile + loopback-only project ports'
         : 'profile',
     profile: 'selected profile directory',
+    resources: 'profile (project values ignored)',
+    security: 'profile (project values ignored)',
     services: projectServicesApply
       ? project?.merge === 'override'
         ? 'project (override)'

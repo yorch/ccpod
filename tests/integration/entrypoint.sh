@@ -1,8 +1,25 @@
 #!/bin/bash
 # Behaviour checks for docker/entrypoint.sh against a built image:
-#   tests/integration/entrypoint.sh <image>
+#   tests/integration/entrypoint.sh <image> [minimal]
+# `minimal`: with the privileges ccpod gives by default since 0.12 (see
+# src/container/privileges.ts). Without it: Docker's, as older versions do.
 set -euo pipefail
 IMAGE="$1"
+MODE="${2:-docker}"
+PRIVILEGES=()
+if [ "$MODE" = minimal ]; then
+  PRIVILEGES=(--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add KILL
+    --cap-add NET_BIND_SERVICE --cap-add SETGID --cap-add SETUID
+    --security-opt no-new-privileges)
+fi
+docker() {
+  if [ "$1" = run ]; then
+    shift
+    command docker run ${PRIVILEGES[@]+"${PRIVILEGES[@]}"} "$@"
+  else
+    command docker "$@"
+  fi
+}
 CREDS="$(mktemp -d)"
 CONFIG="$(mktemp -d)"
 REPOS="$(mktemp -d)"
@@ -28,6 +45,19 @@ in_container() {
 login() {
   printf '{"claudeAiOauth":{"refreshToken":"%s","expiresAt":%s},"mcpOAuth":{"m":{"expiresAt":1}}}' "$1" "$2"
 }
+
+# What the session itself holds, and whether a setuid program makes it root.
+probe='grep -E "^Cap(Prm|Eff|Bnd|Amb)" /proc/self/status | cut -f 2 | xargs; /setuid-id -u'
+privileges="$(docker run --rm -e "PROBE=$probe" --entrypoint sh "$IMAGE" -c '
+  cp /usr/bin/id /setuid-id && chmod 4755 /setuid-id
+  exec /usr/local/bin/entrypoint.sh sh -c "$PROBE"' | xargs)"
+if [ "$MODE" = minimal ]; then
+  none=0000000000000000
+  want="$none $none 00000000000004e3 $none $(docker run --rm "$IMAGE" id -u)"
+  [ "$privileges" = "$want" ] || fail "privileges of the session: $privileges, not $want"
+else
+  [ "${privileges##* }" = 0 ] || fail "a setuid program did not work: $privileges"
+fi
 
 login OLD 2000000000000 > "$CREDS/.credentials.json"
 before="$(stat -c '%i %Y' "$CREDS/.credentials.json")"
@@ -382,4 +412,4 @@ hostname_filter --rm -v /dev/null:/usr/local/lib/ccpod/egress-proxy.mjs "$IMAGE"
 hostname_filter --rm -e CCPOD_NETWORK_FILTER=other "$IMAGE" true 2>/dev/null && fail "started with an unknown filter"
 hostname_filter --rm -e CCPOD_NETWORK_POLICY=full "$IMAGE" true 2>/dev/null && fail "ignored the filter without a restricted policy"
 
-echo "entrypoint checks passed"
+echo "entrypoint checks passed ($MODE privileges)"

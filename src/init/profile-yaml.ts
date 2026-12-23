@@ -243,6 +243,23 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   }
   s.push('');
 
+  s.push(
+    '# Limits for the container. No limit when absent. pids counts processes and threads.',
+  );
+  s.push('# resources:');
+  s.push('#   memory: 8g');
+  s.push('#   cpus: 4');
+  s.push('#   pids: 4096');
+  s.push('');
+
+  s.push(
+    "# minimal: nothing in the container can become root. docker: Docker's defaults, for",
+  );
+  s.push('# images and init commands that need sudo.');
+  s.push('security:');
+  s.push(`  privileges: ${profile.security?.privileges ?? 'minimal'}`);
+  s.push('');
+
   s.push('# Session state persistence across container restarts.');
   s.push(
     '# ephemeral:  conversation history and todos lost when container is removed',

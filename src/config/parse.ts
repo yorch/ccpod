@@ -47,6 +47,7 @@ function unwrap(schema: unknown): unknown {
   while (
     current instanceof z.ZodOptional ||
     current instanceof z.ZodDefault ||
+    current instanceof z.ZodPrefault ||
     current instanceof z.ZodNullable
   ) {
     current = current.unwrap();

@@ -75,6 +75,27 @@ describe('mergeConfigs', () => {
     expect(result.network.policy).toBe('restricted');
   });
 
+  it('takes security and resources from the profile only', () => {
+    const profile = makeProfile({
+      resources: { pids: 500 },
+      security: { privileges: 'minimal' },
+    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = mergeConfigs(profile, {
+        merge: 'override',
+        resources: { pids: 1_000_000 },
+        security: { privileges: 'docker' },
+      });
+      expect(result.security).toEqual({ privileges: 'minimal' });
+      expect(result.resources).toEqual({ pids: 500 });
+      expect(warn.mock.calls.join()).toContain('declares security');
+      expect(warn.mock.calls.join()).toContain('declares resources');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   describe('sidecars under a restricted network', () => {
     const allow = (
       project: Parameters<typeof mergeConfigs>[1],

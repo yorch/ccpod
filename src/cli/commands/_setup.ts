@@ -135,6 +135,14 @@ export async function setupContainer(
   });
   validateServiceDependencies(partial.services);
   if (
+    profile.security?.privileges !== 'docker' &&
+    partial.init.some((command) => /\bsudo\b/.test(command))
+  ) {
+    console.warn(
+      `Warning: an init command uses sudo, which only works with 'security.privileges: docker' and 'network.policy: full' in ${join(profileDir, 'profile.yml')}.`,
+    );
+  }
+  if (
     process.stderr.isTTY &&
     partial.state === 'persistent' &&
     sharesStateByDefault(profileName, profile) &&

@@ -2,6 +2,7 @@ import { resolveEnvForwarding, withholdApiKey } from '../auth/resolver.ts';
 import { CONTAINER_PLUGINS_DIR } from '../constants.ts';
 import { stripControlEnv } from '../container/builder.ts';
 import { mountArgs } from '../container/mounts.ts';
+import { containerPrivileges, privilegeArgs } from '../container/privileges.ts';
 import { sshAccess } from '../container/ssh.ts';
 import { dockerExec, dockerSpawn } from '../runtime/docker.ts';
 import type { ProfileConfig } from '../types/index.ts';
@@ -69,6 +70,7 @@ export function updatePlugins(
     [
       'run',
       '--rm',
+      ...privilegeArgs(containerPrivileges(profile.security?.privileges)),
       ...mountArgs([`${volume}:${CONTAINER_PLUGINS_DIR}`, ...ssh.binds]),
       ...ssh.env.flatMap((entry) => ['-e', entry]),
       ...(uid
