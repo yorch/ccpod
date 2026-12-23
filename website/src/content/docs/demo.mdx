@@ -1,40 +1,39 @@
 ---
 title: "ccpod Demo: Watch Claude Code Run in Docker"
-description: An example terminal session of ccpod init followed by ccpod run, showing how a profile and a project come together in a Claude Code container.
+description: A recorded terminal session of ccpod init followed by ccpod run, showing how a profile and a project come together in a Claude Code container.
 ---
 
 import Asciinema from '../../components/Asciinema.astro';
 
-An illustrative terminal session of `ccpod init` followed by `ccpod run` in a project. The cast is a scripted placeholder, not a recording of a real run; record your own with the steps below.
+A real recording of `ccpod init` and then `ccpod run` in a small sample project, up to the start screen of Claude Code. A script did the typing, and pauses were shortened.
 
-<Asciinema src="/casts/ccpod-demo.cast" poster="npt:0:02" />
+Claude does not answer anything here: the API key in the recording is a placeholder, so no prompt is sent. That is also why Claude reports a failed authentication (401) on its start screen.
 
-## Recording your own
+<Asciinema src="/casts/ccpod-demo.cast" poster="npt:0:08" speed={1} />
 
-[asciinema](https://asciinema.org) records terminal sessions to a small `.cast` JSON file that plays back natively in the browser.
+## Record it again
+
+From a clone of the [ccpod repository](https://github.com/yorch/ccpod), with ccpod, Docker, [Bun](https://bun.sh) and [asciinema](https://asciinema.org) installed (`brew install asciinema` or `pipx install asciinema`):
 
 ```sh
-# Install
-brew install asciinema           # macOS
-pipx install asciinema           # Linux
+# You type, Claude answers with your own login
+website/scripts/record-demo.sh my-demo.cast
 
-# Record
-asciinema rec website/public/casts/ccpod-demo.cast \
-  --idle-time-limit 2 \
-  --title "ccpod quick start"
-
-# Play locally to verify
-asciinema play website/public/casts/ccpod-demo.cast
+# The recording above: types itself, needs no login
+website/scripts/record-demo.sh --auto my-demo.cast
 ```
 
-Drop the `.cast` file at `website/public/casts/ccpod-demo.cast` and rebuild — the embed above picks it up automatically.
+The script makes a sample project with one failing test and a separate ccpod home, prints what to type, and removes both afterwards. Your own profiles are not touched.
 
-### Tips for a clean recording
+With your own login, choose the first login option of the wizard, **Proxy**. It uses the Claude login of your computer (on macOS from the Keychain) without showing it.
 
-- Set a wide terminal (`stty cols 100 rows 28`) — matches the player's default.
-- Use a clean shell prompt (no per-prompt git status).
-- `--idle-time-limit 2` collapses long pauses so the playback feels brisk.
-- Use `# this is a comment` lines liberally — they double as on-screen narration.
+At the end the script shortens the pauses and replaces what it recognises as private by `x`: your user name, computer name, home directory, e-mail address, organisation, keys and tokens. Play the file once yourself before you share it:
+
+```sh
+asciinema play my-demo.cast
+```
+
+To show it on this page, save it as `website/public/casts/ccpod-demo.cast`, set `poster` to a moment that looks good, and update the text above.
 
 ### Embed your own cast
 

@@ -27,7 +27,10 @@ bun run dev              # start Astro dev server
 bun run build            # build to website/dist/
 bun run preview          # preview built site
 bun scripts/build-og.mjs # re-render public/og.png (social card) from scripts/og.svg
+scripts/record-demo.sh --auto out.cast   # record the demo cast again (no login needed; see demo.mdx)
 ```
+
+Record the demo again when the wizard or the output of `ccpod run` changes. Never edit a cast by hand: the pages call it a real recording. `scripts/clean-cast.mjs` hides private details and is tested in `tests/unit/util/clean-cast.test.ts`.
 
 SEO notes: the homepage overrides `<title>` via frontmatter `head` (Starlight would otherwise emit `ccpod | ccpod`); site-wide `og:type`, `og:image`, `twitter:image` and the `SoftwareApplication` JSON-LD live in `website/astro.config.mjs`. "Last updated" dates come from git history (`lastUpdated: true`), so the deploy workflow checks out with `fetch-depth: 0`, and `Footer.astro` must keep rendering Starlight's default footer (it carries the date, edit link, and prev/next). Task-oriented guides live in `website/src/content/docs/guides/`.
 
