@@ -464,11 +464,21 @@ describe('setupContainer and the project', () => {
       const { networkName } = await setupContainer({ profile: 'p' }, project);
       expect(networkName).toBeUndefined();
       expect(startSidecarsMock.mock.calls[0]?.[0]).toEqual({});
-      expect(startSidecarsMock.mock.calls[0]?.[4]).toEqual(['web']);
+      expect(startSidecarsMock.mock.calls[0]?.[4]).toEqual({
+        own: [],
+        restricted: true,
+      });
 
-      writeFiles({ network: { policy: 'full' } });
+      writeFiles({
+        allowProjectServices: true,
+        network: { policy: 'full' },
+        services: { cache: { image: 'x' }, db: { image: 'x' } },
+      });
       await setupContainer({ profile: 'p' }, project);
-      expect(startSidecarsMock.mock.calls[1]?.[4]).toBeUndefined();
+      expect(startSidecarsMock.mock.calls[1]?.[4]).toEqual({
+        own: ['cache'], // the project's `db` replaces the profile's
+        restricted: false,
+      });
 
       startSidecarsMock.mockImplementationOnce(async () => {
         throw new Error('docker ps failed');

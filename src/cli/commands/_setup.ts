@@ -314,7 +314,13 @@ export async function setupContainer(
     sidecarNetworkName(profileName, hash),
     profileName,
     hash,
-    restricted ? profile.network.allow : undefined,
+    {
+      // Merging keeps the objects, so these are the ones nobody replaced.
+      own: Object.keys(config.services).filter(
+        (name) => config.services[name] === localProfile.services[name],
+      ),
+      restricted,
+    },
   );
 
   return { config, networkName };

@@ -75,7 +75,12 @@ const MAX_DECODE_PASSES = 8;
 function hasHiddenParent(target: string): boolean {
   let path = target.split('?', 1)[0] ?? '';
   for (let pass = 0; pass < MAX_DECODE_PASSES; pass++) {
-    if (path.split(/[/\\;?#]/).includes('..')) {
+    // Control characters, which URL parsers drop, and other ways to write a dot.
+    if (
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: to refuse them
+      /[\0-\x1f\x7f\xc0\xc1]|%u[0-9a-f]{4}/i.test(path) ||
+      path.split(/[/\\;?#]/).some((segment) => segment.trim() === '..')
+    ) {
       return true;
     }
     const decoded = path.replace(/%([0-9a-f]{2})/gi, (_match, hex) =>

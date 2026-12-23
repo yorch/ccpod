@@ -417,14 +417,22 @@ describe('mergeConfigs', () => {
 
   it('refuses service names that differ only in case', () => {
     const db = { image: 'x' };
-    const merge = (own: string[], theirs: string[], isolation = false) =>
+    const merge = (
+      own: string[],
+      theirs: string[],
+      isolation = false,
+      strategy?: 'override',
+    ) =>
       mergeConfigs(
         makeProfile({
           allowProjectServices: true,
           isolation,
           services: Object.fromEntries(own.map((n) => [n, db])),
         }),
-        { services: Object.fromEntries(theirs.map((n) => [n, db])) },
+        {
+          merge: strategy,
+          services: Object.fromEntries(theirs.map((n) => [n, db])),
+        },
       );
     expect(() => merge(['db'], ['DB'])).toThrow(/'DB' differs from .*'db'/);
     expect(() => merge([], ['db', 'Db'])).toThrow(/Project service/);
@@ -432,6 +440,10 @@ describe('mergeConfigs', () => {
     expect(() => merge(['db', 'DB'], [], true)).toThrow(/Profile service/);
     expect(Object.keys(merge(['db'], ['db']).services)).toEqual(['db']);
     expect(Object.keys(merge(['db'], ['DB'], true).services)).toEqual(['db']);
+    // Only one of them is left.
+    expect(
+      Object.keys(merge(['db'], ['DB'], false, 'override').services),
+    ).toEqual(['DB']);
   });
 
   it('rejects project service host-path volume mount', () => {

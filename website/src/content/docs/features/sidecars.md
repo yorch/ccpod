@@ -63,7 +63,7 @@ network:
     - postgres     # the service name in the project's .ccpod.yml
 ```
 
-One that is still up, from ccpod 0.11 or because you changed the profile since, is removed when the next session starts, also for the sessions that are open. A profile sidecar whose configuration changed is replaced then, unless `network.allow` lists its name.
+One that is still up, from ccpod 0.11 or because you changed the profile since, is removed when the next session starts, also for the sessions that are open. So is a project's sidecar that runs in place of one of the profile, once the profile's applies again. ccpod 0.11 did not note who declared a sidecar, so one that it started for the profile is also replaced if its configuration changed since.
 
 The reason: a sidecar has unrestricted network access of its own, so a repo could pass data out through one. A project service that replaces a profile service of the same name counts as the project's. Project service names with a dot are refused under a restricted network, because they could stand for an internet host on your list.
 

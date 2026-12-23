@@ -294,7 +294,7 @@ async function scanLogins(
 
 async function removeLogins(logins: OrphanedLogins): Promise<void> {
   const { profile, projectHash, projectPath } = logins;
-  const label = `${profile}/${projectHash} (${projectPath})`;
+  const label = `${profile}/${projectHash} (${printableLine(projectPath)})`;
   process.stdout.write(`  Removing ${chalk.cyan(label)}... `);
   try {
     // A session may have started since the scan.
@@ -459,7 +459,9 @@ export default defineCommand({
         volumeConfirmed = ok;
       }
       for (const v of volumeConfirmed ? volumes : []) {
-        const label = v.projectPath ? `${v.name} (${v.projectPath})` : v.name;
+        const label = v.projectPath
+          ? `${v.name} (${printableLine(v.projectPath)})`
+          : v.name;
         if (dryRun) {
           console.log(`  ${chalk.dim(action)} ${chalk.cyan(label)}`);
         } else {
@@ -509,7 +511,7 @@ export default defineCommand({
         stateConfirmed = ok;
       }
       for (const s of stateConfirmed ? stateDirs : []) {
-        const label = `${s.profile}/${s.projectHash} (${s.projectPath})`;
+        const label = `${s.profile}/${s.projectHash} (${printableLine(s.projectPath)})`;
         if (dryRun) {
           console.log(`  ${chalk.dim(action)} ${chalk.cyan(label)}`);
         } else {
@@ -589,7 +591,7 @@ export default defineCommand({
       for (const project of ok ? logins : []) {
         if (dryRun) {
           console.log(
-            `  ${chalk.dim(action)} ${chalk.cyan(`${project.profile}/${project.projectHash} (${project.projectPath})`)}`,
+            `  ${chalk.dim(action)} ${chalk.cyan(`${project.profile}/${project.projectHash} (${printableLine(project.projectPath)})`)}`,
           );
         } else {
           await removeLogins(project);

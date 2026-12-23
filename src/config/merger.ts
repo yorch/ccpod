@@ -179,7 +179,8 @@ export function unlistedProjectServices(
 
 /**
  * Docker's DNS ignores case, so `DB` would also answer for `db`. `services` are
- * the ones that `owner` declares, `others` those they are combined with.
+ * the ones that `owner` declares, or has the last word on; `others` those they
+ * are combined with.
  */
 export function assertDistinctServiceNames(
   owner: 'Profile' | 'Project' | 'Shared',
@@ -380,7 +381,6 @@ export function mergeConfigs(
           'profile does not set allowProjectServices: true — ignoring them.',
       );
     } else {
-      assertDistinctServiceNames('Project', project.services, profile.services);
       projectServices = profile.allowProjectHostMounts
         ? (project.services ?? {})
         : sanitizeServices(project.services ?? {}, 'Project');
@@ -406,6 +406,7 @@ export function mergeConfigs(
     strategy === 'override' && Object.keys(projectServices).length > 0
       ? projectServices
       : { ...profile.services, ...projectServices };
+  assertDistinctServiceNames('Project', services);
 
   const claudeArgs = mergeClaudeArgs(profile, project);
 

@@ -267,12 +267,21 @@ describe('AuthProxy with an API key', () => {
       '/v1/..%5cadmin',
       '/v1/..;x=1/admin',
       '/v1/%2e.%3bx/admin',
+      '/v1/%2e%09%2e%2fadmin',
+      '/v1/..%20/admin',
+      '/v1/a%2F..%00/admin',
+      '/v1/%c0%ae%c0%ae/admin',
+      '/v1/%u002e%u002e/admin',
       `/v1/%${'25'.repeat(20)}2e./admin`,
     ]) {
       expect(await raw(path, 'GET')).toBe(400);
     }
     expect(seen).toEqual([]);
-    for (const path of ['/v1/models/org%2Fmodel..v1', '/v1/x?next=../y%zz']) {
+    for (const path of [
+      '/v1/models/org%2Fmodel..v1',
+      '/v1/f/%C3%A9%20a.txt',
+      '/v1/x?next=../y%zz',
+    ]) {
       expect(await raw(path, 'GET')).toBe(200);
     }
     expect(

@@ -201,8 +201,8 @@ const containerName = (service: string) => `ccpod-svc-prof-abc123-${service}`;
 describe('startSidecars with a restricted network', () => {
   const up = (name: string, spec?: string) =>
     containers.set(name, { id: `id-${name}`, spec, state: 'running' });
-  const start = (services: Record<string, ServiceConfig>, allow = ['web']) =>
-    startSidecars(services, 'n', 'prof', 'abc123', allow);
+  const start = (services: Record<string, ServiceConfig>, own = ['db']) =>
+    startSidecars(services, 'n', 'prof', 'abc123', { own, restricted: true });
   let warn: ReturnType<typeof spyOn>;
   beforeEach(() => {
     warn = spyOn(console, 'warn').mockImplementation(() => {});
@@ -241,11 +241,19 @@ describe('startSidecars with a restricted network', () => {
     await start({ db: { image: 'db' }, web: { image: 'web' } });
     expect(removedIds()).toEqual([]);
 
-    // Another configuration, or a ccpod so old that it did not note it.
-    for (const old of ['other', undefined]) {
+    // The profile's own, changed since: its data is not thrown away.
+    expect(spec).toEndWith('.own');
+    up(containerName('db'), 'other.own');
+    execCalls = [];
+    await start({ db: { image: 'db' }, web: { image: 'web' } });
+    expect(removedIds()).toEqual([]);
+    expect(warn.mock.calls.join()).toContain('changed since it was started');
+
+    // A project's, one that ccpod 0.11 started, and one of a still older ccpod.
+    for (const old of ['other.repo', 'other', undefined]) {
       up(containerName('db'), old);
       execCalls = [];
-      await start({ db: { image: 'db' } }, []);
+      await start({ db: { image: 'db' } });
       expect(removedIds()).toContain(`id-${containerName('db')}`);
       expect(startedIds()).toHaveLength(1);
       containers.clear();

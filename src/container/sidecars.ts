@@ -97,18 +97,21 @@ export function validateServiceDependencies(
   return ordered;
 }
 
-/**
- * `restrictedAllow` is `network.allow` of a profile with a restricted network.
- * With it, sidecars that may not run there are removed first.
- */
+interface SidecarOptions {
+  /** Services that this machine's profile.yml declares, not a repo. */
+  own?: string[];
+  /** The network is restricted: remove sidecars that may not run there. */
+  restricted?: boolean;
+}
+
 export async function startSidecars(
   services: Record<string, ServiceConfig>,
   networkName: string,
   profileName: string,
   projectHash: string,
-  restrictedAllow?: string[],
+  { own = [], restricted = false }: SidecarOptions = {},
 ): Promise<void> {
-  if (Object.keys(services).length === 0 && !restrictedAllow) {
+  if (Object.keys(services).length === 0 && !restricted) {
     return;
   }
 
@@ -119,13 +122,8 @@ export async function startSidecars(
   await withProcessLock(
     networkName,
     async () => {
-      if (restrictedAllow) {
-        await removeForbidden(
-          services,
-          restrictedAllow,
-          profileName,
-          projectHash,
-        );
+      if (restricted) {
+        await removeForbidden(services, own, profileName, projectHash);
       }
       if (orderedServices.length > 0) {
         await startOrdered(
@@ -133,6 +131,7 @@ export async function startSidecars(
           networkName,
           profileName,
           projectHash,
+          own,
         );
       }
     },
@@ -153,7 +152,7 @@ export async function startSidecars(
  */
 async function removeForbidden(
   services: Record<string, ServiceConfig>,
-  restrictedAllow: string[],
+  own: string[],
   profileName: string,
   projectHash: string,
 ): Promise<void> {
@@ -171,17 +170,22 @@ async function removeForbidden(
     const service = name.slice(prefix.length);
     let reason = 'the profile restricts the network and does not allow it';
     if (Object.hasOwn(services, service)) {
-      // It may be the project's service in place of the profile's. A name on
-      // the list is allowed, whoever declares it.
-      if (restrictedAllow.includes(service)) {
+      // A repo's service that got here is on the list. In place of the
+      // profile's own one, a repo's may still run from before.
+      if (!own.includes(service)) {
         continue;
       }
       const existing = await inspectSidecar(id);
-      if (!existing || existing.spec === specHash(services[service])) {
+      const [hash, origin] = existing?.spec.split('.') ?? [];
+      // One of the profile, changed since: startSidecar keeps it and says so.
+      if (
+        !existing ||
+        origin === ORIGIN_OWN ||
+        hash === specHash(services[service])
+      ) {
         continue;
       }
-      reason =
-        'it was started with another configuration than the one the restricted profile allows';
+      reason = `it is not the '${service}' of the profile, or cannot be told from one that a project declared`;
     }
     await dockerExec(['stop', '-t', '5', id]);
     const removed = await dockerExec(['rm', '-f', id]);
@@ -193,6 +197,10 @@ async function removeForbidden(
     console.warn(`Warning: removed the sidecar '${service}': ${reason}.`);
   }
 }
+
+// After the hash in the label, which an image cannot set.
+const ORIGIN_OWN = 'own';
+const ORIGIN_REPO = 'repo';
 
 function specHash(svc: ServiceConfig | undefined): string {
   return createHash('sha256')
@@ -206,6 +214,7 @@ async function startOrdered(
   networkName: string,
   profileName: string,
   projectHash: string,
+  own: string[],
 ): Promise<void> {
   const createdNetwork = await ensureNetwork(networkName);
 
@@ -224,6 +233,7 @@ async function startOrdered(
         profileName,
         projectHash,
         serviceName,
+        own.includes(serviceName) ? ORIGIN_OWN : ORIGIN_REPO,
       );
       if (createdId) {
         createdIds.push(createdId);
@@ -334,6 +344,7 @@ async function startSidecar(
   profileName: string,
   projectHash: string,
   serviceName: string,
+  origin: string,
 ): Promise<string | undefined> {
   const timeoutSeconds = svc.ready?.timeoutSeconds ?? 60;
   const readinessDeadline = Date.now() + timeoutSeconds * 1000;
@@ -363,7 +374,7 @@ async function startSidecar(
       }
     }
     // Not recreated behind the user's back: another session may be using it.
-    if (existing.spec !== '' && existing.spec !== spec) {
+    if (existing.spec !== '' && existing.spec.split('.')[0] !== spec) {
       console.warn(
         `Warning: the config of sidecar '${serviceName}' changed since it was started. Run 'ccpod down' first to apply it.`,
       );
@@ -408,7 +419,7 @@ async function startSidecar(
     '--network-alias',
     serviceName,
     '--label',
-    `${LABEL_SPEC}=${spec}`,
+    `${LABEL_SPEC}=${spec}.${origin}`,
     '--label',
     `${LABEL_PROFILE}=${profileName}`,
     '--label',
