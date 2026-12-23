@@ -281,6 +281,7 @@ for f in .claude/settings.json .claude/.config.json .claude/remote-settings.json
   [ -z "$path" ] || PATH="$path"
 done
 git --version >/dev/null
+echo "$1 ${CLAUDE_CODE_SAFE_MODE:-off}" >> /tmp/safe
 [ "$1 $2" = "plugin install" ] || exit 0
 echo "{\"plugins\":{\"$3\":[]}}" > .claude/plugins/installed_plugins.json
 new="$(jq --arg p "$3" '.enabledPlugins[$p] = true' .claude/settings.json)" && echo "$new" > .claude/settings.json
@@ -305,9 +306,10 @@ before_firewall() {
     -v "$CONFIG/bin:/fake:ro" -v "$CONFIG/repo:/ccpod/config:ro" -v "$CREDS:$AT" "${@:4}" \
     "$IMAGE" sh -c "$3" 2>"$CONFIG/log"
 }
-before_firewall full 'claude' '[ -e /tmp/ran ]' || fail "the check for code before the firewall finds nothing: $(cat "$CONFIG/log")"
+before_firewall full 'claude' '[ -e /tmp/ran ] && ! grep -v " off" /tmp/safe' || fail "the check for code before the firewall finds nothing: $(cat "$CONFIG/log")"
 before="$(jq -S . "$CREDS"/.claude*.json)"
 before_firewall restricted 'claude; cp ~/.claude/settings.json /tmp/seen' '[ ! -e /tmp/ran ] &&
+  ! grep -v " 1\$" /tmp/safe && [ -z "$CLAUDE_CODE_SAFE_MODE" ] &&
   [ "$(jq -c . /tmp/seen)" = "{\"enabledPlugins\":{\"off@m\":false}}" ] &&
   cmp ~/.claude/.config.json /ccpod/config/.config.json && cmp ~/.claude/remote-settings.json /ccpod/config/remote-settings.json &&
   jq -e --slurpfile was /ccpod/config/settings.json ". == (\$was[0] | .enabledPlugins[\"x@m\"] = true)" ~/.claude/settings.json' \

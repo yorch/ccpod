@@ -386,7 +386,7 @@ put_back() {
             then .[$k] as $old | $now[$k] | add_to($old; $k; $saved_wins or $k == "projects")
             else $now[$k] end)
       elif type == "array" and ($held | type) == "array" then $held + (. - $held)
-      elif $saved_wins then $held // .
+      elif $saved_wins then (if $held == null then . else $held end)
       else . end;
     add_to($held[0] | with_entries(select(.key as $k | $keys | index($k) | not)); ""; false)' \
     "${SEED_DIR}/now" > "${SEED_DIR}/whole" && write_as_node "$1" < "${SEED_DIR}/whole" || \
@@ -414,11 +414,22 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ] && \
   hold_back "${NODE_HOME}/.claude.json" "${STATE_KEYS}"
 fi
 
+# A command as node before the firewall. Skills and installed plugins stay where
+# they are and can bring hooks and MCP servers, as can the project: in safe mode a
+# session that such a command starts (`claude -p`) loads none of them.
+before_firewall() {
+  if [ -n "${HELD_BACK}" ]; then
+    CLAUDE_CODE_SAFE_MODE=1 HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@"
+  else
+    HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@"
+  fi
+}
+
 # 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
   echo "ccpod: running init commands..." >&2
-  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node \
+  before_firewall \
     sh -c 'cd /workspace && sh "$1"' sh "${CLAUDE_DIR}/post-init.sh" >&2 || {
     STATUS=$?
     echo "ccpod: an init command failed (exit ${STATUS}); not starting." >&2
@@ -437,7 +448,7 @@ if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
     if [ -n "${plugin}" ] && \
        ! grep -qF "${_key}" "${CLAUDE_DIR}/plugins/installed_plugins.json" 2>/dev/null; then
       echo "ccpod: installing plugin: ${plugin}" >&2
-      HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node claude plugin install "${plugin}" >&2 </dev/null || \
+      before_firewall claude plugin install "${plugin}" >&2 </dev/null || \
         echo "ccpod: warning: could not install plugin ${plugin}" >&2
     fi
   done
