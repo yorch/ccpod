@@ -328,6 +328,92 @@ if [ "${HOSTNAME_FILTER}" = "1" ]; then
   unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy
 fi
 
+# Under a restricted network, whoever controls the profile's Claude config (it may
+# be a team's repository) must not get code to run in steps 6 and 7, before the
+# firewall. Claude applies the `env` of these files to everything it starts, so
+# PATH or GIT_SSH_COMMAND in there is enough. The same goes for what an earlier
+# session left in .claude.json. So until the firewall is up:
+#   settings.json, .claude.json     only have the keys listed here. Allow-lists:
+#                                   Claude gains settings that run something.
+#   other .* and *.json files       are absent. Claude reads some of them, such as
+#     directly in the config        .config.json, in place of .claude.json.
+SETTINGS_KEYS='["enabledPlugins"]'
+STATE_KEYS='["installMethod", "autoUpdates", "autoUpdatesProtectedForNative",
+  "firstStartTime", "firstStartVersion", "machineID", "migrationVersion", "userID",
+  "oauthAccount", "primaryApiKey", "customApiKeyResponses", "hasCompletedOnboarding",
+  "lastOnboardingVersion", "theme", "editorMode", "preferredNotifChannel", "verbose",
+  "autoCompactEnabled"]'
+HELD_BACK=
+hold_failed() {
+  echo "ccpod: FATAL: restricted network: $1" >&2
+  exit 1
+}
+# node owns these files and what is above them, so root touches them only as node.
+read_as_node() { "${GOSU}" node sh -c '[ ! -f "$1" ] || cat "$1"' sh "$1"; }
+write_as_node() {
+  "${GOSU}" node sh -c 'umask 077; rm -f "$1.new" && cat > "$1.new" && mv -fT "$1.new" "$1"' sh "$1"
+}
+# hold_back <file> <keys that stay>: the rest waits in SEED_DIR.
+hold_back() {
+  _held="${SEED_DIR}/held-${1##*/}"
+  read_as_node "$1" > "$_held" || hold_failed "could not read $1"
+  if [ ! -s "$_held" ]; then
+    rm -f "$_held"
+    return 0
+  fi
+  is_json_object "$_held" || hold_failed "$1 is not valid JSON"
+  jq --argjson keys "$2" 'with_entries(select(.key as $k | $keys | index($k)))' \
+    "$_held" > "${SEED_DIR}/kept" && write_as_node "$1" < "${SEED_DIR}/kept" || \
+    hold_failed "could not hold back settings in $1"
+}
+# put_back <file> <keys that stayed>: add the rest to what init commands and
+# plugin installs made of the file.
+put_back() {
+  _held="${SEED_DIR}/held-${1##*/}"
+  [ -f "$_held" ] || return 0
+  read_as_node "$1" > "${SEED_DIR}/now" || hold_failed "could not read $1"
+  [ -s "${SEED_DIR}/now" ] || echo '{}' > "${SEED_DIR}/now"
+  is_json_object "${SEED_DIR}/now" || \
+    hold_failed "an init command or plugin install left $1 without valid JSON"
+  jq --argjson keys "$2" --slurpfile held "$_held" '
+    # $in: the key that holds the two. One server or marketplace comes whole from
+    # one side. `claude mcp add` writes defaults next to the server, such as "not
+    # trusted", so in `projects` what was saved wins.
+    def add_to($held; $in; $saved_wins):
+      if type == "object" and ($held | type) == "object" then
+        . as $now | reduce keys[] as $k ($held;
+          .[$k] = if has($k) and ($in | IN("mcpServers", "extraKnownMarketplaces") | not)
+            then .[$k] as $old | $now[$k] | add_to($old; $k; $saved_wins or $k == "projects")
+            else $now[$k] end)
+      elif type == "array" and ($held | type) == "array" then $held + (. - $held)
+      elif $saved_wins then $held // .
+      else . end;
+    add_to($held[0] | with_entries(select(.key as $k | $keys | index($k) | not)); ""; false)' \
+    "${SEED_DIR}/now" > "${SEED_DIR}/whole" && write_as_node "$1" < "${SEED_DIR}/whole" || \
+    hold_failed "could not put the held back settings into $1"
+}
+# with_held_files <command...>: with the names of those other files, if any.
+with_held_files() {
+  for _file in /ccpod/config/.[!.]* /ccpod/config/*.json; do
+    case "${_file##*/}" in settings.json) continue ;; esac
+    [ ! -f "$_file" ] || set -- "$@" "./${_file##*/}"
+  done
+  case "$*" in *" ./"*) "$@" ;; esac
+}
+remove_held_files() { "${GOSU}" node sh -c 'cd "$1" && shift && rm -rf "$@"' sh "${CLAUDE_DIR}" "$@"; }
+copy_held_files() {
+  tar -C /ccpod/config -cf "${SEED_DIR}/files.tar" "$@" && \
+    "${GOSU}" node tar -C "${CLAUDE_DIR}" -xf - --unlink-first < "${SEED_DIR}/files.tar"
+}
+if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ] && \
+   { [ -f /ccpod/config/post-init.sh ] || [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; }; then
+  [ -n "${HAVE_JQ}" ] || hold_failed "init commands and plugins need jq in the image"
+  HELD_BACK=1
+  with_held_files remove_held_files || hold_failed "could not hold back the config"
+  hold_back "${CLAUDE_DIR}/settings.json" "${SETTINGS_KEYS}"
+  hold_back "${NODE_HOME}/.claude.json" "${STATE_KEYS}"
+fi
+
 # 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
@@ -574,6 +660,12 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   else
     echo "ccpod: restricted network active (allowed: ${CCPOD_ALLOWED_HOSTS:-none})" >&2
   fi
+fi
+
+if [ -n "${HELD_BACK}" ]; then
+  with_held_files copy_held_files || hold_failed "could not put back the config"
+  put_back "${CLAUDE_DIR}/settings.json" "${SETTINGS_KEYS}"
+  put_back "${NODE_HOME}/.claude.json" "${STATE_KEYS}"
 fi
 
 # Save both auth files for the next container. Only what this session changed is

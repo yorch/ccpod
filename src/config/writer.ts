@@ -138,7 +138,12 @@ const IGNORED_ASSETS = new Set(['.git', '.ccpod-state-notice']);
 
 // Credential files must never be copied into the (container-visible) config
 // dir; auth is handled by `auth.type`.
-const CREDENTIAL_ASSETS = new Set(['.credentials.json', '.claude.json']);
+// `.config.json` is an older name of `.claude.json`, which Claude prefers.
+const CREDENTIAL_ASSETS = new Set([
+  '.credentials.json',
+  '.claude.json',
+  '.config.json',
+]);
 
 function copyAssets(srcDir: string, destDir: string): void {
   if (!existsSync(srcDir)) {
