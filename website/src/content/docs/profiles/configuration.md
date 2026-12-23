@@ -108,7 +108,7 @@ When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `cc
 | `tokenEnv` | string | Env var name to read on the host (`oauth-token` only). Default `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `tokenFile` | string | File on the host to read when `tokenEnv` is not set (`oauth-token` only). Same rules as `keyFile`. |
 
-For `api-key`, the key is an environment variable in the container, so code in it can read the key and send it elsewhere. With `viaProxy: true` the key stays on the host:
+For `api-key`, the key is an environment variable in the container, so code in it can read the key and send it elsewhere. With `viaProxy: true`, which the setup wizard offers, the key stays on the host:
 
 ```yaml
 auth:
