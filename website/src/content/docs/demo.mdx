@@ -16,7 +16,8 @@ Claude does not answer anything here: the API key in the recording is a placehol
 From a clone of the [ccpod repository](https://github.com/yorch/ccpod), with ccpod, Docker, [Bun](https://bun.sh) and [asciinema](https://asciinema.org) installed (`brew install asciinema` or `pipx install asciinema`):
 
 ```sh
-# You type, Claude answers with your own login
+# You type, Claude answers: with your ANTHROPIC_API_KEY, or with your own login
+website/scripts/record-demo.sh --api-key my-demo.cast
 website/scripts/record-demo.sh my-demo.cast
 
 # The recording above: types itself, needs no login
@@ -24,8 +25,6 @@ website/scripts/record-demo.sh --auto my-demo.cast
 ```
 
 The script makes a sample project with one failing test and a separate ccpod home, prints what to type, and removes both afterwards. Your own profiles are not touched.
-
-With your own login, choose the first login option of the wizard, **Proxy**. It uses the Claude login of your computer (on macOS from the Keychain) without showing it.
 
 At the end the script shortens the pauses and replaces what it recognises as private by `x`: your user name, computer name, home directory, e-mail address, organisation, keys and tokens. Play the file once yourself before you share it:
 

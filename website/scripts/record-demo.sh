@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Records the terminal demo of the website in a throwaway project and ccpod home.
 #
-#   website/scripts/record-demo.sh my-demo.cast          you type, with your Claude login
-#   website/scripts/record-demo.sh --auto my-demo.cast   types itself, no login, no answer from Claude
+#   website/scripts/record-demo.sh my-demo.cast            you type, with your Claude login
+#   website/scripts/record-demo.sh --api-key my-demo.cast  you type, with your ANTHROPIC_API_KEY
+#   website/scripts/record-demo.sh --auto my-demo.cast     types itself, no login, no answer from Claude
 #
 # Needs bun, docker and asciinema (macOS: brew install asciinema). Uses the
 # installed ccpod, or the one in CCPOD_BIN.
@@ -19,11 +20,16 @@ fail() {
 }
 
 auto=
-if [ "${1:-}" = --auto ]; then
-  auto=1
-  shift
-fi
-[ $# -eq 1 ] || fail "usage: record-demo.sh [--auto] <file.cast>"
+api_key=
+case ${1:-} in
+  --auto) auto=1 && shift ;;
+  --api-key)
+    api_key=${ANTHROPIC_API_KEY:-}
+    [ -n "$api_key" ] || fail "ANTHROPIC_API_KEY is not set"
+    shift
+    ;;
+esac
+[ $# -eq 1 ] || fail "usage: record-demo.sh [--auto | --api-key] <file.cast>"
 case $1 in
   -*) fail "unknown option $1" ;;
   /*) out=$1 ;;
@@ -43,6 +49,8 @@ unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
 if [ -n "$auto" ]; then
   # Not a key. Claude only checks it when you send a prompt.
   export ANTHROPIC_API_KEY=sk-ant-demo-not-a-real-key
+elif [ -n "$api_key" ]; then
+  export ANTHROPIC_API_KEY=$api_key
 elif [ "$(uname)" = Darwin ]; then
   security find-generic-password -s 'Claude Code-credentials' >/dev/null 2>&1 ||
     fail "no Claude login in the Keychain; run 'claude' and log in first"
@@ -129,15 +137,24 @@ if [ -n "$auto" ]; then
   # Another home, or the wizard would offer the login of this one.
   HOME=$demo bun "$scripts/demo-driver.mjs" "${record[@]}"
 else
-  cat <<'TODO'
+  if [ -n "$api_key" ]; then
+    login='Except at "Auth method": choose
+                         "API key", the one with "detected in env".'
+    use_key='
+                         Also answer "Yes" to using the API key.'
+  else
+    login='The first login choice, "Proxy", uses
+                         your own login and never shows it.'
+    use_key=
+  fi
+  cat <<TODO
 
 You are about to record. Type this (everything else is recorded too):
 
   1. ccpod init          then press Enter at every question.
-                         The first login choice, "Proxy", uses your own login
-                         and never shows it.
+                         $login
   2. ccpod run           At "Trust this folder?" press the down arrow (to
-                         "Yes"), then Enter. It is the sample project.
+                         "Yes"), then Enter. It is the sample project.$use_key
   3. The test fails. Fix sum.js, then run: bun test
                          Press Enter if Claude asks for permission.
   4. /exit
