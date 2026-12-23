@@ -1,3 +1,4 @@
+import { usesAuthProxy } from '../auth/resolver.ts';
 import type { ProfileConfigInput } from '../config/schema.ts';
 
 /**
@@ -48,7 +49,7 @@ export function defaultAllowedHosts(
   auth: ProfileConfigInput['auth'],
 ): string[] {
   return [
-    ...(auth?.type === 'proxy' ? [PROXY_AUTH_HOST] : []),
+    ...(usesAuthProxy(auth) ? [PROXY_AUTH_HOST] : []),
     ...Object.values(GROUPS).flat(),
   ];
 }

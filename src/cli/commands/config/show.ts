@@ -4,9 +4,10 @@ import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { stringify as yamlStringify } from 'yaml';
 import {
+  authName,
   DEFAULT_TOKEN_ENV,
   explainProjectEnvEntry,
-  outranksOAuthToken,
+  outranksProfileAuth,
 } from '../../../auth/resolver.ts';
 import { planClaudeMd } from '../../../config/claude-md.ts';
 import {
@@ -86,9 +87,20 @@ export default defineCommand({
           return;
         }
       }
-      if (outranksOAuthToken(profile.auth, key)) {
+      if (profile.auth.viaProxy) {
+        if (key === 'ANTHROPIC_BASE_URL') {
+          envDisplay[key] = '<used by the auth proxy on the host>';
+          return;
+        }
+        if (key === 'ANTHROPIC_API_KEY' || entry === profile.auth.keyEnv) {
+          envDisplay[key] =
+            '<ignored: auth.viaProxy keeps the key on the host>';
+          return;
+        }
+      }
+      if (outranksProfileAuth(profile.auth, key)) {
         envDisplay[key] =
-          '<ignored: Claude would prefer it to the oauth-token>';
+          `<ignored: Claude would prefer it to the ${authName(profile.auth)}>`;
         return;
       }
       if (eqIdx !== -1) {

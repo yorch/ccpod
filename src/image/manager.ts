@@ -57,11 +57,31 @@ export async function supportsPrivateCredentials(
     return true;
   }
   console.error(
-    `Warning: image '${image}' has an entrypoint from before ccpod 0.11: code in the container can read and change what other projects saved with this profile (MCP servers and logins). ${
-      image === OFFICIAL_IMAGE
-        ? "Update it with 'ccpod image pull'."
-        : "Update it with 'ccpod run --rebuild'. If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes)."
-    }`,
+    `Warning: image '${image}' has an entrypoint from before ccpod 0.11: code in the container can read and change what other projects saved with this profile (MCP servers and logins). ${updateHint(image)}`,
+  );
+  return false;
+}
+
+function updateHint(image: string): string {
+  return image === OFFICIAL_IMAGE
+    ? "Update it with 'ccpod image pull'."
+    : "Update it with 'ccpod run --rebuild'. If you build it from your own copy of the official Dockerfile, get the current one with 'ccpod image init --force' first (this overwrites your changes).";
+}
+
+/**
+ * The same for `auth.viaProxy`, whose sessions the entrypoint must save without
+ * their sentinel key. Otherwise nothing is mounted, and nothing saved.
+ */
+export async function supportsProxySave(
+  image: string,
+  deps: Pick<ImageDeps, 'dockerExec'> = defaultDeps,
+): Promise<boolean> {
+  const { stdout } = await inspectLabel(image, 'ccpod.credentials', deps);
+  if (stdout.trim().split(',').includes('proxy-save')) {
+    return true;
+  }
+  console.error(
+    `Warning: image '${image}' is older than this ccpod: with auth.viaProxy, MCP servers and preferences that you change in the session are not saved. ${updateHint(image)}`,
   );
   return false;
 }

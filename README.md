@@ -67,6 +67,7 @@ auth:
   type: api-key              # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY  # env var to read key from
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be a regular file under ~/.ccpod (symlinks rejected)
+  # viaProxy: true           # keep the key on the host; a local proxy adds it to requests
 
 state: ephemeral             # "ephemeral" (default) | "persistent"
 

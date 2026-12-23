@@ -80,7 +80,7 @@ Older profiles, and ones you write by hand without these settings, have an open 
 **Not protected**
 
 - The project is mounted read-write. Claude can change or delete anything in it, including git hooks and build scripts that you later run on the host.
-- Code in the container can read what Claude can read: the project, the variables you forward, and the API key, token or Claude login (`auth.type: proxy` keeps a login outside). It can send that to any host the network allows.
+- Code in the container can read what Claude can read: the project, the variables you forward, and the API key, token or Claude login ([`auth.type: proxy` and `auth.viaProxy`](./profiles/configuration/#auth-required) keep a login or key outside, though code can still use it while the session runs). It can send that to any host the network allows.
 
 [Run on untrusted repos](./guides/untrusted-repos/) has a stricter profile and more limits.
 

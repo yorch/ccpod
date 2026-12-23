@@ -133,10 +133,7 @@ async function promptAuth(
     authConfig = { type: 'oauth' };
     hostToken = hostKeychainToken;
   } else if (authMethod.startsWith('detected:')) {
-    authConfig = {
-      keyEnv: authMethod.slice('detected:'.length),
-      type: 'api-key',
-    };
+    authConfig = apiKeyAuth({ keyEnv: authMethod.slice('detected:'.length) });
   } else if (authMethod.startsWith('profile:')) {
     const sourceName = authMethod.slice('profile:'.length);
     const found = existingProfiles.find((p) => p.name === sourceName);
@@ -159,7 +156,7 @@ async function promptAuth(
       default: 'ANTHROPIC_API_KEY',
       message: '     Env var name',
     });
-    authConfig = { keyEnv, type: 'api-key' };
+    authConfig = apiKeyAuth({ keyEnv });
     if (!process.env[keyEnv]) {
       console.log(
         chalk.yellow(
@@ -176,7 +173,7 @@ async function promptAuth(
         return parsed.success || (parsed.error.issues[0]?.message ?? false);
       },
     });
-    authConfig = { keyFile, type: 'api-key' };
+    authConfig = apiKeyAuth({ keyFile });
   } else if (authMethod === 'detected-token') {
     authConfig = { tokenEnv: DEFAULT_TOKEN_ENV, type: 'oauth-token' };
   } else if (authMethod === 'token-env') {
@@ -217,6 +214,14 @@ async function promptAuth(
   }
 
   return { auth: authConfig, hostToken, sourceProfile };
+}
+
+// What new API key profiles get; `viaProxy: true` here would make it the default.
+function apiKeyAuth(source: {
+  keyEnv?: string;
+  keyFile?: string;
+}): ProfileConfigInput['auth'] {
+  return { ...source, type: 'api-key' };
 }
 
 async function promptConfigSource(

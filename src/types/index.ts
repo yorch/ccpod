@@ -18,7 +18,10 @@ export type ServiceConfig = z.input<typeof serviceConfigSchema>;
 // resolved/test configs may omit it.
 type AuthConfig = Pick<ProfileConfig['auth'], 'type'> &
   Partial<
-    Pick<ProfileConfig['auth'], 'keyEnv' | 'keyFile' | 'tokenEnv' | 'tokenFile'>
+    Pick<
+      ProfileConfig['auth'],
+      'keyEnv' | 'keyFile' | 'tokenEnv' | 'tokenFile' | 'viaProxy'
+    >
   >;
 
 interface PortMapping {
@@ -45,7 +48,10 @@ export interface ResolvedConfig {
   pluginIsolation: ProfileConfig['pluginIsolation'];
   plugins: string[];
   ports: PortMapping[];
-  /** The image can keep the saved logins out of reach of `node`. */
+  /**
+   * The image can keep the saved logins out of reach of `node`. With
+   * `auth.viaProxy`: it can also save a session without its login.
+   */
   privateCredentials?: boolean;
   profileName: string;
   services: Record<string, ServiceConfig>;

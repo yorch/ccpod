@@ -243,6 +243,13 @@ describe('summarizeProfileRisks', () => {
     expect(summarizeProfileRisks(benign)).toEqual([]);
   });
 
+  it('names a gateway that gets the prompts and the credential', () => {
+    const env = ['ANTHROPIC_BASE_URL=https://gw.example'];
+    expect(summarizeProfileRisks({ ...benign, env }).join('\n')).toContain(
+      'to https://gw.example instead',
+    );
+  });
+
   it('lists where the token or a non-default API key comes from', () => {
     const line = (auth: object) =>
       summarizeProfileRisks({ ...benign, auth }).join('\n');

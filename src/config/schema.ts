@@ -124,6 +124,8 @@ export const profileConfigSchema = z
         type: z
           .enum(['api-key', 'oauth', 'oauth-token', 'proxy'])
           .default('api-key'),
+        // api-key only: keep the key on the host, behind the auth proxy.
+        viaProxy: z.boolean().optional(),
       })
       .default({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' }),
     claudeArgs: z.array(z.string()).default([]),
@@ -196,6 +198,15 @@ export const profileConfigSchema = z
         code: 'custom',
         message: 'config.repo is required when config.source is "git"',
         path: ['config', 'repo'],
+      });
+    }
+    // Someone who sets it on another type believes the credential is hidden.
+    if (profile.auth.viaProxy && profile.auth.type !== 'api-key') {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'auth.viaProxy needs auth.type: api-key (a login stays on the host with auth.type: proxy)',
+        path: ['auth', 'viaProxy'],
       });
     }
     if (profile.network.filter === 'hostname') {

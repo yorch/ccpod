@@ -41,12 +41,14 @@ mock.module('../../../../src/runtime/docker.ts', () => ({
 const ensureImageMock = mock(async () => {});
 const ensureHostnameFilterSupportMock = mock(async (_image: string) => {});
 const supportsPrivateCredentialsMock = mock(async (_image: string) => true);
+const supportsProxySaveMock = mock(async (_image: string) => true);
 mock.module('../../../../src/image/manager.ts', () => ({
   buildImage: mock(async () => {}),
   ensureHostnameFilterSupport: ensureHostnameFilterSupportMock,
   ensureImage: ensureImageMock,
   ensureLocalImage: mock(async () => {}),
   supportsPrivateCredentials: supportsPrivateCredentialsMock,
+  supportsProxySave: supportsProxySaveMock,
   warnOutdatedImage: mock(async () => {}),
 }));
 
@@ -298,6 +300,57 @@ describe('setupContainer error handling (M7)', () => {
       });
     } finally {
       delete process.env.CCPOD_TEST_TOKEN;
+      warn.mockRestore();
+    }
+  });
+
+  it('viaProxy: keeps the key out of the config, and refuses to pretend', async () => {
+    const profileDir = join(tmpDir, 'profiles', 'via');
+    mkdirSync(join(profileDir, 'config'), { recursive: true });
+    const project = join(tmpDir, 'project');
+    mkdirSync(project);
+    const profile = (keyFile: string, env: string[] = []) =>
+      writeFileSync(
+        join(profileDir, 'profile.yml'),
+        yamlStringify({
+          auth: { keyFile, type: 'api-key', viaProxy: true },
+          config: { source: 'local' },
+          env,
+          name: 'via',
+        }),
+      );
+    const run = () =>
+      setupContainer({ profile: 'via', requireAuth: true }, project);
+    const keyFile = '~/.ccpod/credentials/via/key';
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      profile(keyFile);
+      await expect(run()).rejects.toThrow(/viaProxy needs an API key/);
+      process.env.ANTHROPIC_API_KEY = 'sk-SECRET';
+      profile(keyFile, ['ANTHROPIC_API_KEY', 'COPY=$' + '{ANTHROPIC_API_KEY}']);
+      const { config } = await run();
+      expect(config.env).toEqual({});
+      expect(JSON.stringify(config)).not.toContain('SECRET');
+      expect(config.privateCredentials).toBe(true);
+      supportsProxySaveMock.mockResolvedValueOnce(false);
+      expect((await run()).config.privateCredentials).toBe(false);
+
+      profile(keyFile, ['ANTHROPIC_BASE_URL=http://host.docker.internal:1']);
+      await expect(run()).rejects.toThrow(/use localhost/);
+      profile(keyFile);
+      writeFileSync(
+        join(profileDir, 'config', 'settings.json'),
+        '{"env":{"ANTHROPIC_API_KEY":"sk-SECRET"}}',
+      );
+      await expect(run()).rejects.toThrow(/env.ANTHROPIC_API_KEY/);
+
+      // The directory that is mounted as the project contains the key file.
+      mkdirSync(join(tmpDir, 'credentials', 'via'), { recursive: true });
+      writeFileSync(join(tmpDir, 'credentials', 'via', 'key'), 'x');
+      await expect(setupContainer({ profile: 'via' }, tmpDir)).rejects.toThrow(
+        /could not hide it/,
+      );
+    } finally {
       warn.mockRestore();
     }
   });

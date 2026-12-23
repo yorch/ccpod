@@ -162,6 +162,28 @@ token_mode "echo '{\"claudeAiOauth\":{\"refreshToken\":\"SESSION\",\"expiresAt\"
 [ "$(jq -c '[.claudeAiOauth.refreshToken,.mcpOAuth.m]' "$CREDS/.credentials.json")" = '["HOST",1]' ] || fail "token auth changed the saved login"
 [ "$(jq -c . "$CREDS/.credentials.a.json")" = '{"mcpOAuth":{"m":2}}' ] || fail "token auth did not save the MCP login, or saved a login with it"
 
+# auth.viaProxy: saved as usual, but no login, no key (not even the end of one,
+# as Claude notes it), and nothing about the sentinel key of this session.
+echo '{"theme":"dark","primaryApiKey":"HOST","customApiKeyResponses":{"approved":["HOST"]},"mcpServers":{"old":{}}}' > "$CREDS/.claude.json"
+# proxy_mode <value of CCPOD_PROXY_SAVE> <command>
+proxy_mode() {
+  docker run --rm -e CCPOD_PROXY_AUTH=1 -e "CCPOD_PROXY_SAVE=$1" -e ANTHROPIC_API_KEY=sentinel-0123456789abcdefghij \
+    -e CCPOD_PROJECT_HASH=v -e "CCPOD_HOST_UID=$(id -u)" -e "CCPOD_HOST_GID=$(id -g)" \
+    -v "$CREDS:$AT" "$IMAGE" sh -c "$2"
+}
+proxy_mode 1 '! grep HOST ~/.claude.json ~/.claude/.credentials.json && grep -q mcpOAuth ~/.claude/.credentials.json &&
+  jq -e ".hasCompletedOnboarding and .mcpServers.old == {} and .customApiKeyResponses.approved == [\"0123456789abcdefghij\"]" ~/.claude.json' >/dev/null ||
+  fail "viaProxy restored a key or login, or did not approve the sentinel key"
+proxy_mode 1 "$(edit 0 'del(.mcpServers.old) | .mcpServers.new={} | .primaryApiKey="SESSION"')
+  echo '{\"claudeAiOauth\":{\"refreshToken\":\"SESSION\",\"expiresAt\":3000000000000},\"mcpOAuth\":{\"m\":3}}' > ~/.claude/.credentials.json"
+[ "$(jq -c '[.primaryApiKey,.customApiKeyResponses.approved]' "$CREDS/.claude.json")" = '["HOST",["HOST"]]' ] || fail "viaProxy changed the saved keys: $(cat "$CREDS/.claude.json")"
+[ "$(jq -Sc .mcpServers "$CREDS/.claude.v.json")" = '{"new":{},"old":null}' ] || fail "viaProxy did not save an MCP server: $(cat "$CREDS/.claude.v.json")"
+[ "$(jq -c .claudeAiOauth.refreshToken "$CREDS/.credentials.json")$(jq -c . "$CREDS/.credentials.v.json")" = '"HOST"{"mcpOAuth":{"m":3}}' ] || fail "viaProxy changed the saved login"
+! grep -q SESSION "$CREDS"/.*.json || fail "viaProxy saved a login"
+# Without it (auth.type: proxy), nothing is restored.
+proxy_mode '' '! grep mcpServers ~/.claude.json && [ ! -e ~/.claude/.credentials.json ]' || fail "proxy mode restored something"
+rm "$CREDS"/.*.v.json
+
 # Prompt history lives in the state, also if a session replaced the link.
 STATE="$(mktemp -d)"
 with_state() {

@@ -196,7 +196,7 @@ export async function collectChecks(
       'auth',
       source ? 'ok' : 'warn',
       source
-        ? `credential source present: ${source} (contents not checked)`
+        ? `credential source present: ${source} (contents not checked)${profile.auth.viaProxy ? '; the key stays on the host' : ''}`
         : `credential availability unknown; set ${profile.auth.keyEnv} or configure auth.keyFile`,
     );
   } else if (profile.auth.type === 'oauth-token') {

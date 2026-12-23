@@ -31,6 +31,7 @@ auth:
   type: api-key                 # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY     # env var to read from (api-key only)
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be under ~/.ccpod (api-key only)
+  # viaProxy: true              # keep the key on the host (api-key only)
 
 state: ephemeral                # "ephemeral" (default) | "persistent"
 
@@ -103,8 +104,28 @@ When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `cc
 | `type` | `api-key` \| `oauth` \| `oauth-token` \| `proxy` | |
 | `keyEnv` | string | Env var name to read on the host (`api-key` only). |
 | `keyFile` | string | File on the host to read (`api-key` only). Must be a path under `~/.ccpod/` (no `..`; any symlink below `~/.ccpod/` and any non-regular file is rejected, because the credentials dir is writable from the container); use `keyEnv` for keys stored elsewhere. |
+| `viaProxy` | boolean | Keep the API key on the host (`api-key` only). Default `false`. See below. |
 | `tokenEnv` | string | Env var name to read on the host (`oauth-token` only). Default `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `tokenFile` | string | File on the host to read when `tokenEnv` is not set (`oauth-token` only). Same rules as `keyFile`. |
+
+For `api-key`, the key is an environment variable in the container, so code in it can read the key and send it elsewhere. With `viaProxy: true` the key stays on the host:
+
+```yaml
+auth:
+  type: api-key
+  keyEnv: ANTHROPIC_API_KEY
+  viaProxy: true
+```
+
+ccpod then starts a small HTTP proxy on the host for each session. The container gets the proxy's address and a random key that only works there, and the proxy replaces it with yours.
+
+- **It does not stop code from using the key.** As long as the session runs, any code in the container can send its own requests through the proxy, to every API endpoint that the key may use, and you pay for them. It cannot take the key along. Give the key a spend limit.
+- MCP servers, their logins and preferences are saved between sessions as usual, and code in the container can read them. A Claude login or API key saved from earlier sessions stays out. This needs an image of the same release as ccpod; with an older one, nothing is saved and ccpod warns.
+- ccpod does not pass on variables that contain the key, also under another name, nor `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` switches, which Claude would use instead of the key. It warns when it drops one. It cannot find copies of the key in your project or in the files of your profile.
+- For an LLM gateway, put `ANTHROPIC_BASE_URL=https://...` under `env:`. The proxy sends the requests there, with your key as `x-api-key`; it does not put the key in an `Authorization` header. The address is used from the host, so write `localhost` instead of `host.docker.internal`, and publish the port of a sidecar on `127.0.0.1`. ccpod stops with an error if the profile's `settings.json` sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, because Claude would then go around the proxy.
+- The session ends with `ccpod run`: you cannot detach from it and reattach. Start more sessions with `--session`.
+- With `network.policy: restricted`, the container reaches only the proxy, not Anthropic itself. Add `api.anthropic.com` to `network.allow` if you want WebFetch.
+- If Anthropic refuses the key, Claude says that it is invalid, and ccpod names the variable or file it came from when the session ends.
 
 For `oauth`, ccpod manages tokens in `~/.ccpod/credentials/<name>/`.
 
@@ -119,7 +140,7 @@ auth:
 - A missing token, or an API key or refresh token in its place, stops `ccpod run` with an error that does not show the value.
 - Claude prefers `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` provider switches to this token. ccpod does not pass them on in this mode, and warns when it drops one. It also warns when the profile's `settings.json` sets one of them or an `apiKeyHelper`.
 - A saved login from an earlier `auth.type: oauth` stays on the host and does not enter the container.
-- Code in the container can read the token, as with an API key. Use `proxy` to keep the credential on the host.
+- Code in the container can read the token, as with an API key. Use `proxy`, or an API key with `viaProxy`, to keep the credential on the host.
 - `claude --bare` ignores this token, and it cannot fetch claude.ai connectors or start Remote Control sessions.
 
 For `proxy`, ccpod starts a local HTTP proxy that shares the host's OAuth session without copying credentials into the container. The container runs claude in API-key mode with a sentinel key, and the proxy injects the real OAuth bearer token into each request. This eliminates the refresh-token rotation race that occurs when multiple containers share the same OAuth login. The proxy holds the only refresh token, serializes refreshes with a single-flight lock, and writes refreshed tokens back to the host credential store (the Keychain on macOS, the credentials file elsewhere). Requires host OAuth credentials — run `claude /login` on the host first. If native `claude` runs concurrently on the host and refreshes the same OAuth session, the proxy re-reads the host credential store to recover, but a brief window of 401s is possible.

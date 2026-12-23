@@ -163,6 +163,18 @@ describe('buildAnnotatedProfileYaml()', () => {
       expect(yaml).not.toContain('keyEnv');
     });
 
+    it('renders viaProxy', () => {
+      const yaml = buildAnnotatedProfileYaml({
+        ...baseProfile,
+        auth: { keyEnv: 'K', type: 'api-key', viaProxy: true },
+      });
+      expect(profileConfigSchema.parse(yamlParse(yaml)).auth).toEqual({
+        keyEnv: 'K',
+        type: 'api-key',
+        viaProxy: true,
+      });
+    });
+
     it('renders oauth without key fields', () => {
       const profile: ProfileConfigInput = {
         ...baseProfile,

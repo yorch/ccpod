@@ -1,5 +1,10 @@
 import chalk from 'chalk';
 import { AuthProxy, generateSentinelApiKey } from '../auth/proxy.ts';
+import {
+  apiKeyUpstream,
+  requireHostApiKey,
+  usesAuthProxy,
+} from '../auth/resolver.ts';
 import type { ProxyInjection } from '../container/builder.ts';
 import { dockerExec } from '../runtime/docker.ts';
 import type { ResolvedConfig } from '../types/index.ts';
@@ -31,12 +36,14 @@ async function bridgeGatewayIp(): Promise<string | undefined> {
   }
 }
 
+type ProxyOptions = ConstructorParameters<typeof AuthProxy>[0];
+
 async function startProxy(
-  sentinelKey: string,
+  options: ProxyOptions,
   hostname?: string,
 ): Promise<AuthProxy> {
   const authProxy = new AuthProxy({
-    sentinelKey,
+    ...options,
     ...(hostname ? { hostname } : {}),
   });
   try {
@@ -55,30 +62,41 @@ async function startProxy(
       hostname &&
       (error as NodeJS.ErrnoException | null)?.code === 'EADDRNOTAVAIL'
     ) {
-      return startProxy(sentinelKey);
+      return startProxy(options);
     }
     throw error;
   }
 }
 
 /**
- * Run `fn` with a local auth proxy when the profile uses `auth.type: proxy`
- * (and `needed` is true); otherwise call `fn(null)`. The proxy is always
+ * Run `fn` with a local auth proxy when the profile keeps its credential on the
+ * host (and `needed` is true); otherwise call `fn(null)`. The proxy is always
  * stopped afterwards. `fn` receives the base URL + sentinel key to pass to
  * `buildContainerSpec` so the container talks to the proxy instead of holding
- * OAuth credentials.
+ * the credential.
  */
 export async function withAuthProxy<T>(
   config: ResolvedConfig,
   needed: boolean,
   fn: (proxy: ProxyInjection | null) => Promise<T>,
 ): Promise<T> {
-  if (config.auth.type !== 'proxy' || !needed) {
+  if (!usesAuthProxy(config.auth) || !needed) {
     return fn(null);
   }
+  const apiKey = config.auth.viaProxy
+    ? requireHostApiKey(config.auth)
+    : undefined;
+  const apiUpstream = apiKey ? apiKeyUpstream(config) : undefined;
   console.log(chalk.dim('Starting auth proxy...'));
   const sentinelKey = generateSentinelApiKey();
-  const authProxy = await startProxy(sentinelKey, await bridgeGatewayIp());
+  const authProxy = await startProxy(
+    {
+      sentinelKey,
+      ...(apiKey ? { apiKey: apiKey.key } : {}),
+      ...(apiUpstream ? { apiUpstream } : {}),
+    },
+    await bridgeGatewayIp(),
+  );
   try {
     console.log(chalk.dim(`  Auth proxy listening on ${authProxy.address}`));
     // host.docker.internal (not the proxy's bind address) so the container
@@ -90,5 +108,12 @@ export async function withAuthProxy<T>(
     });
   } finally {
     await authProxy.stop();
+    if (apiKey && authProxy.keyRefused) {
+      console.error(
+        chalk.yellow(
+          `${apiUpstream ? new URL(apiUpstream).host : 'Anthropic'} refused the API key from ${apiKey.source} (HTTP 401). Check that it is complete and not revoked.`,
+        ),
+      );
+    }
   }
 }

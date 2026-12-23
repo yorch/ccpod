@@ -116,7 +116,7 @@ export async function runContainer(
     if (spec.proxyAuth) {
       throw new Error(
         `This session is already running (${spec.name}) with a per-run auth proxy that cannot be shared. ` +
-          "Start another one next to it with 'ccpod run --session <name>', or stop it with 'ccpod down' (auth.type: proxy sessions cannot be reattached).",
+          "Start another one next to it with 'ccpod run --session <name>', or stop it with 'ccpod down' (sessions with auth.type: proxy or auth.viaProxy cannot be reattached).",
       );
     }
     console.log(`Reattaching to running container: ${spec.name}`);

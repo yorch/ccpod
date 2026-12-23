@@ -36,7 +36,7 @@ Ctrl-C reaches Claude as SIGINT, and ccpod exits with 130. If Claude has not end
 
 ### Reattaching
 
-Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first, or start another session next to it with `--session`. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
+Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` or `auth.viaProxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first, or start another session next to it with `--session`. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
 
 ### Parallel sessions
 

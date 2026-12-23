@@ -1,12 +1,16 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { readHostOAuthCredentials } from '../../auth/keychain.ts';
 import {
+  apiKeyUpstream,
+  assertSettingsKeepProxy,
   dropOutrankingAuthEnv,
   resolveAuth,
   resolveEnvForwarding,
+  secretFilePath,
   warnOutrankingSettings,
+  withholdApiKey,
 } from '../../auth/resolver.ts';
 import { planClaudeMd } from '../../config/claude-md.ts';
 import {
@@ -16,7 +20,10 @@ import {
 } from '../../config/loader.ts';
 import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
-import { readProjectFileIfExists } from '../../config/project-files.ts';
+import {
+  isInsideDir,
+  readProjectFileIfExists,
+} from '../../config/project-files.ts';
 import { describeShared, withSharedConfig } from '../../config/shared.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
 import { OFFICIAL_IMAGE } from '../../constants.ts';
@@ -34,6 +41,7 @@ import {
   ensureImage,
   ensureLocalImage,
   supportsPrivateCredentials,
+  supportsProxySave,
   warnOutdatedImage,
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
@@ -41,6 +49,7 @@ import { extractHttpMcpPorts, parseMcpJson } from '../../mcp/parser.ts';
 import { claimPluginsNotice } from '../../plugins/profile-volumes.ts';
 import { syncGitConfig } from '../../profile/git-sync.ts';
 import {
+  getCcpodHome,
   getCredentialsDir,
   getProfileDir,
   profileExists,
@@ -165,19 +174,33 @@ export async function setupContainer(
   }
 
   const env = {
-    ...dropOutrankingAuthEnv(
+    ...withholdApiKey(
       profile.auth,
-      resolveEnvForwarding(
-        profile.env,
-        profile.isolation ? [] : (projectConfig?.env ?? []),
-        args.envArgs ?? [],
-        profile.allowProjectEnvForward,
+      dropOutrankingAuthEnv(
+        profile.auth,
+        resolveEnvForwarding(
+          profile.env,
+          profile.isolation ? [] : (projectConfig?.env ?? []),
+          args.envArgs ?? [],
+          profile.allowProjectEnvForward,
+        ),
       ),
     ),
     ...authEnv,
   };
+  if (profile.auth.viaProxy) {
+    // Used later by withAuthProxy. Report a mistake before starting anything.
+    apiKeyUpstream({ env, services: partial.services });
+  }
 
   const configSourceDir = getConfigSourceDir(profile, profileDir);
+  if (profile.auth.viaProxy && profile.auth.keyFile) {
+    assertNotMounted(profile.auth.keyFile, [
+      cwd,
+      configSourceDir,
+      join(getCcpodHome(), 'state'),
+    ]);
+  }
   if (!existsSync(configSourceDir)) {
     console.warn(
       `Warning: profile config directory ${configSourceDir} does not exist; running without the profile's CLAUDE.md, settings.json and skills.`,
@@ -211,6 +234,7 @@ export async function setupContainer(
     ),
   );
   warnOutrankingSettings(profile.auth, mergedSettings);
+  assertSettingsKeepProxy(profile.auth, mergedSettings);
   const mergedConfigDir = writeMergedConfig(
     configSourceDir,
     claudeMd.userLevel,
@@ -224,8 +248,10 @@ export async function setupContainer(
     await ensureHostnameFilterSupport(image);
   }
   // Proxy mode mounts no logins.
-  const privateCredentials =
-    profile.auth.type !== 'proxy' && (await supportsPrivateCredentials(image));
+  const privateCredentials = profile.auth.viaProxy
+    ? await supportsProxySave(image)
+    : profile.auth.type !== 'proxy' &&
+      (await supportsPrivateCredentials(image));
   // One warning about the same image is enough.
   if (image === OFFICIAL_IMAGE && profile.auth.type === 'proxy') {
     await warnOutdatedImage(image);
@@ -294,7 +320,11 @@ async function assertHeadlessAuth(
   profileName: string,
   authEnv: Record<string, string>,
 ): Promise<void> {
-  if (auth.type === 'api-key' && Object.keys(authEnv).length === 0) {
+  if (
+    auth.type === 'api-key' &&
+    !auth.viaProxy && // resolveAuth has checked it
+    Object.keys(authEnv).length === 0
+  ) {
     throw new Error(
       `Headless mode requires auth. Set ${auth.keyEnv ?? 'ANTHROPIC_API_KEY'} or configure keyFile.`,
     );
@@ -336,6 +366,23 @@ export async function resolveImage(
   const tag = computeLocalImageTag(profileName, dockerfileAbs, contextDir);
   await ensureLocalImage(tag, dockerfileAbs, contextDir, rebuild);
   return tag;
+}
+
+// These directories are visible in the container, whatever the proxy does.
+function assertNotMounted(keyFile: string, dirs: string[]): void {
+  const path = secretFilePath(keyFile);
+  if (!existsSync(path)) {
+    return;
+  }
+  const dir = dirs.find(
+    (dir) =>
+      existsSync(dir) && isInsideDir(realpathSync(dir), realpathSync(path)),
+  );
+  if (dir) {
+    throw new Error(
+      `auth.keyFile ${keyFile} is inside ${dir}, which the container can read, so auth.viaProxy could not hide it. Move it to ~/.ccpod/credentials/<profile>/.`,
+    );
+  }
 }
 
 function readIfExists(path: string): string | null {

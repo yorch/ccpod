@@ -84,6 +84,12 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
         `  keyEnv: ${yamlQuote(profile.auth?.keyEnv ?? 'ANTHROPIC_API_KEY')}`,
       );
     }
+    if (profile.auth.viaProxy) {
+      s.push(
+        '  # The key stays on the host; a local proxy adds it to requests.',
+      );
+      s.push('  viaProxy: true');
+    }
   }
   if (profile.auth?.type === 'oauth-token') {
     if (profile.auth.tokenFile) {

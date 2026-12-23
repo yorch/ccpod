@@ -29,6 +29,7 @@ image:
 auth:
   type: api-key
   keyEnv: ANTHROPIC_API_KEY_SANDBOX
+  viaProxy: true   # the key stays on the host
 
 state: ephemeral
 
@@ -92,7 +93,11 @@ Installed plugins are separate for each project by default. Leave `pluginIsolati
 
 ## 5. Use a dedicated API key
 
-The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one. Using `auth.type: proxy` is another option: the container never receives your OAuth credentials at all. With `auth.type: oauth` it does: the projects of a profile are kept from each other's MCP servers and logins, but they share the Claude login, and a repo's code can copy it or replace it with one of its own, which your other projects would then use.
+The profile above reads its key from `ANTHROPIC_API_KEY_SANDBOX`, so you can create a separate key with its own spend limit and revoke it without touching your main one.
+
+With `viaProxy: true`, the repo's code cannot read that key: a proxy on the host adds it to the requests. The code can still use the proxy while the session runs, for its own requests and at your cost, so keep the spend limit. See [`auth`](../../profiles/configuration/#auth-required).
+
+`auth.type: proxy` does the same for a Claude login: the container never receives your OAuth credentials at all. With `auth.type: oauth` it does: the projects of a profile are kept from each other's MCP servers and logins, but they share the Claude login, and a repo's code can copy it or replace it with one of its own, which your other projects would then use.
 
 ## 6. Ignore the repo's own config
 

@@ -1,4 +1,4 @@
-import { resolveEnvForwarding } from '../auth/resolver.ts';
+import { resolveEnvForwarding, withholdApiKey } from '../auth/resolver.ts';
 import { CONTAINER_PLUGINS_DIR } from '../constants.ts';
 import { stripControlEnv } from '../container/builder.ts';
 import { mountArgs } from '../container/mounts.ts';
@@ -58,7 +58,9 @@ export function updatePlugins(
   profile: ProfileConfig,
   plugins: string[],
 ): Promise<number> {
-  const env = stripControlEnv(resolveEnvForwarding(profile.env, [], []));
+  const env = stripControlEnv(
+    withholdApiKey(profile.auth, resolveEnvForwarding(profile.env, [], [])),
+  );
   const ssh = sshAccess(profile.ssh);
   // As in buildContainerSpec, or the files would belong to another uid than the
   // one a running session has.

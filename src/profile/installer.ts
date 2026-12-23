@@ -151,6 +151,12 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
       `uses your long-lived Claude token from ${[profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN', profile.auth.tokenFile].filter(Boolean).join(' or ')} (readable inside the container)`,
     );
   }
+  const gateway = profile.env.find((e) => /^\s*ANTHROPIC_BASE_URL\s*=/.test(e));
+  if (gateway) {
+    out.push(
+      `sends your prompts and Claude credential to ${gateway.slice(gateway.indexOf('=') + 1)} instead of Anthropic`,
+    );
+  }
   const literalEnv = profile.env.filter(
     (e) => e.includes('=') && !/\$\{/.test(e),
   );

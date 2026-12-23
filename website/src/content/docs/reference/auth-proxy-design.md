@@ -129,6 +129,26 @@ The following was verified by hand against `api.anthropic.com` during developmen
 3. Billing goes against the **subscription**, not API pay-as-you-go (test 5).
 4. The sentinel `ANTHROPIC_API_KEY` must pass claude's **local format check** (v2.1.76+). A format-valid sentinel like `sk-ant-api03-ccpod-proxy-<random>` works. Claude exits with "Not logged in" without making any HTTP request if the format check fails.
 
+## API keys (`auth.viaProxy`)
+
+An `auth.type: api-key` profile with `viaProxy: true` uses the same proxy for another purpose: there is no rotation to coordinate, only a key to keep out of the container. The container side is identical (sentinel key, `ANTHROPIC_BASE_URL`, one allowed port). On the host side, only the credential differs:
+
+| | `type: proxy` | `type: api-key`, `viaProxy: true` |
+|---|---|---|
+| Injected header | `Authorization: Bearer` | `x-api-key` |
+| Renewal | Refresh before expiry and on 401 | None |
+| 401 from upstream | Refresh, retry once | Passed on, with `x-should-retry: false` |
+| Upstream | `api.anthropic.com` | The same, or the profile's `ANTHROPIC_BASE_URL` |
+| Saved between sessions | Nothing but `state` | The same as without the proxy, except logins and keys |
+
+- **401.** The body is Anthropic's own, so Claude shows "Invalid API key". Without the extra header, Claude retried the refused key for more than a minute. After the session ccpod names the source of the key.
+- **Headers.** All others that Claude sends pass unchanged, `anthropic-beta` included. The proxy adds none.
+- **Gateways.** The path of `ANTHROPIC_BASE_URL` is kept as a prefix that `..` cannot leave. `TRACE` is refused, because a server answers it with the request headers. A gateway with an endpoint that repeats request headers would still reveal the key.
+- **Saved files.** `CCPOD_PROXY_SAVE=1` makes the entrypoint restore and save the session files without the Claude login, `primaryApiKey` and `customApiKeyResponses`. The last one holds the final 20 characters of approved keys, and would otherwise be overwritten with each run's sentinel key. The image label `ccpod.credentials` contains `proxy-save` if the entrypoint can do this; otherwise ccpod mounts no credentials directory.
+- **Key file.** It is usually in the credentials directory, so `/dev/null` is mounted over it. ccpod refuses a `keyFile` in the project, the profile's config directory or the state directory, which the container can read.
+
+The proxy authorizes requests, it does not inspect them. Code in the container can use every endpoint that the key may use while the session runs, and what it starts there, such as a message batch, can continue afterwards.
+
 ## Token lifetimes
 
 | Token | Lifetime |

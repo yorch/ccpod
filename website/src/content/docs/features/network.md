@@ -18,7 +18,7 @@ With the choice "Filtered", the new profile gets `policy: restricted`, `filter: 
 | Go modules | `proxy.golang.org`, `sum.golang.org` |
 | GitHub: clones, API, downloads, LFS downloads | `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-cloud.githubusercontent.com` |
 | GitLab | `gitlab.com` |
-| Claude's check before a WebFetch (only with `auth.type: proxy`; other types always have it) | `api.anthropic.com` |
+| Claude's check before a WebFetch (only with `auth.type: proxy`; other types always have it, except with `auth.viaProxy`) | `api.anthropic.com` |
 
 Everything else is blocked. You will notice that with:
 
@@ -65,7 +65,7 @@ The hosts Claude Code itself needs are always allowed, so do not list them:
 | `api-key` | `api.anthropic.com`, `platform.claude.com` (Claude Code checks at its first start that it can reach both) |
 | `oauth` | `api.anthropic.com`, `claude.ai`, `platform.claude.com` |
 | `oauth-token` | `api.anthropic.com`; the token is never refreshed |
-| `proxy` | only the auth proxy's port on the host. Add `api.anthropic.com` if you want WebFetch: Claude Code asks it whether a site is safe |
+| `proxy`, or `api-key` with `viaProxy` | only the auth proxy's port on the host. Add `api.anthropic.com` if you want WebFetch: Claude Code asks it whether a site is safe |
 
 [Sidecars](../sidecars/) declared in the profile are allowed as well.
 
@@ -95,7 +95,7 @@ network:
     - git.example.com:8443     # another port; without one, 443 and 80 are allowed
 ```
 
-The entrypoint then starts a small proxy inside the container, as a user of its own. Only that user gets DNS and outbound connections. Claude and everything it starts can reach the proxy, `localhost`, allowed sidecars and, with `auth.type: proxy`, the auth proxy on the host. The proxy:
+The entrypoint then starts a small proxy inside the container, as a user of its own. Only that user gets DNS and outbound connections. Claude and everything it starts can reach the proxy, `localhost`, allowed sidecars and, with `auth.type: proxy` or `auth.viaProxy`, the auth proxy on the host. The proxy:
 
 - connects only to host names on the list, and to IP addresses or CIDR ranges on the list
 - checks that the TLS server name matches the host that was asked for, and refuses an encrypted ClientHello (ECH)

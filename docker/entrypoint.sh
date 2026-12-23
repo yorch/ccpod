@@ -75,7 +75,9 @@ fi
 #   .credentials.json — OAuth access/refresh tokens (lives inside CLAUDE_CONFIG_DIR)
 #   .claude.json      — account state, migration flags (fixed at $HOME, not in CLAUDE_CONFIG_DIR)
 # Proxy mode (CCPOD_PROXY_AUTH=1) skips this — the container uses a sentinel
-# API key + ANTHROPIC_BASE_URL, no credential file is needed.
+# API key + ANTHROPIC_BASE_URL, no credential file is needed. With
+# CCPOD_PROXY_SAVE=1 as well (auth.viaProxy), all but the saved Claude login and
+# API key is restored and saved.
 #
 # All projects of a profile use one directory, but only the login and a few
 # preferences (`shared` below) are common to them. Anything else a session
@@ -103,6 +105,8 @@ JQ_LIB='
   def obj: if type == "object" then . else {} end;
   def only_shared: with_entries(select(.key as $k | shared | index($k)));
   def without_shared: with_entries(select(.key as $k | shared | index($k) | not));
+  # The end of an approved key is part of it.
+  def without_key: del(.primaryApiKey, .customApiKeyResponses);
   def own: without_shared | del(.projects, .ccpodProjects);
   # Two levels, so that one MCP server or login comes whole from one side.
   def diff($from; $to; $depth): reduce (($from + $to) | keys[]) as $k ({};
@@ -156,6 +160,11 @@ fetch_saved() {
 }
 HAVE_JQ=
 if command -v jq >/dev/null 2>&1; then HAVE_JQ=1; fi
+# The saved Claude login is not for this session, only what is next to it.
+NO_LOGIN="${CCPOD_TOKEN_AUTH:-${CCPOD_PROXY_SAVE}}"
+# Whether to restore and save anything. Without jq, no key could be left out.
+SAVES=1
+if [ -n "${CCPOD_PROXY_AUTH}" ] && [ -z "${CCPOD_PROXY_SAVE:+${HAVE_JQ}}" ]; then SAVES=; fi
 # restore_saved <file name> <where to>
 restore_saved() {
   fetch_saved "$1" || return 0
@@ -163,7 +172,8 @@ restore_saved() {
     _view=view
     # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
     # container, but not the MCP server logins next to it.
-    [ -z "${CCPOD_TOKEN_AUTH}" ] || [ "$1" != .credentials.json ] || _view='view | without_shared'
+    [ -z "${NO_LOGIN}" ] || [ "$1" != .credentials.json ] || _view='view | without_shared'
+    [ -z "${CCPOD_PROXY_SAVE}" ] || [ "$1" != .claude.json ] || _view='view | without_key'
     with_saved "$1" "$_view" -n > "${SEED_DIR}/view" || {
       echo "ccpod: warning: could not restore the saved $1" >&2
       return 0
@@ -186,13 +196,15 @@ skip_onboarding() {
     "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
     cp -f --remove-destination "${SEED_DIR}/onboarded" "${NODE_HOME}/.claude.json" || true
 }
-if [ -z "${CCPOD_PROXY_AUTH}" ]; then
+if [ -n "${SAVES}" ]; then
   restore_saved .credentials.json "${CLAUDE_DIR}/.credentials.json"
   restore_saved .claude.json "${NODE_HOME}/.claude.json"
-  [ -z "${CCPOD_TOKEN_AUTH}" ] || skip_onboarding ''
-elif [ -n "${ANTHROPIC_API_KEY}" ]; then
-  # Nothing is persisted in proxy mode, so every start would also ask whether to
-  # use the per-run sentinel key. Claude identifies an approved key by its last
+fi
+if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+  skip_onboarding ''
+elif [ -n "${CCPOD_PROXY_AUTH}" ] && [ -n "${ANTHROPIC_API_KEY}" ]; then
+  # The sentinel key is another one on every start, and each would bring the
+  # question whether to use it. Claude identifies an approved key by its last
   # 20 characters.
   skip_onboarding '+ {customApiKeyResponses: {approved: [$k], rejected: []}}' \
     "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)"
@@ -631,7 +643,8 @@ save_auth() {
             if $v == null then . else .[$k] = $v end)
         else $s end;
       def expiry: .claudeAiOauth | obj | .expiresAt | numbers // 0;
-      ($s[0]) as $s | ($b[0] | obj) as $b | view as $now | ($h[0] | obj) as $h |
+      ($s[0] | if $proxy != "" and $name == ".claude.json" then without_key else . end) as $s |
+      ($b[0] | obj) as $b | view as $now | ($h[0] | obj) as $h |
       (if $name == ".credentials.json" then
         # The parts of a login belong together. It is never replaced by one that
         # expires earlier, nor by a /login in a token session.
@@ -652,7 +665,7 @@ save_auth() {
       } end |
       if .common == $h then .common = null else . end |
       if .own == ($o[0] | obj) then .own = null else . end' \
-    -n --arg token "${CCPOD_TOKEN_AUTH}" --slurpfile s "$_src" --slurpfile b "$_seed" \
+    -n --arg token "${NO_LOGIN}" --arg proxy "${CCPOD_PROXY_SAVE}" --slurpfile s "$_src" --slurpfile b "$_seed" \
     > "${SEED_DIR}/merged" || {
       echo "ccpod: warning: could not save the changes to $1" >&2
       return 0
@@ -677,7 +690,7 @@ save_all_auth() {
     flock -w 5 9 2>/dev/null || true
     save_history
   ) 9< /ccpod/state
-  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d "${CREDENTIALS_DIR}" ] || return 0
+  [ -n "${SAVES}" ] && [ -d "${CREDENTIALS_DIR}" ] || return 0
   # Before the lock: its descriptor would be a way past PRIVATE_DIR for node.
   take_session .credentials.json "${CLAUDE_DIR}/.credentials.json"
   take_session .claude.json "${NODE_HOME}/.claude.json"

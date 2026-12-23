@@ -61,6 +61,9 @@ const STRIP_HEADERS = new Set([
 ]);
 
 interface AuthProxyOptions {
+  // Inject this API key as x-api-key instead of the host's OAuth login. It is
+  // never refreshed, so a 401 from upstream goes to the client as it is.
+  apiKey?: string;
   // Upstream API base URL and OAuth token endpoint. Default to Anthropic's;
   // overridable (http:// allowed) so tests can point at local servers.
   apiUpstream?: string;
@@ -100,7 +103,9 @@ interface TokenCache {
 }
 
 /**
- * HTTP proxy that translates API-key auth into OAuth bearer auth.
+ * HTTP proxy that translates API-key auth into OAuth bearer auth, or, with
+ * `apiKey`, replaces the sentinel key by the real one and does nothing else
+ * (steps 2, 4 and 5 below do not apply).
  *
  * Containerized claude runs in API-key mode with a sentinel key. This proxy:
  * 1. Strips the sentinel `x-api-key` header
@@ -121,6 +126,8 @@ interface TokenCache {
  * window while the proxy rereads and recovers.
  */
 export class AuthProxy {
+  /** Upstream answered Claude's last request with 401 (API key only). */
+  keyRefused = false;
   private server: Server | null = null;
   private cache: TokenCache | null = null;
   private pendingPersistence: OAuthCredentials | null = null;
@@ -143,6 +150,7 @@ export class AuthProxy {
     creds: OAuthCredentials,
     identity?: OAuthCredentialStoreIdentity,
   ) => void;
+  private readonly apiKey: string | undefined;
   private readonly apiUpstream: string;
   private readonly tokenEndpoint: string;
   private readonly lockRoot: string | undefined;
@@ -198,6 +206,7 @@ export class AuthProxy {
         writeHostOAuthCredentialEntry(credentials, identity);
       };
     }
+    this.apiKey = opts.apiKey;
     this.apiUpstream = opts.apiUpstream ?? DEFAULT_API_UPSTREAM;
     this.tokenEndpoint = opts.tokenEndpoint ?? DEFAULT_TOKEN_ENDPOINT;
     this.lockRoot = opts.lockRoot;
@@ -253,6 +262,13 @@ export class AuthProxy {
 
   private async startInner(): Promise<void> {
     this.stopped = false;
+    if (this.apiKey === undefined) {
+      await this.loadLogin();
+    }
+    await this.listen();
+  }
+
+  private async loadLogin(): Promise<void> {
     // Load initial credentials from the host store
     const creds = this.readCredentialsSafely();
     if (!creds) {
@@ -272,7 +288,9 @@ export class AuthProxy {
     }
 
     this.scheduleProactiveRefresh();
+  }
 
+  private listen(): Promise<void> {
     this.server = createServer((req, res) => {
       this.handleRequest(req, res).catch(() => {
         console.error('[ccpod-auth-proxy] unhandled proxy request error');
@@ -818,11 +836,21 @@ export class AuthProxy {
       this.sendError(res, 400, 'invalid request target');
       return;
     }
+    // It makes a server repeat the request headers, with the credential.
+    if (req.method === 'TRACE') {
+      this.sendError(res, 405, 'method not allowed');
+      return;
+    }
     let upstreamUrl: URL;
     try {
-      upstreamUrl = new URL(requestTarget, this.apiUpstream);
-      const configuredOrigin = new URL(this.apiUpstream).origin;
-      if (upstreamUrl.origin !== configuredOrigin) {
+      const base = new URL(this.apiUpstream);
+      // A gateway's URL can have a path. `..` must not lead out of it.
+      const prefix = base.pathname.replace(/\/+$/, '');
+      upstreamUrl = new URL(prefix + requestTarget, base);
+      if (
+        upstreamUrl.origin !== base.origin ||
+        !upstreamUrl.pathname.startsWith(`${prefix}/`)
+      ) {
         this.sendError(res, 400, 'invalid request target');
         return;
       }
@@ -834,17 +862,23 @@ export class AuthProxy {
     // Read the request body
     const body = await this.readBody(req);
 
-    // Get a valid access token (refresh if needed)
-    let accessToken: string;
-    try {
-      accessToken = await this.getAccessToken();
-    } catch {
-      this.sendError(res, 401, 'auth proxy: unable to obtain a valid token');
-      return;
+    let credential: Record<string, string>;
+    if (this.apiKey !== undefined) {
+      credential = { 'x-api-key': this.apiKey };
+    } else {
+      // Get a valid access token (refresh if needed)
+      try {
+        credential = {
+          authorization: `Bearer ${await this.getAccessToken()}`,
+        };
+      } catch {
+        this.sendError(res, 401, 'auth proxy: unable to obtain a valid token');
+        return;
+      }
     }
 
-    // Forward to upstream, stripping x-api-key and adding Authorization
-    const headers = this.buildUpstreamHeaders(req, accessToken);
+    // Forward to upstream, replacing the sentinel x-api-key
+    const headers = this.buildUpstreamHeaders(req, credential);
 
     await this.forwardRequest(
       upstreamUrl,
@@ -878,8 +912,13 @@ export class AuthProxy {
       let onClientClose: (() => void) | null = null;
 
       const upstreamReq = requestFor(url)(opts, (upstreamResp) => {
+        this.noteKeyStatus(url, upstreamResp.statusCode ?? 0);
         // On 401, try refreshing the token and retry once
-        if (upstreamResp.statusCode === 401 && retryCount === 0) {
+        if (
+          upstreamResp.statusCode === 401 &&
+          retryCount === 0 &&
+          this.apiKey === undefined
+        ) {
           upstreamResp.resume(); // drain
           // Keep the close listener attached through the retry window
           // so a client disconnect during refresh is caught by the next
@@ -921,7 +960,14 @@ export class AuthProxy {
         }
 
         // Stream the upstream response back to the client
-        res.writeHead(upstreamResp.statusCode ?? 502, upstreamResp.headers);
+        res.writeHead(upstreamResp.statusCode ?? 502, {
+          ...upstreamResp.headers,
+          // The same key will be refused again. Without this, Claude keeps
+          // trying for minutes before it shows the error.
+          ...(this.apiKey !== undefined && upstreamResp.statusCode === 401
+            ? { 'x-should-retry': 'false' }
+            : {}),
+        });
         upstreamResp.pipe(res);
         // Clean up the close listener only after the response body has
         // fully streamed (not when headers arrive — the client could still
@@ -973,9 +1019,16 @@ export class AuthProxy {
     });
   }
 
+  // Other endpoints may refuse a key that is fine for Claude.
+  private noteKeyStatus(url: URL, status: number): void {
+    if (this.apiKey !== undefined && url.pathname.endsWith('/v1/messages')) {
+      this.keyRefused = status === 401;
+    }
+  }
+
   private buildUpstreamHeaders(
     req: IncomingMessage,
-    accessToken: string,
+    credential: Record<string, string>,
   ): Record<string, string> {
     const headers: Record<string, string> = {};
     for (const [key, value] of Object.entries(req.headers)) {
@@ -988,11 +1041,9 @@ export class AuthProxy {
         headers[key] = value;
       }
     }
-    // Replace the sentinel API key with the real OAuth bearer token.
-    // Always use lowercase 'authorization' — Node.js lowercases outbound
-    // header keys, and the 401-retry path must match this casing.
-    headers.authorization = `Bearer ${accessToken}`;
-    return headers;
+    // Lowercase names: Node.js lowercases outbound header keys, and the
+    // 401-retry path must match this casing.
+    return { ...headers, ...credential };
   }
 
   private readBody(req: IncomingMessage): Promise<Buffer> {
