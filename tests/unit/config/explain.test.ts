@@ -18,6 +18,7 @@ const profile = {
   image: { use: 'image' },
   isolation: false,
   name: 'default',
+  network: { allow: [], filter: 'address', policy: 'full' },
   ports: { autoDetectMcp: true, list: [] },
   services: {},
 } as ProfileConfig;
@@ -56,6 +57,22 @@ describe('config explain', () => {
     const allowed = run(true, ['--settings', '{}']);
     expect(allowed.ignored).toEqual([]);
     expect(allowed.sources.claudeArgs).toBe('profile + project');
+  });
+
+  it('names project services that a restricted network keeps from starting', () => {
+    const run = (allow: string[]) =>
+      explainConfig(
+        {
+          ...profile,
+          allowProjectServices: true,
+          network: { ...profile.network, allow, policy: 'restricted' },
+        },
+        { services: { db: { image: 'postgres' } } },
+      );
+    expect(run([]).ignored.map((i) => i.path)).toEqual(['project.services.db']);
+    expect(run([]).sources.services).toBe('profile');
+    expect(run(['db']).ignored).toEqual([]);
+    expect(run(['db']).sources.services).toContain('project');
   });
 
   it('reports effective source and ignored reasons without resolving host values', () => {

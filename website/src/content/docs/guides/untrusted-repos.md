@@ -50,7 +50,7 @@ Each section below explains one of these choices.
 
 ## 2. Restrict the network
 
-With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars declared in the profile are reachable, those of a project are not. If the rules cannot be installed, the container exits instead of running open.
+With `policy: restricted`, the entrypoint installs firewall rules before Claude starts and drops all outbound traffic except loopback and the hosts in `allow`. `filter: hostname` sends HTTP and HTTPS through a proxy that checks the host name, and blocks DNS lookups and everything else. Without it, the filter works by IP address and DNS stays open. Sidecars declared in the profile are reachable, those of a project do not start unless `allow` lists them. If the rules cannot be installed, the container exits instead of running open.
 
 Start with an empty list instead of the wizard's, and add hosts as Claude needs them, for example a package registry:
 

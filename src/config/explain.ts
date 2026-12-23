@@ -74,6 +74,12 @@ export function explainConfig(
   const projectApplied = !profile.isolation && project !== null;
   const ignored: Array<{ path: string; reason: string }> = [];
   const errors: Array<{ path: string; reason: string }> = [];
+  const services = Object.keys(project?.services ?? {});
+  const unlisted = services.filter(
+    (name) =>
+      profile.network.policy === 'restricted' &&
+      !profile.network.allow.includes(name),
+  );
   if (profile.isolation && project) {
     ignored.push({
       path: '.ccpod.yml',
@@ -111,6 +117,14 @@ export function explainConfig(
         reason: 'profile allowProjectServices is false',
       });
     }
+    if (profile.allowProjectServices) {
+      for (const name of unlisted) {
+        ignored.push({
+          path: `project.services.${name}`,
+          reason: 'network is restricted and network.allow does not list it',
+        });
+      }
+    }
     for (const [index, entry] of (project.env ?? []).entries()) {
       const decision = explainProjectEnvEntry(
         entry,
@@ -133,7 +147,7 @@ export function explainConfig(
   const projectServicesApply =
     projectApplied &&
     profile.allowProjectServices &&
-    Object.keys(project?.services ?? {}).length > 0;
+    services.length > unlisted.length;
   const sources = {
     allowProject: 'profile',
     auth: 'profile',

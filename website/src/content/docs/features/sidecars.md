@@ -52,7 +52,7 @@ redis-cli -h redis
 
 ## With a restricted network
 
-Under [`network.policy: restricted`](../network/), which the setup wizard suggests for new profiles, the Claude container can reach the sidecars of the **profile**, on every port. Sidecars that a **project** declares start, but stay blocked, and ccpod prints a warning with the name to add:
+Under [`network.policy: restricted`](../network/), which the setup wizard suggests for new profiles, the Claude container can reach the sidecars of the **profile**, on every port. Sidecars that a **project** declares are not started, and ccpod prints a warning with the name to add:
 
 ```yaml
 # ~/.ccpod/profiles/<name>/profile.yml

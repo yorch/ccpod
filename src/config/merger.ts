@@ -122,34 +122,47 @@ function warnReplacedServices(
 }
 
 // A sidecar has a network of its own, without the restrictions, so a project
-// must not get access to one by declaring it. For the profile's own services
-// the profile owner has declared both.
+// must not get one by declaring it. Blocking the way to it is not enough: it
+// could connect to the Claude container, which answers. So it does not start,
+// unless the profile lists its name.
+function dropUnlistedServices(
+  network: ProfileConfig['network'],
+  projectServices: Record<string, ServiceConfig>,
+): Record<string, ServiceConfig> {
+  if (network.policy !== 'restricted') {
+    return projectServices;
+  }
+  return Object.fromEntries(
+    Object.entries(projectServices).filter(([name]) => {
+      // `pypi.org` would be on the list, but mean the internet host.
+      if (name.includes('.')) {
+        throw new Error(
+          `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
+        );
+      }
+      if (network.allow.includes(name)) {
+        return true;
+      }
+      console.warn(
+        `Warning: the profile restricts the network, so the project's service '${name}' is not started: sidecars have unrestricted network access. ` +
+          `To allow it, add '${name}' to network.allow in the profile.`,
+      );
+      return false;
+    }),
+  );
+}
+
+// For the profile's own services the profile owner has declared both.
 function withServiceAccess(
   network: ProfileConfig['network'],
   services: Record<string, ServiceConfig>,
-  projectServices: Record<string, ServiceConfig>,
 ): ProfileConfig['network'] {
-  if (network.policy !== 'restricted') {
-    return network;
-  }
-  for (const name of Object.keys(projectServices)) {
-    // `pypi.org` would be on the list, but mean the internet host.
-    if (name.includes('.')) {
-      throw new Error(
-        `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
-      );
-    }
-    if (!network.allow.includes(name)) {
-      console.warn(
-        `Warning: the profile restricts the network, so the container cannot reach the project's service '${name}'. ` +
-          `To allow it, add '${name}' to network.allow in the profile. Sidecars themselves have unrestricted network access.`,
-      );
-    }
-  }
-  const own = Object.keys(services).filter(
-    (name) => !Object.hasOwn(projectServices, name),
-  );
-  return { ...network, allow: [...new Set([...network.allow, ...own])] };
+  return network.policy === 'restricted'
+    ? {
+        ...network,
+        allow: [...new Set([...network.allow, ...Object.keys(services)])],
+      }
+    : network;
 }
 
 function portError(service: string, spec: string, detail: string): Error {
@@ -264,7 +277,7 @@ export function mergeConfigs(
       autoDetectMcp: profile.ports.autoDetectMcp,
       claudeArgs: profile.claudeArgs,
       init: profile.init,
-      network: withServiceAccess(profile.network, profile.services, {}),
+      network: withServiceAccess(profile.network, profile.services),
       ports: parsePorts(profile.ports.list ?? []),
       services: profile.services,
     };
@@ -310,6 +323,7 @@ export function mergeConfigs(
       projectServices = profile.allowProjectHostMounts
         ? (project.services ?? {})
         : sanitizeServices(project.services ?? {}, 'Project');
+      projectServices = dropUnlistedServices(profile.network, projectServices);
     }
   }
   if (strategy === 'deep') {
@@ -348,7 +362,7 @@ export function mergeConfigs(
     autoDetectMcp,
     claudeArgs,
     init,
-    network: withServiceAccess(profile.network, services, projectServices),
+    network: withServiceAccess(profile.network, services),
     ports,
     services,
   };

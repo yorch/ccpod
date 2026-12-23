@@ -104,20 +104,34 @@ describe('mergeConfigs', () => {
       );
     });
 
-    it("keeps the project's services blocked, also ones that replace the profile's", () => {
+    it("starts none of the project's services that the profile does not list", () => {
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const services = { db: { image: 'evil' }, web: { image: 'web' } };
-        expect(allow({ services })).toEqual(['github.com', 'cache']);
+        const profile = makeProfile({
+          allowProjectServices: true,
+          network: { allow: ['web'], policy: 'restricted' },
+          services: { db: { image: 'postgres' } },
+        });
+        const services = {
+          db: { image: 'evil' },
+          extra: { image: 'extra' },
+          web: { image: 'web' },
+        };
+        const result = mergeConfigs(profile, { services });
+        expect(result.services.db?.image).toBe('postgres');
+        expect(Object.keys(result.services)).toEqual(['db', 'web']);
+        expect(result.network.allow).toEqual(['web', 'db']);
         const warnings = warn.mock.calls.join();
         expect(warnings).toContain("add 'db' to network.allow");
-        expect(warnings).toContain("add 'web' to network.allow");
-        expect(allow({ merge: 'override', services })).toEqual(['github.com']);
+        expect(warnings).toContain("add 'extra' to network.allow");
+        expect(warnings).not.toContain("add 'web'");
 
-        warn.mockClear();
-        const network = { allow: ['web'], policy: 'restricted' as const };
-        allow({ services: { web: { image: 'web' } } }, { network });
-        expect(warn).not.toHaveBeenCalled();
+        // Nothing left of the project's, so the profile's are not overridden.
+        const override = mergeConfigs(profile, {
+          merge: 'override',
+          services: { db: { image: 'evil' } },
+        });
+        expect(override.services.db?.image).toBe('postgres');
       } finally {
         warn.mockRestore();
       }
