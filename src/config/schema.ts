@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { OFFICIAL_IMAGE } from '../constants.ts';
+import { DEFAULT_PIDS_LIMIT, OFFICIAL_IMAGE } from '../constants.ts';
 
 export const PROFILE_NAME_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -182,8 +182,8 @@ export const profileConfigSchema = z
       .default('per-project'),
     plugins: z.array(z.string()).default([]),
     ports: portsConfigSchema,
-    // No limit unless set. `prefault`, so that a `.default()` on a field also
-    // applies when the section is absent.
+    // `prefault`, so that the default of `pids` also applies when the section
+    // is absent.
     resources: z
       .object({
         // Docker refuses more than the host has.
@@ -193,7 +193,11 @@ export const profileConfigSchema = z
           .regex(/^(?!0+(\.0+)?[a-z])\d+(\.\d+)?[mg]b?$/i, MEMORY_SIZE_MSG)
           .optional(),
         // Counts threads: an idle session has about 20.
-        pids: z.number().int().min(64).optional(),
+        pids: z
+          .union([z.number().int().min(64), z.literal('unlimited')], {
+            error: "expected a whole number of at least 64, or 'unlimited'",
+          })
+          .default(DEFAULT_PIDS_LIMIT),
       })
       .prefault({}),
     security: z

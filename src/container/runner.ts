@@ -18,7 +18,12 @@ import {
 } from '../runtime/docker-errors.ts';
 import { withProcessLock } from '../util/process-lock.ts';
 import { type ContainerSpec, LABEL_PROJECT, LABEL_SPEC } from './builder.ts';
-import { explainLimitedExit, limitArgs, limitsHint } from './limits.ts';
+import {
+  chosenLimits,
+  explainLimitedExit,
+  limitArgs,
+  limitsHint,
+} from './limits.ts';
 import { isActiveState, listCcpodContainers } from './list.ts';
 import { mountArgs } from './mounts.ts';
 import { privilegeArgs } from './privileges.ts';
@@ -370,7 +375,7 @@ async function runOwnedContainer(
     );
   }
   // Such as "Your kernel does not support memory limit capabilities".
-  if (created.stderr && limitArgs(spec.resources).length > 0) {
+  if (created.stderr && chosenLimits(spec.resources).length > 0) {
     console.error(created.stderr);
   }
   const containerId = created.stdout.trim();

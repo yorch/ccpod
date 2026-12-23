@@ -95,7 +95,7 @@ export interface ProfileConfig {
     allow: string[];
   };
   ports: PortsConfig;
-  resources: { cpus?: number; memory?: string; pids?: number };
+  resources: { cpus?: number; memory?: string; pids: number | 'unlimited' };
   security: { privileges: 'docker' | 'minimal' };
   services: Record<string, ServiceConfig>;
   env: string[];

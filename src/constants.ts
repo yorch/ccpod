@@ -24,3 +24,6 @@ export const PLUGINS_VOLUME_PREFIX = 'ccpod-plugins-';
 // Temp directory for docker --cidfile, created in container/runner.ts and
 // swept in runtime/env-file.ts.
 export const OWNED_CID_DIR_PREFIX = 'ccpod-owned-cid-';
+
+// About 20 times what a test runner with 16 workers uses.
+export const DEFAULT_PIDS_LIMIT = 4096;

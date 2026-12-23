@@ -1,3 +1,4 @@
+import { DEFAULT_PIDS_LIMIT } from '../constants.ts';
 import type { ProfileConfig } from '../types/index.ts';
 
 export type Limits = Partial<ProfileConfig['resources']>;
@@ -7,15 +8,27 @@ export function limitArgs(limits: Limits = {}): string[] {
   return [
     ...(memory === undefined ? [] : ['--memory', memory]),
     ...(cpus === undefined ? [] : ['--cpus', String(cpus)]),
-    ...(pids === undefined ? [] : ['--pids-limit', String(pids)]),
+    ...(pids === undefined || pids === 'unlimited'
+      ? []
+      : ['--pids-limit', String(pids)]),
   ];
+}
+
+/** The limits that the profile chose. The default is not worth a message. */
+export function chosenLimits(limits: Limits = {}): [string, unknown][] {
+  return Object.entries(limits).filter(
+    ([key, value]) =>
+      value !== undefined &&
+      !(
+        key === 'pids' &&
+        (value === DEFAULT_PIDS_LIMIT || value === 'unlimited')
+      ),
+  );
 }
 
 /** What to add when Docker would not create or start the container, or ''. */
 export function limitsHint(limits: Limits = {}): string {
-  const set = Object.entries(limits)
-    .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `${key}: ${value}`);
+  const set = chosenLimits(limits).map(([key, value]) => `${key}: ${value}`);
   return set.length === 0
     ? ''
     : `The profile limits the container (resources: ${set.join(', ')}). If that is what the message above is about, this Docker host cannot apply it: lower or remove it in the profile's profile.yml.`;

@@ -22,7 +22,7 @@ describe('profileConfigSchema', () => {
     expect(result.stateIsolation).toBe('per-profile');
     expect(result.pluginIsolation).toBe('per-project');
     expect(result.security).toEqual({ privileges: 'minimal' });
-    expect(result.resources).toEqual({});
+    expect(result.resources).toEqual({ pids: 4096 });
     expect(result.ssh.agentForward).toBe(true);
     expect(result.network.policy).toBe('full');
     expect(result.network.filter).toBe('address');
@@ -97,7 +97,13 @@ describe('resources', () => {
     for (const memory of ['512m', '4g', '4GB', '1.5g', '0.5g']) {
       expect(parse({ memory }).success).toBe(true);
     }
-    expect(parse({ cpus: 0.5, pids: 4096 }).success).toBe(true);
+    expect(parse({ cpus: 0.5, pids: 500 }).success).toBe(true);
+  });
+
+  it('limits only processes by default, and lets a profile turn that off', () => {
+    expect(parse(undefined).data?.resources).toEqual({ pids: 4096 });
+    expect(parse({ cpus: 1 }).data?.resources).toEqual({ cpus: 1, pids: 4096 });
+    expect(parse({ pids: 'unlimited' }).data?.resources.pids).toBe('unlimited');
   });
 
   it('rejects values that Docker reads as something else or as unlimited', () => {

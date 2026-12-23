@@ -55,10 +55,10 @@ ports:
 security:
   privileges: minimal           # "minimal" (default) | "docker" (needed for sudo)
 
-# resources:                    # no limits unless set
+# resources:                    # memory and cpus: no limit unless set
 #   memory: 8g
 #   cpus: 4
-#   pids: 4096
+#   pids: 4096                  # the default
 
 plugins:
   - mcp-server-brave-search     # delta-installed on first run
@@ -243,15 +243,15 @@ The setting applies to the containers of `ccpod run`, `shell`, `exec` and `plugi
 
 ### `resources`
 
-Limits for the container that Claude runs in. Without them it can use all of the machine, or of the Docker VM on macOS. Sidecars are not limited.
+Limits for the container that Claude runs in. Without `memory` and `cpus` it can use all of the machine, or of the Docker VM on macOS. Sidecars are not limited.
 
 | Field | Notes |
 |---|---|
 | `memory` | A size with a unit: `512m`, `8g`. When it is used up, the kernel kills a process in the container, often Claude itself; ccpod then names this setting. With swap on the host, the container may use as much again in swap. |
 | `cpus` | CPU time in CPUs, for example `1.5`. Docker refuses more than the machine has, so a profile used on several machines needs the smallest. |
-| `pids` | Most processes and threads at once, at least 64. It stops fork bombs. An idle session has about 20, a Node.js test runner about 12 per worker; `4096` leaves room for large parallel builds. |
+| `pids` | Most processes and threads at once: a number of at least 64, or `unlimited`. Default `4096`. It stops fork bombs. An idle session has about 20, a Node.js test runner about 12 per worker, so the default leaves room for large parallel builds. With `unlimited`, ccpod sets no limit; Podman then applies its own of 2048. |
 
-ccpod passes them to Docker as `--memory`, `--cpus` and `--pids-limit`. Rootless Docker and Podman need cgroup v2 with these controllers delegated to your user; without that they refuse the container or ignore the limit. To see what applies: `ccpod exec -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max`.
+ccpod passes them to Docker as `--memory`, `--cpus` and `--pids-limit`. Rootless Docker and Podman need cgroup v2 with these controllers delegated to your user; without that they refuse the container or ignore the limit. If yours refuses the default of `pids`, set `pids: unlimited`. To see what applies: `ccpod exec -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max`.
 
 A project's `.ccpod.yml` cannot set them. A changed limit applies to new containers: when you reattach to a running session, ccpod warns that its options differ.
 

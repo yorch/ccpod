@@ -1305,7 +1305,9 @@ describe('security options', () => {
       makeSpec({ resources: { cpus: 1.5, memory: '4g', pids: 500 } }),
     );
     expect(all.join(' ')).toContain('--memory 4g --cpus 1.5 --pids-limit 500');
-    const none = (await runArgs(makeSpec({ resources: {} }))).join(' ');
+    const none = (
+      await runArgs(makeSpec({ resources: { pids: 'unlimited' } }))
+    ).join(' ');
     expect(none).not.toMatch(/--memory|--cpus|--pids-limit/);
   });
 });
@@ -1329,7 +1331,10 @@ describe('a container that its limits stop', () => {
 
   it('points at the profile when docker run fails', async () => {
     expect(await messages(125)).toContain('resources: cpus: 64, memory: 4g');
-    expect(await messages(125, {} as typeof resources)).toBe('');
+    // The default says nothing about why Docker refused.
+    for (const pids of [undefined, 4096, 'unlimited']) {
+      expect(await messages(125, { pids } as never)).toBe('');
+    }
     expect(await messages(1)).toBe('');
   });
 

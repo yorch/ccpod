@@ -244,7 +244,10 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   s.push('');
 
   s.push(
-    '# Limits for the container. No limit when absent. pids counts processes and threads.',
+    '# Limits for the container. pids counts processes and threads; it is 4096 unless you',
+  );
+  s.push(
+    '# set another number or unlimited. The others have no limit unless set.',
   );
   s.push('# resources:');
   s.push('#   memory: 8g');
