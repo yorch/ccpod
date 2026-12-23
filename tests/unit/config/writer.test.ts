@@ -309,9 +309,11 @@ describe('writeMergedConfig', () => {
     writeFileSync(join(profileDir, '.credentials.json'), '{"a":1}');
     writeFileSync(join(profileDir, 'keep.txt'), 'x');
     writeFileSync(join(profileDir, '.claude.json'), '{"b":1}');
+    writeFileSync(join(profileDir, '.config.json'), '{"b":1}');
     const dir = run(profileDir, 'c', {});
     expect(existsSync(join(dir, '.credentials.json'))).toBe(false);
     expect(existsSync(join(dir, '.claude.json'))).toBe(false);
+    expect(existsSync(join(dir, '.config.json'))).toBe(false);
     expect(existsSync(join(dir, 'keep.txt'))).toBe(true);
   });
 });
