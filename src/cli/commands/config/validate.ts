@@ -10,6 +10,11 @@ import {
 import { mergeConfigs } from '../../../config/merger.ts';
 import { parseProfileFile, parseProjectFile } from '../../../config/parse.ts';
 import { PROFILE_NAME_REGEX } from '../../../config/schema.ts';
+import {
+  applySharedConfig,
+  describeShared,
+  sharedWarnings,
+} from '../../../config/shared.ts';
 import { validateServiceDependencies } from '../../../container/sidecars.ts';
 import { getProfileDir } from '../../../profile/manager.ts';
 import type { ProfileConfig, ProjectConfig } from '../../../types/index.ts';
@@ -117,6 +122,30 @@ export default defineCommand({
           `  git repo    — ${profileConfig.config.repo} (not fetched; run 'ccpod profile update ${profileName}' to sync)`,
         ),
       );
+    }
+
+    if (profileConfig) {
+      try {
+        const { profile, shared } = applySharedConfig(
+          profileConfig,
+          profileDir,
+        );
+        profileConfig = profile;
+        if (shared) {
+          const ok = shared.unknownKeys.length === 0;
+          report(
+            `shared config (${shared.path})`,
+            ok,
+            [`adds ${describeShared(shared)}`, ...sharedWarnings(shared)].join(
+              '\n       ',
+            ),
+          );
+          allOk &&= ok;
+        }
+      } catch (error) {
+        report('shared config', false, errorMessage(error));
+        allOk = false;
+      }
     }
 
     // Schema checks alone miss errors that only surface when profile and project

@@ -271,7 +271,7 @@ config:
   ref: main
 ```
 
-Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). The plugin list, image and other `profile.yml` settings are not in that repo; share them with `ccpod profile export` and `ccpod profile install`.
+Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). Plugins, sidecars, `init` commands, a few `claude` flags and the permissions preset can come from the repo too, in a [`ccpod-shared.yml`](https://ccpod.brnby.com/profiles/team/#share-plugins-sidecars-and-commands). The image, network and other `profile.yml` settings stay on each machine; share them with `ccpod profile export` and `ccpod profile install`.
 
 ---
 

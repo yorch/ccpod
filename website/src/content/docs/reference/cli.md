@@ -98,7 +98,7 @@ Everything after `--` is the command; anything before `--` that is not a flag (f
 
 ## `ccpod doctor`
 
-Passively checks local runtime configuration, project/profile config validity, credential-source presence (not credential contents), image configuration, and profile sync freshness. Checks name the paths and runtime locations they inspected (profile directory, project config path, daemon socket/host); nothing secret is read. It does not contact Docker unless you pass `--probe`; that read-only daemon probe has a 5-second timeout and reports the first line of any daemon error. `--json` prints the check summary, and the command exits non-zero if any check fails.
+Passively checks local runtime configuration, project/profile config validity, credential-source presence (not credential contents), image configuration, what a `ccpod-shared.yml` adds, and profile sync freshness. Checks name the paths and runtime locations they inspected (profile directory, project config path, daemon socket/host); nothing secret is read. It does not contact Docker unless you pass `--probe`; that read-only daemon probe has a 5-second timeout and reports the first line of any daemon error. `--json` prints the check summary, and the command exits non-zero if any check fails.
 
 ```sh
 ccpod doctor
@@ -305,11 +305,11 @@ ccpod config set <key> <value>                  # set a global config value
 
 ### `ccpod config show`
 
-Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. Env values are redacted and host env values are never resolved.
+Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. What a team's [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands) adds is part of the result, as of the last sync; `--explain` lists it, and what was ignored. Env values are redacted and host env values are never resolved.
 
 ### `ccpod config validate`
 
-Validates the profile and project schemas, then runs the same merge `ccpod run` performs, so errors that only appear after merging (bad port mappings, unknown `dependsOn`) are reported here and the command exits non-zero. An empty `.ccpod.yml` is accepted.
+Validates the profile and project schemas and the profile's `ccpod-shared.yml` (as last synced), then runs the same merge `ccpod run` performs, so errors that only appear after merging (bad port mappings, unknown `dependsOn`) are reported here and the command exits non-zero. An empty `.ccpod.yml` is accepted.
 
 ### `ccpod config get/set`
 

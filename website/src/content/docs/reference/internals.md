@@ -61,6 +61,8 @@ export interface ProfileConfig {
     repo?: string;
     sync?: SyncStrategy;
     ref?: string;
+    shared: boolean;            // read ccpod-shared.yml
+    allowSharedSetup: boolean;
   };
   image: {
     use: string;
@@ -231,6 +233,21 @@ write_merged_config(result) → ${TMPDIR}/ccpod-u<uid>/ccpod-<sha256(content)>/
 
 `syncGitConfig` verifies every existing cached config directory before reuse, even when the sync policy is `daily` or `pin`: the path cannot be a symlink, must resolve to the Git worktree root, must have the configured `origin` (a trailing `/` and scheme/host casing are treated as spelling; a `.git` suffix, scp-style, and `ssh://` forms are not, since they can name different repositories), and must have no tracked modifications. Untracked files are ignored when reusing a checkout, but a reset is refused when an untracked file, directory, or ignored path would collide with the incoming revision. It verifies again after fetch and immediately before `reset --hard FETCH_HEAD`. Unsafe checkouts fail closed without reset or use. A failed remote fetch may use the previously verified clean checkout; partial initial clones are made in a temporary directory and renamed into place.
 
+### Shared profile fields (`ccpod-shared.yml`)
+
+`src/config/shared.ts:applySharedConfig` reads the file from the root of the config source (through `readProjectFileIfExists`, so a symlink cannot leave it) and returns the profile with the shared fields added, plus a report of what was added and ignored. `run`, `shell` and `exec` call it right after `syncGitConfig` and before `mergeConfigs`; `config show`, `config validate`, `doctor` and `profile update` use the same function on what was last synced. Everything after it, `isolation` and the project merge included, treats the shared fields as the profile's own. Other commands use only fields that cannot be shared, or Docker labels, and read `profile.yml` alone.
+
+Who can push to the repo is trusted to run code in the container (hooks in `settings.json` do) but not with the host, host variables or the network policy:
+
+- Only `plugins`, `services`, `init`, `claudeArgs` and `permissions` exist in the schema. It is an allow-list: a new profile field is not shared until someone adds it.
+- `services` go through the sanitizer for project services, without an opt-out. Named volumes get the prefix `ccpod-shared-<profile>.`, because a plain name could be the data of any other container on the machine; `ccpod prune` does not remove them. A service in `profile.yml` replaces a shared one of that name as a whole.
+- Under `network.policy: restricted`, a shared service is dropped unless `network.allow` lists it. Blocking the way to it, as for project services, is not enough: the firewall answers inbound connections, so an unfiltered sidecar could connect to a hook in the Claude container and carry data out.
+- Under the same policy, `init` and `plugins` need `config.allowSharedSetup`. Both run before the filter. A plugin install is no safer than a command: `claude plugin install` applies the `env` of the synced `settings.json`, and `GIT_SSH_COMMAND` runs when it clones.
+- `claudeArgs` pass the allow-list for projects. `settings.json` can do most of what the other flags do, but not all: `--setting-sources` would undo `isolation`.
+- `permissions: permissive` is accepted, because `settings.json` can set `defaultMode: bypassPermissions` itself.
+
+The file is not copied into the container.
+
 ### Env forwarding (`resolveEnvForwarding`)
 
 `src/auth/resolver.ts:resolveEnvForwarding` collapses `profile.env`, `projectConfig.env`, and CLI `--env` overrides into a single `Record<string, string>`. The runtime transports that map through a private temporary env-file and removes it after the Docker command exits; values carrying line breaks use a bare `-e KEY` with the value in the Docker client's own environment instead, because the env-file format is line-based. Each entry has one of three forms:
@@ -342,7 +359,7 @@ ccpod run [-- claude-args]
 │     if profile missing → trigger ccpod init, exit
 │
 ├─ 3. Load + merge config
-│     load profile → sync config source if needed
+│     load profile → sync config source if needed → add ccpod-shared.yml
 │     load .ccpod.yml (optional) → merge layers
 │     apply --no-state (forces state: ephemeral for this run)
 │     → ResolvedConfig

@@ -129,5 +129,6 @@ The network policy, filter and allow-list are owned by the profile. If a project
 - With the default filter, resolution is done **once at container start**. IPs resolved at startup remain allowed even if DNS changes; new IPs for the same hostname are blocked until container restart.
 - Unless you set `filter: hostname`, the filter works on IP addresses, not names. Allowing a host behind a CDN also allows other sites on the same addresses. DNS queries to the container's resolver are allowed, so data can still leak through DNS lookups.
 - Loopback (`lo`) is always allowed, so MCP servers running inside the container remain reachable.
+- Sidecars from a team's [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands) start only if `allow` lists their names.
 - Sidecars declared in the profile are allowed automatically; their names are resolved once at startup. Sidecars that a project declares are blocked, with a warning, until you add their service names to `allow` in the profile: a sidecar has unrestricted network access, so a repo could use one to get around the filter. That includes a project service that replaces one of the profile.
 - Restricted mode is a defense-in-depth tool, not a sandbox. Combine with ephemeral state and no SSH agent forwarding for sensitive work.

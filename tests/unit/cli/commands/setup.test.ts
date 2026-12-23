@@ -75,8 +75,9 @@ mock.module('../../../../src/container/sidecars.ts', () => ({
 }));
 
 // Mock git sync
+const syncGitConfigMock = mock(async (_profileDir: string) => {});
 mock.module('../../../../src/profile/git-sync.ts', () => ({
-  syncGitConfig: mock(async () => {}),
+  syncGitConfig: syncGitConfigMock,
 }));
 
 const { computeProjectHash } = await import(
@@ -338,6 +339,31 @@ describe('setupContainer and the project', () => {
     );
     return project;
   }
+
+  it('applies the shared file as it is after the sync', async () => {
+    const project = writeFiles({
+      config: { repo: 'https://example.com/c.git', source: 'git' },
+      plugins: ['mine'],
+    });
+    syncGitConfigMock.mockImplementationOnce(async (profileDir) => {
+      writeFileSync(
+        join(profileDir, 'config', 'ccpod-shared.yml'),
+        'plugins: [team]\ninit: [echo team]\nservices: { db: { image: x } }\n',
+      );
+    });
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { config } = await setupContainer({ profile: 'p' }, project);
+      expect(config.plugins).toEqual(['team', 'mine']);
+      expect(config.init).toEqual(['echo team']);
+      expect(startSidecarsMock).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls.flat().join('\n')).toContain(
+        'adds: plugins team; sidecars db (x); 1 init command(s)',
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
 
   it('does not promote project settings to user level', async () => {
     const project = writeFiles({});

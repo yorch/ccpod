@@ -61,29 +61,35 @@ function classifyIpv6(ip: string): Ipv6Kind {
   return 'other';
 }
 
-function sanitizeProjectServices(
-  services: Record<string, ServiceConfig>,
-): Record<string, ServiceConfig> {
-  const out: Record<string, ServiceConfig> = {};
+/** For services that this machine's user has not written: a project's, a team's. */
+export function sanitizeServices<T extends ServiceConfig>(
+  services: Record<string, T>,
+  owner: 'Project' | 'Shared',
+): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const [name, svc] of Object.entries(services)) {
     const volumes = (svc.volumes ?? []).map((v) => {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*:/.test(v)) {
         throw new Error(
-          `Project service '${name}' volume '${v}' is not a named volume. ` +
-            'Host-path mounts from project config require profile-level ' +
-            'allowProjectHostMounts: true.',
+          `${owner} service '${name}' volume '${v}' is not a named volume. ` +
+            (owner === 'Project'
+              ? 'Host-path mounts from project config require profile-level ' +
+                'allowProjectHostMounts: true.'
+              : 'Only a service in profile.yml can mount host paths.'),
         );
       }
       if (/^ccpod-/i.test(v)) {
         throw new Error(
-          `Project service '${name}' volume '${v}' uses the reserved 'ccpod-' ` +
+          `${owner} service '${name}' volume '${v}' uses the reserved 'ccpod-' ` +
             'name prefix (it could mount ccpod-managed volumes such as plugin installs). ' +
             'Rename the volume.',
         );
       }
       return v;
     });
-    const ports = (svc.ports ?? []).map((p) => sanitizePort(name, p));
+    const ports = (svc.ports ?? []).map((p) =>
+      sanitizePort(`${owner} service '${name}'`, p),
+    );
     out[name] = { ...svc, ports, volumes };
   }
   return out;
@@ -146,14 +152,14 @@ function withServiceAccess(
   return { ...network, allow: [...new Set([...network.allow, ...own])] };
 }
 
-function portError(serviceName: string, spec: string, detail: string): Error {
+function portError(service: string, spec: string, detail: string): Error {
   return new Error(
-    `Project service '${serviceName}' port '${spec}' ${detail}; ` +
-      `project service ports may only bind ${ALLOWED_HOSTS_MSG}.`,
+    `${service} port '${spec}' ${detail}; ` +
+      `its ports may only bind ${ALLOWED_HOSTS_MSG}.`,
   );
 }
 
-function sanitizePort(serviceName: string, spec: string): string {
+function sanitizePort(service: string, spec: string): string {
   // Bracketed IPv6 host: [ip]:host:container. Match this first because its
   // colons would otherwise fool a naive split-by-colon.
   const bracketed = spec.match(/^\[([^\]]+)\]:(.+)$/);
@@ -163,17 +169,17 @@ function sanitizePort(serviceName: string, spec: string): string {
       case 'loopback':
         return spec;
       case 'wildcard':
-        throw portError(serviceName, spec, 'binds to all IPv6 interfaces');
+        throw portError(service, spec, 'binds to all IPv6 interfaces');
       default:
-        throw portError(serviceName, spec, `binds to ${ip}`);
+        throw portError(service, spec, `binds to ${ip}`);
     }
   }
   const parts = spec.split(':');
   if (parts.length === 1) {
-    throw portError(serviceName, spec, 'would publish on all interfaces');
+    throw portError(service, spec, 'would publish on all interfaces');
   }
   if (parts.length > 3) {
-    throw portError(serviceName, spec, 'is not a valid port mapping');
+    throw portError(service, spec, 'is not a valid port mapping');
   }
   // Each side is `N` or `N-M`; the container side may carry /tcp|/udp|/sctp.
   const inRange = (n: string) => Number(n) >= 1 && Number(n) <= 65535;
@@ -197,16 +203,12 @@ function sanitizePort(serviceName: string, spec: string): string {
       isPortRange(parts[hostIdx + 1], true)
     )
   ) {
-    throw portError(
-      serviceName,
-      spec,
-      'has a non-numeric or out-of-range port',
-    );
+    throw portError(service, spec, 'has a non-numeric or out-of-range port');
   }
   if (parts.length === 3) {
     const ip = parts[0] ?? '';
     if (!ALLOWED_IPV4_HOSTS.has(ip)) {
-      throw portError(serviceName, spec, `binds to ${ip || '0.0.0.0'}`);
+      throw portError(service, spec, `binds to ${ip || '0.0.0.0'}`);
     }
     return spec;
   }
@@ -307,7 +309,7 @@ export function mergeConfigs(
     } else {
       projectServices = profile.allowProjectHostMounts
         ? (project.services ?? {})
-        : sanitizeProjectServices(project.services ?? {});
+        : sanitizeServices(project.services ?? {}, 'Project');
     }
   }
   if (strategy === 'deep') {

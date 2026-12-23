@@ -82,6 +82,7 @@ Use named volumes (e.g. `pg-data:/var/lib/postgresql/data`) so service data surv
 ## When to use a profile sidecar vs. a project sidecar
 
 - **Profile** (`~/.ccpod/profiles/<name>/profile.yml`): always-on services that every project using this profile expects.
+- **Team** (`ccpod-shared.yml` in the config repo): services that everyone with this [team profile](../../profiles/team/#share-plugins-sidecars-and-commands) gets. Host paths are not allowed, and with a restricted network each needs its name in `network.allow`.
 - **Project** (`.ccpod.yml`): services specific to this repo. **Requires `allowProjectServices: true`** in the profile — project-declared services are ignored by default so a cloned repo cannot start arbitrary containers on the shared network.
 
 Under deep merge, the two are combined by service name. A project entry with the same name as a profile entry replaces it as a whole; nothing is inherited, and ccpod warns which env keys, volumes, ports, `dependsOn` or `ready` settings are lost. This is deliberate: a project that could change the image, or even one variable or volume, of a profile's service could run its own code there with the secrets and host mounts the profile gave it. To add one variable, repeat the whole service in `.ccpod.yml`.

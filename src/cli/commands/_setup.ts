@@ -17,6 +17,7 @@ import {
 import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
 import { readProjectFileIfExists } from '../../config/project-files.ts';
+import { describeShared, withSharedConfig } from '../../config/shared.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
 import { OFFICIAL_IMAGE } from '../../constants.ts';
 import { computeProjectHash } from '../../container/builder.ts';
@@ -104,14 +105,18 @@ export async function setupContainer(
   }
 
   const profileDir = getProfileDir(profileName);
-  const profile = loadProfileConfig(profileDir);
-
-  if (profile.config.source === 'git' && profile.config.repo) {
-    await syncGitConfig(
-      profileDir,
-      profile.config.repo,
-      profile.config.ref ?? 'main',
-      profile.config.sync ?? 'daily',
+  const localProfile = loadProfileConfig(profileDir);
+  const { ref, repo, source, sync } = localProfile.config;
+  if (source === 'git' && repo) {
+    await syncGitConfig(profileDir, repo, ref ?? 'main', sync ?? 'daily');
+  }
+  // Only now: the sync may have changed the file.
+  const { profile, shared } = withSharedConfig(localProfile, profileDir);
+  if (shared) {
+    console.log(
+      chalk.dim(
+        `Shared config (${shared.path}) adds: ${describeShared(shared)}`,
+      ),
     );
   }
 

@@ -211,6 +211,13 @@ describe('writeMergedConfig', () => {
     expect(script).not.toContain('evil');
   });
 
+  it('keeps ccpod-shared.yml out of the container', () => {
+    const profileDir = makeTempDir();
+    writeFileSync(join(profileDir, 'ccpod-shared.yml'), 'plugins: [a]');
+    const out = run(profileDir, '', {});
+    expect(existsSync(join(out, 'ccpod-shared.yml'))).toBe(false);
+  });
+
   it('writes post-init.sh when init commands provided', () => {
     const out = run(makeTempDir(), '', {}, ['echo hello', 'npm install']);
     const script = readFileSync(join(out, 'post-init.sh'), 'utf8');

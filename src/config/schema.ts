@@ -128,9 +128,11 @@ export const profileConfigSchema = z
       .default({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' }),
     claudeArgs: z.array(z.string()).default([]),
     config: z.object({
+      allowSharedSetup: z.boolean().default(false),
       path: z.string().optional(),
       ref: gitRefSchema.optional(),
       repo: gitRepoSchema.optional(),
+      shared: z.boolean().default(true),
       source: z.enum(['local', 'git']),
       sync: z.enum(['always', 'daily', 'pin']).default('daily'),
     }),
@@ -255,4 +257,13 @@ export const projectConfigSchema = z.object({
   services: z.record(serviceNameSchema, serviceConfigSchema).optional(),
 });
 
+/** The fields a team can share in `ccpod-shared.yml`, see shared.ts. */
+export const sharedConfigSchema = projectConfigSchema
+  .pick({ claudeArgs: true, init: true, services: true })
+  .extend({
+    permissions: profileConfigSchema.shape.permissions,
+    plugins: z.array(z.string()).optional(),
+  });
+
+export type SharedConfig = z.output<typeof sharedConfigSchema>;
 export type ProfileConfigInput = z.input<typeof profileConfigSchema>;

@@ -256,6 +256,20 @@ describe('summarizeProfileRisks', () => {
     expect(line({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' })).toBe('');
   });
 
+  it('says what a config repo can add later', () => {
+    const lines = (config: object) =>
+      summarizeProfileRisks({
+        ...benign,
+        config: { repo: 'https://example.com/c.git', ...config },
+      }).join('\n');
+    expect(lines({})).toContain('can also add plugins, sidecars and init');
+    expect(lines({})).not.toContain('allowSharedSetup');
+    expect(lines({ allowSharedSetup: true })).toContain('allowSharedSetup');
+    expect(lines({ allowSharedSetup: true, shared: false })).toBe(
+      'pulls its Claude config from https://example.com/c.git',
+    );
+  });
+
   it('lists init commands, sidecars, ssh mount, open network and trust flags', () => {
     const lines = summarizeProfileRisks({
       ...benign,

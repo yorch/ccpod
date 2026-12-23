@@ -8,6 +8,11 @@ import {
   loadProfileConfig,
   loadProjectConfig,
 } from '../../config/loader.ts';
+import {
+  applySharedConfig,
+  describeShared,
+  sharedWarnings,
+} from '../../config/shared.ts';
 import { getLastSync } from '../../profile/lock.ts';
 import {
   getCcpodHome,
@@ -158,6 +163,20 @@ export async function collectChecks(
       `${getProfileDir(profileName)} is invalid: ${errorDetail(err)}; run ccpod config validate`,
     );
     return checks;
+  }
+
+  try {
+    const { shared } = applySharedConfig(profile, getProfileDir(profileName));
+    if (shared) {
+      const warnings = sharedWarnings(shared);
+      add(
+        'shared config',
+        warnings.length > 0 ? 'warn' : 'ok',
+        [`adds ${describeShared(shared)}`, ...warnings].join('; '),
+      );
+    }
+  } catch (err) {
+    add('shared config', 'fail', errorDetail(err));
   }
 
   if (profile.auth.type === 'api-key') {

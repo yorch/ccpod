@@ -25,7 +25,12 @@ interface RiskyProfileFields {
     type?: string;
   };
   claudeArgs?: string[];
-  config: { path?: string; repo?: string };
+  config: {
+    allowSharedSetup?: boolean;
+    path?: string;
+    repo?: string;
+    shared?: boolean;
+  };
   env: string[];
   image?: { dockerfile?: string; use: string };
   init: string[];
@@ -55,7 +60,20 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
     out.push(`starts sidecar '${name}' from image ${svc.image}`);
   }
   if (profile.config.repo) {
-    out.push(`pulls its Claude config from ${profile.config.repo}`);
+    const shared =
+      profile.config.shared === false
+        ? ''
+        : ', which can also add plugins, sidecars and init commands (ccpod-shared.yml)';
+    out.push(`pulls its Claude config from ${profile.config.repo}${shared}`);
+  }
+  if (
+    profile.config.allowSharedSetup &&
+    profile.config.shared !== false &&
+    profile.network.policy === 'restricted'
+  ) {
+    out.push(
+      'lets the init commands and plugins of its Claude config run before the network is restricted (config.allowSharedSetup)',
+    );
   }
   if (profile.ssh.mountSshDir) {
     out.push('mounts your ~/.ssh directory into the container');

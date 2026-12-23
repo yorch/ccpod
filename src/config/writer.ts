@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isInsideDir } from './project-files.ts';
+import { SHARED_FILE } from './shared.ts';
 
 // Parent directory for all merged-config output. On a shared host /tmp is
 // world-writable, so the deterministic `ccpod-<hash>` path could be pre-seeded
@@ -118,7 +119,12 @@ function copyTreeSkipSymlinks(src: string, dest: string): void {
   }
 }
 
-const RESERVED_ASSETS = new Set(['CLAUDE.md', 'settings.json', 'post-init.sh']);
+const RESERVED_ASSETS = new Set([
+  'CLAUDE.md',
+  'settings.json',
+  'post-init.sh',
+  SHARED_FILE,
+]);
 
 // Bump this when the safety contract for generated cache contents changes. A
 // new namespace prevents adopting a pre-existing cache built under old rules.
@@ -140,6 +146,7 @@ function copyAssets(srcDir: string, destDir: string): void {
   }
   for (const entry of readdirSync(srcDir)) {
     // CLAUDE.md and settings.json are merged and written by ccpod itself;
+    // ccpod-shared.yml is for ccpod, not for Claude;
     // post-init.sh is generated from the (trust-gated) init commands. A copied
     // post-init.sh would run as an init command nobody declared.
     if (RESERVED_ASSETS.has(entry) || IGNORED_ASSETS.has(entry)) {

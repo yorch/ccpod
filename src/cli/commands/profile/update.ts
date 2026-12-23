@@ -4,6 +4,7 @@ import {
   getConfigSourceDir,
   loadProfileConfig,
 } from '../../../config/loader.ts';
+import { describeShared, withSharedConfig } from '../../../config/shared.ts';
 import { syncGitConfig } from '../../../profile/git-sync.ts';
 import { getProfileDir, profileExists } from '../../../profile/manager.ts';
 import { exitWithError, profileNotFound } from '../../errors.ts';
@@ -49,10 +50,18 @@ export default defineCommand({
           'always',
           { strict: true },
         );
+        console.log(chalk.green(`✓ '${args.name}' config synced.`));
+        const { shared } = withSharedConfig(profile, profileDir);
+        if (shared) {
+          console.log(
+            chalk.dim(
+              `Shared config (${shared.path}) adds: ${describeShared(shared)}`,
+            ),
+          );
+        }
       } catch (err) {
         exitWithError(err);
       }
-      console.log(chalk.green(`✓ '${args.name}' config synced.`));
     } else {
       // Local source — just verify the path exists
       const { existsSync } = await import('node:fs');

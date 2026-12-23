@@ -47,7 +47,7 @@ Your Claude setup (settings, skills, hooks, `CLAUDE.md`, plugins) usually lives 
 ## Who is ccpod for?
 
 - **Developers with many repos or more than one machine** who want one Claude setup for all of them.
-- **Teams** that want a shared `CLAUDE.md`, settings, skills and hooks, synced from a git repo.
+- **Teams** that want a shared `CLAUDE.md`, settings, skills, hooks, plugins and sidecars, synced from a git repo.
 - **Projects that need local services**, such as Postgres or Redis, next to Claude.
 - **Anyone who wants Claude's commands off the host**, with only the project mounted.
 
@@ -107,7 +107,7 @@ ccpod init
 ccpod run
 ```
 
-To share a setup with your team, point a profile at a git repo. Everyone gets the same `CLAUDE.md`, settings, skills and hooks, synced daily.
+To share a setup with your team, point a profile at a git repo. Everyone gets the same `CLAUDE.md`, settings, skills and hooks, synced daily, and [plugins and sidecars](./profiles/team/#share-plugins-sidecars-and-commands) if you list them there.
 
 ```yaml
 # ~/.ccpod/profiles/team/profile.yml

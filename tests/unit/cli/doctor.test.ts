@@ -84,6 +84,28 @@ describe('collectChecks', () => {
     expect(find(checks, 'auth')?.status).toBe('ok');
   });
 
+  it('reports what a shared file adds, or that it is invalid', async () => {
+    const config = join(root, 'cfg');
+    mkdirSync(config, { recursive: true });
+    writeProfile(
+      'work',
+      `name: work\nconfig: { source: local, path: ${config} }\n`,
+    );
+    const check = async (shared: string) => {
+      writeFileSync(join(config, 'ccpod-shared.yml'), shared);
+      return find(
+        await collectChecks('work', join(root, 'proj')),
+        'shared config',
+      );
+    };
+    expect(await check('plugins: [a]')).toMatchObject({
+      detail: 'adds plugins a',
+      status: 'ok',
+    });
+    expect((await check('image: { use: x }'))?.status).toBe('warn');
+    expect((await check('plugins: 1'))?.status).toBe('fail');
+  });
+
   it('fails auth when no API key can be resolved', async () => {
     writeProfile(
       'work',

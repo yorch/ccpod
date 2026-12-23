@@ -20,6 +20,7 @@ config:
   # repo: https://github.com/org/claude-config
   # sync: daily                 # "always" | "daily" | "pin"
   # ref: main
+  # shared: true                # read ccpod-shared.yml from there
 
 image:
   use: ghcr.io/yorch/ccpod:latest
@@ -83,6 +84,8 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `repo` | string | Required when `source: git`. Accepts `https://`, `http://`, `ssh://`, `git://`, or scp-style `user@host:path` URLs; values starting with `-` are rejected. Cached checkouts are verified as clean, owned Git repositories with the configured origin before reuse or reset. Unsafe destinations fail closed; a failed remote fetch may use a previously verified cached copy. |
 | `sync` | `always` \| `daily` \| `pin` | When to refresh the clone. `pin` never re-pulls. |
 | `ref` | string | Branch, tag, or commit to check out. Defaults to remote HEAD. |
+| `shared` | boolean | Default `true`: if the config source has a [`ccpod-shared.yml`](../team/#share-plugins-sidecars-and-commands), add its `plugins`, `services`, `init`, `claudeArgs` and `permissions` to this profile. `false` ignores the file. |
+| `allowSharedSetup` | boolean | Default `false`. Matters only with `network.policy: restricted`: `true` lets the `init` commands and `plugins` of `ccpod-shared.yml` run, which happens before the network filter starts. |
 
 ### `image` *(required)*
 

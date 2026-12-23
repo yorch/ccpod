@@ -1,6 +1,12 @@
 import { explainProjectEnvEntry } from '../auth/resolver.ts';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
 import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
+import {
+  describeShared,
+  SHARED_FILE,
+  type SharedReport,
+  sharedFields,
+} from './shared.ts';
 
 export function redactLiteral(_value: string): string {
   return '<redacted>';
@@ -59,9 +65,11 @@ function explainClaudeArgsSource(
   return project.claudeArgs ? 'profile + project' : 'profile';
 }
 
+/** `profile` is the effective one, with what `shared` added to it. */
 export function explainConfig(
   profile: ProfileConfig,
   project: ProjectConfig | null,
+  shared?: SharedReport,
 ) {
   const projectApplied = !profile.isolation && project !== null;
   const ignored: Array<{ path: string; reason: string }> = [];
@@ -170,5 +178,25 @@ export function explainConfig(
     state: 'profile',
     stateIsolation: 'profile',
   };
-  return { errors, ignored, sources };
+  for (const field of sharedFields(shared)) {
+    sources[field] =
+      field === 'permissions'
+        ? SHARED_FILE
+        : sources[field].replace(/^profile/, `profile + ${SHARED_FILE}`);
+  }
+  if (!shared) {
+    return { errors, ignored, sources };
+  }
+  for (const message of shared.unknownKeys) {
+    ignored.push({ path: SHARED_FILE, reason: message });
+  }
+  for (const { path, reason } of shared.ignored) {
+    ignored.push({ path: `${SHARED_FILE}: ${path}`, reason });
+  }
+  return {
+    errors,
+    ignored,
+    shared: { adds: describeShared(shared), file: shared.path },
+    sources,
+  };
 }
