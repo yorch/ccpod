@@ -1,5 +1,49 @@
 # ccpod
 
+## 0.12.0
+
+### Minor Changes
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - **An API key can stay on the host.** With `viaProxy: true` next to `auth.type: api-key`, the container gets a random key that only works with a local proxy, and the proxy adds the real one to the requests, as `auth.type: proxy` does for a Claude login. Code in the container cannot read the key or take it along. It can still use it through the proxy while the session runs, so give the key a spend limit.
+  
+  - `ccpod init` and `ccpod profile create` ask where the key should be. Existing profiles do not change.
+  - MCP servers and preferences are saved between sessions as usual. This needs the image of this release (`ccpod image pull`).
+  - An `ANTHROPIC_BASE_URL` under `env:` in the profile, such as an LLM gateway, is used by the proxy.
+  - `ccpod profile install` now points out a profile that sends prompts and the credential to another address than Anthropic's.
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - **Changes for existing profiles (security):** Claude's container now starts with only the few capabilities its setup needs, and programs in it can no longer become root.
+  
+  - **What you may notice:** `sudo`, `su` and other setuid programs do not work, for example `sudo apt-get install` in `init:` or in your own image. Neither do programs given file capabilities with `setcap` (except `cap_net_bind_service`). Install packages in the Dockerfile instead.
+  - **To go back,** set the new `security: { privileges: docker }` in the profile. A project's `.ccpod.yml` cannot, and `ccpod profile install` points it out.
+  
+  **New:** `resources: { memory, cpus, pids }` in the profile limits what the container can use, for example `memory: 8g`. Memory and CPUs have no limit unless you set one. Processes and threads are now limited to 4096, also in existing profiles; `pids: unlimited` turns that off. Sidecars are not affected.
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - **Changes for existing profiles (security):** With `network.policy: restricted`, a sidecar that a project declares no longer starts unless `network.allow` in the profile lists its name. Until now it started, and only connections from the Claude container to it were blocked: the sidecar, which has unrestricted network access, could still connect to the Claude container and carry data out from there. This concerns only profiles with `allowProjectServices: true`.
+  
+  - Sidecars that are still running but not allowed are removed when the next session starts, also those that ccpod 0.11 started. Open sessions of the project lose them too. A sidecar of the profile itself is replaced once if ccpod 0.11 started it and you changed its configuration since; data that is not in a named volume is lost then.
+  - Two services whose names differ only in upper and lower case are now an error, with any network policy: Docker's DNS ignores case, so one could answer for the other.
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - A team's config repo can now share more than Claude's own files. Put a `ccpod-shared.yml` next to `settings.json` in the repo (or in a local config directory) with any of `plugins`, `services`, `init`, `claudeArgs` and `permissions`, and everyone gets them with the next sync.
+  
+  - Your `profile.yml` wins, and `ccpod run` prints one line with what the file adds. `ccpod config show --explain`, `config validate`, `doctor` and `profile update` report it too.
+  - Everything else, such as the image, network, SSH, auth and env, stays in `profile.yml`. Such keys in the file are ignored with a warning.
+  - Shared sidecars cannot mount host paths, publish only on `127.0.0.1`, and use volumes of their own. Only `--model`, `--effort`, `--fallback-model` and `--verbose` can be shared as `claudeArgs`.
+  - With `network.policy: restricted`, shared `init` and `plugins` are ignored unless you set `config.allowSharedSetup: true`, because they run before the filter starts. A shared sidecar starts only if its name is in `network.allow`.
+  - Set `config.shared: false` to ignore the file. If your config repo already has a file of this name, ccpod now reads it.
+
+### Patch Changes
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - A headless session that ends right after Ctrl-C now always returns the command's own exit code. Sometimes it was 130 instead.
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - With `network.policy: restricted`, a synced Claude config can no longer run code before the network filter starts. Plugin installs and `init` commands run before it, and Claude applied the `env` of `settings.json` to them, so whoever could push to a team's config repo could get around the filter. An earlier session could do the same through its saved settings. Most of Claude's settings and the saved MCP servers are now held back until the filter is up. Claude itself runs in its safe mode until then, without hooks, plugins and MCP servers. An `init` command cannot see or remove a saved MCP server any more. If a plugin install or `init` command needs a variable from `settings.json`, move it to `env:` in `profile.yml`. This needs the image of this release (`ccpod image pull`).
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - `ccpod prune` now also removes the MCP servers, MCP logins and settings that deleted projects left in `~/.ccpod/credentials/<profile>/`. The Claude login and other shared settings stay. ccpod records each project's path from this version on, so what a project saved before is kept until it has run once more. Prune says how many such projects there are, and where to read how to remove those of projects you have already deleted.
+  
+  Prune no longer takes a project for deleted when the directory above it is empty, as a mount point is while its drive is not mounted. It keeps the state, logins and plugins of such a project and names it.
+
+- [#50](https://github.com/yorch/ccpod/pull/50) [`00ef2c2`](https://github.com/yorch/ccpod/commit/00ef2c2d2cd8b394bb20d50d871e5ba15f7ea5e8) Thanks [@yorch](https://github.com/yorch)! - - Error messages and warnings no longer pass escape sequences from a repo's `.ccpod.yml`, a shared config or Docker on to the terminal.
+  - `ccpod config validate` finds the mistakes with `auth.viaProxy` that stop `ccpod run`.
+
 ## 0.11.0
 
 ### Minor Changes
