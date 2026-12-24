@@ -21,6 +21,8 @@ describe('profileConfigSchema', () => {
     expect(result.state).toBe('ephemeral');
     expect(result.stateIsolation).toBe('per-profile');
     expect(result.pluginIsolation).toBe('per-project');
+    expect(result.security).toEqual({ privileges: 'minimal' });
+    expect(result.resources).toEqual({ pids: 4096 });
     expect(result.ssh.agentForward).toBe(true);
     expect(result.network.policy).toBe('full');
     expect(result.network.filter).toBe('address');
@@ -80,6 +82,48 @@ describe('profileConfigSchema', () => {
       name: 'test',
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('resources', () => {
+  const parse = (resources: unknown) =>
+    profileConfigSchema.safeParse({
+      config: { source: 'local' },
+      name: 'test',
+      resources,
+    });
+
+  it('accepts what Docker does, with a unit', () => {
+    for (const memory of ['512m', '4g', '4GB', '1.5g', '0.5g']) {
+      expect(parse({ memory }).success).toBe(true);
+    }
+    expect(parse({ cpus: 0.5, pids: 500 }).success).toBe(true);
+  });
+
+  it('limits only processes by default, and lets a profile turn that off', () => {
+    expect(parse(undefined).data?.resources).toEqual({ pids: 4096 });
+    expect(parse({ cpus: 1 }).data?.resources).toEqual({ cpus: 1, pids: 4096 });
+    expect(parse({ pids: 'unlimited' }).data?.resources.pids).toBe('unlimited');
+  });
+
+  it('rejects values that Docker reads as something else or as unlimited', () => {
+    for (const bad of [
+      { memory: 4 },
+      { memory: '4' },
+      { memory: '0g' },
+      { memory: '0.0m' },
+      { memory: '4g --privileged' },
+      { cpus: 0 },
+      { cpus: '2' },
+      { pids: 0 },
+      { pids: -1 },
+      { pids: 100.5 },
+    ]) {
+      expect(parse(bad).success).toBe(false);
+    }
+    expect(parse({ memory: 4 }).error?.issues[0]?.message).toContain(
+      'such as 512m or 4g',
+    );
   });
 });
 

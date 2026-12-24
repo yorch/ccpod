@@ -133,10 +133,9 @@ async function promptAuth(
     authConfig = { type: 'oauth' };
     hostToken = hostKeychainToken;
   } else if (authMethod.startsWith('detected:')) {
-    authConfig = {
+    authConfig = await apiKeyAuth({
       keyEnv: authMethod.slice('detected:'.length),
-      type: 'api-key',
-    };
+    });
   } else if (authMethod.startsWith('profile:')) {
     const sourceName = authMethod.slice('profile:'.length);
     const found = existingProfiles.find((p) => p.name === sourceName);
@@ -159,7 +158,7 @@ async function promptAuth(
       default: 'ANTHROPIC_API_KEY',
       message: '     Env var name',
     });
-    authConfig = { keyEnv, type: 'api-key' };
+    authConfig = await apiKeyAuth({ keyEnv });
     if (!process.env[keyEnv]) {
       console.log(
         chalk.yellow(
@@ -176,7 +175,7 @@ async function promptAuth(
         return parsed.success || (parsed.error.issues[0]?.message ?? false);
       },
     });
-    authConfig = { keyFile, type: 'api-key' };
+    authConfig = await apiKeyAuth({ keyFile });
   } else if (authMethod === 'detected-token') {
     authConfig = { tokenEnv: DEFAULT_TOKEN_ENV, type: 'oauth-token' };
   } else if (authMethod === 'token-env') {
@@ -217,6 +216,30 @@ async function promptAuth(
   }
 
   return { auth: authConfig, hostToken, sourceProfile };
+}
+
+async function apiKeyAuth(source: {
+  keyEnv?: string;
+  keyFile?: string;
+}): Promise<ProfileConfigInput['auth']> {
+  const viaProxy = await select({
+    choices: [
+      {
+        description:
+          'Any code in the container can read it. You can detach from a session and come back.',
+        name: 'Pass it to the container',
+        value: false,
+      },
+      {
+        description:
+          'A local proxy adds it to the requests. Code in the container can use it during a session, but cannot take it. You cannot detach from a session. Good for code you do not trust.',
+        name: 'Keep it on this machine',
+        value: true,
+      },
+    ],
+    message: '     Where should the key be?',
+  });
+  return { ...source, type: 'api-key', ...(viaProxy ? { viaProxy } : {}) };
 }
 
 async function promptConfigSource(

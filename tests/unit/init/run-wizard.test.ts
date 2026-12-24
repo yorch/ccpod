@@ -54,11 +54,11 @@ afterEach(() => {
 
 describe('runWizard', () => {
   it('quick mode asks for auth and network, and creates the config dir', async () => {
-    answers.push('quick', 'env', 'MY_KEY', 'hostname', true);
+    answers.push('quick', 'env', 'MY_KEY', false, 'hostname', true);
     await runWizard('quick');
     expect(log.mock.calls.join('\n')).toContain('ssh.agentForward: true and');
     const profileDir = join(dir, 'profiles', 'quick');
-    expect(asked).toHaveLength(5);
+    expect(asked).toHaveLength(6);
     expect(asked[1]).toBe('[2/4] Auth method');
     expect(existsSync(join(profileDir, 'config'))).toBe(true);
     const profile = loadProfileConfig(profileDir);
@@ -108,7 +108,7 @@ describe('runWizard', () => {
 
   it('full mode offers every policy and warns where SSH cannot work', async () => {
     const full = (network: string, ssh: boolean) => [
-      ...['full', 'env', 'MY_KEY', 'empty', network, 'ephemeral'],
+      ...['full', 'env', 'MY_KEY', false, 'empty', network, 'ephemeral'],
       ...[ssh, false, false, 'custom', 'my/image', true],
     ];
     answers.push(...full('hostname', true));
@@ -126,6 +126,17 @@ describe('runWizard', () => {
       filter: 'address',
       policy: 'full',
     });
+  });
+
+  it('can keep an API key on the host', async () => {
+    const keyFile = '~/.ccpod/credentials/host/api_key';
+    answers.push('quick', 'file', keyFile, true, 'hostname', true);
+    await runWizard('host');
+    expect(answers).toEqual([]);
+    const profile = loadProfileConfig(join(dir, 'profiles', 'host'));
+    expect(profile.auth).toMatchObject({ type: 'api-key', viaProxy: true });
+    // For WebFetch: the proxy is not a way around the filter.
+    expect(profile.network.allow).toContain('api.anthropic.com');
   });
 
   it('writes a long-lived token profile', async () => {
@@ -152,7 +163,7 @@ describe('runWizard', () => {
   });
 
   it("offers to copy another profile's auth", async () => {
-    answers.push('quick', 'env', 'MY_KEY', 'hostname', true);
+    answers.push('quick', 'env', 'MY_KEY', false, 'hostname', true);
     await runWizard('first');
     answers.push('quick', 'profile:first', 'full', true);
     await runWizard('second');

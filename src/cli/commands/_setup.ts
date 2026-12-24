@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { readHostOAuthCredentials } from '../../auth/keychain.ts';
@@ -7,6 +7,7 @@ import {
   resolveAuth,
   resolveEnvForwarding,
   warnOutrankingSettings,
+  withholdApiKey,
 } from '../../auth/resolver.ts';
 import { planClaudeMd } from '../../config/claude-md.ts';
 import {
@@ -16,7 +17,12 @@ import {
 } from '../../config/loader.ts';
 import { mergeConfigs, mergeSettings } from '../../config/merger.ts';
 import { expandPermissionsPreset } from '../../config/permissions.ts';
-import { readProjectFileIfExists } from '../../config/project-files.ts';
+import { readConfigFile, readProfileSettings } from '../../config/settings.ts';
+import {
+  describeShared,
+  unlistedServices,
+  withSharedConfig,
+} from '../../config/shared.ts';
 import { writeMergedConfig } from '../../config/writer.ts';
 import { OFFICIAL_IMAGE } from '../../constants.ts';
 import { computeProjectHash } from '../../container/builder.ts';
@@ -33,6 +39,7 @@ import {
   ensureImage,
   ensureLocalImage,
   supportsPrivateCredentials,
+  supportsProxySave,
   warnOutdatedImage,
 } from '../../image/manager.ts';
 import { runWizard } from '../../init/wizard.ts';
@@ -45,6 +52,7 @@ import {
   profileExists,
   resolveProfileDockerfile,
 } from '../../profile/manager.ts';
+import { recordProject } from '../../profile/project-logins.ts';
 import {
   claimStateNotice,
   sharesStateByDefault,
@@ -52,6 +60,7 @@ import {
 import type { ResolvedConfig } from '../../types/index.ts';
 import { ensureProjectProfileTrusted } from '../project-trust.ts';
 import { validateProfileArg } from '../validate.ts';
+import { assertViaProxyWorks } from '../via-proxy.ts';
 
 interface ContainerSetupArgs {
   /** Warn instead of failing when the profile's token is unusable. */
@@ -103,14 +112,20 @@ export async function setupContainer(
   }
 
   const profileDir = getProfileDir(profileName);
-  const profile = loadProfileConfig(profileDir);
-
-  if (profile.config.source === 'git' && profile.config.repo) {
-    await syncGitConfig(
-      profileDir,
-      profile.config.repo,
-      profile.config.ref ?? 'main',
-      profile.config.sync ?? 'daily',
+  const localProfile = loadProfileConfig(profileDir);
+  const { ref, repo, source, sync } = localProfile.config;
+  if (source === 'git' && repo) {
+    await syncGitConfig(profileDir, repo, ref ?? 'main', sync ?? 'daily');
+  }
+  // Only now: the sync may have changed the file.
+  const { profile, shared } = withSharedConfig(localProfile, profileDir, {
+    brief: true,
+  });
+  if (shared) {
+    console.log(
+      chalk.dim(
+        `Shared config (${shared.path}) adds: ${describeShared(shared)}`,
+      ),
     );
   }
 
@@ -118,7 +133,19 @@ export async function setupContainer(
   const partial = mergeConfigs(profile, projectConfig, {
     state: stateOverride,
   });
-  validateServiceDependencies(partial.services);
+  validateServiceDependencies(
+    partial.services,
+    unlistedServices(profile, projectConfig, shared),
+  );
+  const restricted = partial.network.policy === 'restricted';
+  if (
+    (restricted || profile.security?.privileges !== 'docker') &&
+    partial.init.some((command) => /\bsudo\b/.test(command))
+  ) {
+    console.warn(
+      `Warning: an init command uses sudo, which only works with 'security.privileges: docker' and 'network.policy: full' in ${join(profileDir, 'profile.yml')}.`,
+    );
+  }
   if (
     process.stderr.isTTY &&
     partial.state === 'persistent' &&
@@ -151,7 +178,10 @@ export async function setupContainer(
     if (!args.allowMissingAuth) {
       throw err;
     }
-    console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    // With viaProxy, withAuthProxy says the same if the key is needed at all.
+    if (!profile.auth.viaProxy) {
+      console.warn(`Warning: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   if (args.requireAuth) {
@@ -159,13 +189,16 @@ export async function setupContainer(
   }
 
   const env = {
-    ...dropOutrankingAuthEnv(
+    ...withholdApiKey(
       profile.auth,
-      resolveEnvForwarding(
-        profile.env,
-        profile.isolation ? [] : (projectConfig?.env ?? []),
-        args.envArgs ?? [],
-        profile.allowProjectEnvForward,
+      dropOutrankingAuthEnv(
+        profile.auth,
+        resolveEnvForwarding(
+          profile.env,
+          profile.isolation ? [] : (projectConfig?.env ?? []),
+          args.envArgs ?? [],
+          profile.allowProjectEnvForward,
+        ),
       ),
     ),
     ...authEnv,
@@ -178,19 +211,11 @@ export async function setupContainer(
     );
   }
 
-  // A git-sourced profile is someone else's repository: a symlink in it must not
-  // pull host files into the container.
-  const readConfigFile = (name: string) => {
-    const path = join(configSourceDir, name);
-    return profile.config.source === 'git'
-      ? readProjectFileIfExists(configSourceDir, path)
-      : readIfExists(path);
-  };
   const claudeMd = planClaudeMd({
     claudeArgs: partial.claudeArgs,
     isolation: profile.isolation,
     mode: projectConfig?.config?.claudeMd,
-    profileMd: readConfigFile('CLAUDE.md'),
+    profileMd: readConfigFile(profile, configSourceDir, 'CLAUDE.md'),
     projectDir: cwd,
   });
 
@@ -199,12 +224,17 @@ export async function setupContainer(
   // before Claude has asked whether to trust the folder.
   const mergedSettings = mergeSettings(
     expandPermissionsPreset(profile.permissions),
-    parseSettings(
-      readConfigFile('settings.json'),
-      join(configSourceDir, 'settings.json'),
-    ),
+    readProfileSettings(profile, configSourceDir),
   );
   warnOutrankingSettings(profile.auth, mergedSettings);
+  // Before anything is started: withAuthProxy comes much later.
+  assertViaProxyWorks(profile.auth, {
+    configSourceDir,
+    env,
+    projectDir: cwd,
+    services: partial.services,
+    settings: mergedSettings,
+  });
   const mergedConfigDir = writeMergedConfig(
     configSourceDir,
     claudeMd.userLevel,
@@ -218,13 +248,15 @@ export async function setupContainer(
     await ensureHostnameFilterSupport(image);
   }
   // Proxy mode mounts no logins.
-  const privateCredentials =
-    profile.auth.type !== 'proxy' && (await supportsPrivateCredentials(image));
+  const privateCredentials = profile.auth.viaProxy
+    ? await supportsProxySave(image)
+    : profile.auth.type !== 'proxy' &&
+      (await supportsPrivateCredentials(image));
   // One warning about the same image is enough.
   if (image === OFFICIAL_IMAGE && profile.auth.type === 'proxy') {
     await warnOutdatedImage(image);
   }
-  if (partial.network.policy === 'restricted') {
+  if (restricted) {
     console.log(
       chalk.dim(
         `Network: only the hosts in network.allow are reachable (${join(profileDir, 'profile.yml')}).`,
@@ -268,14 +300,28 @@ export async function setupContainer(
     privateCredentials,
   };
 
+  recordProject(profileName, cwd);
   const hash = computeProjectHash(cwd);
   let networkName: string | undefined;
 
   if (Object.keys(config.services).length > 0) {
     networkName = sidecarNetworkName(profileName, hash);
     console.log(chalk.bold('Starting sidecars...'));
-    await startSidecars(config.services, networkName, profileName, hash);
   }
+  // Without services too: some that may not run (any more) can still be up.
+  await startSidecars(
+    config.services,
+    sidecarNetworkName(profileName, hash),
+    profileName,
+    hash,
+    {
+      // Merging keeps the objects, so these are the ones nobody replaced.
+      own: Object.keys(config.services).filter(
+        (name) => config.services[name] === localProfile.services[name],
+      ),
+      restricted,
+    },
+  );
 
   return { config, networkName };
 }
@@ -287,7 +333,11 @@ async function assertHeadlessAuth(
   profileName: string,
   authEnv: Record<string, string>,
 ): Promise<void> {
-  if (auth.type === 'api-key' && Object.keys(authEnv).length === 0) {
+  if (
+    auth.type === 'api-key' &&
+    !auth.viaProxy && // resolveAuth has checked it
+    Object.keys(authEnv).length === 0
+  ) {
     throw new Error(
       `Headless mode requires auth. Set ${auth.keyEnv ?? 'ANTHROPIC_API_KEY'} or configure keyFile.`,
     );
@@ -331,10 +381,6 @@ export async function resolveImage(
   return tag;
 }
 
-function readIfExists(path: string): string | null {
-  return existsSync(path) ? readFileSync(path, 'utf8') : null;
-}
-
 // The profile's own choice comes first in the list and wins: Docker cannot
 // publish one host port twice.
 function dedupePorts(ports: ResolvedConfig['ports']): ResolvedConfig['ports'] {
@@ -350,22 +396,4 @@ function dedupePorts(ports: ResolvedConfig['ports']): ResolvedConfig['ports'] {
     }
   }
   return [...byHost.values()];
-}
-
-function parseSettings(raw: string | null, path: string): object {
-  if (raw === null) {
-    return {};
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    console.warn(`Warning: ${path} is not valid JSON — ignoring it.`);
-    return {};
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    console.warn(`Warning: ${path} is not a JSON object — ignoring it.`);
-    return {};
-  }
-  return parsed;
 }

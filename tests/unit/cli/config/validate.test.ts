@@ -108,4 +108,52 @@ describe('ccpod config validate', () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+
+  it('fails on what makes run refuse auth.viaProxy', async () => {
+    const root = join(tmpdir(), `ccpod-validate-via-${Date.now()}`);
+    const project = join(root, 'project');
+    const profile = join(root, '.ccpod', 'profiles', 'default');
+    mkdirSync(join(profile, 'config'), { recursive: true });
+    mkdirSync(project, { recursive: true });
+    process.env.CCPOD_TEST_DIR = join(root, '.ccpod');
+    process.chdir(project);
+    const command = (
+      await import('../../../../src/cli/commands/config/validate.ts')
+    ).default;
+    const validate = async (env: string, settings: object) => {
+      writeFileSync(
+        join(profile, 'profile.yml'),
+        `name: default\nauth: { type: api-key, viaProxy: true }\nconfig: { source: local }\nenv: [${env}]\n`,
+      );
+      writeFileSync(
+        join(profile, 'config', 'settings.json'),
+        JSON.stringify(settings),
+      );
+      const output: string[] = [];
+      const log = spyOn(console, 'log').mockImplementation((line) =>
+        output.push(String(line)),
+      );
+      process.exitCode = 0;
+      try {
+        await command.run({ args: {} } as never);
+        return { failed: process.exitCode === 1, output: output.join('\n') };
+      } finally {
+        log.mockRestore();
+        process.exitCode = 0;
+      }
+    };
+    try {
+      expect((await validate('FOO=1', {})).failed).toBe(false);
+      const url = await validate('ANTHROPIC_BASE_URL=gateway', {});
+      expect(url.failed).toBe(true);
+      expect(url.output).toContain('ANTHROPIC_BASE_URL is not a URL');
+      const settings = await validate('FOO=1', {
+        env: { ANTHROPIC_BASE_URL: 'https://x' },
+      });
+      expect(settings.failed).toBe(true);
+      expect(settings.output).toContain('env.ANTHROPIC_BASE_URL');
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
 });

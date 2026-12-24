@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { usesAuthProxy } from '../../auth/resolver.ts';
 import { findProjectRoot } from '../../config/loader.ts';
 import { isInsideDir } from '../../config/project-files.ts';
 import { buildContainerSpec, randomSuffix } from '../../container/builder.ts';
@@ -193,7 +194,7 @@ export default defineCommand({
       // detach behavior. Proxy-backed containers need ccpod-owned cancellation
       // so their owned ID is stopped before the per-run proxy is torn down.
       const forwarding =
-        !tty || config.auth.type === 'proxy'
+        !tty || usesAuthProxy(config.auth)
           ? installSignalForwarding()
           : undefined;
       // A headless run gets a container of its own, so it can run next to an
@@ -235,7 +236,7 @@ export default defineCommand({
       // Proxy mode: the proxy just stopped. If the user detached
       // (Ctrl-P Ctrl-Q) rather than exiting, the container is still running
       // but can no longer reach the API.
-      if (config.auth.type === 'proxy' && tty) {
+      if (usesAuthProxy(config.auth) && tty) {
         const { stdout } = await dockerExec([
           'inspect',
           '--format',

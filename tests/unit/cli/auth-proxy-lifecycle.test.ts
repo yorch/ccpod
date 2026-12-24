@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock, spyOn } from 'bun:test';
 import type { ContainerSpec } from '../../../src/container/builder.ts';
 import type { RunnerDeps } from '../../../src/container/runner.ts';
 
@@ -13,6 +13,7 @@ const runtimeExec = mock(async (args: string[]) => {
     ? { exitCode: 0, stderr: '', stdout: '172.17.0.1 ' }
     : { exitCode: 1, stderr: 'not found', stdout: '' };
 });
+let proxyOptions: object = {};
 let unavailableHost: string | null = null;
 const boundHosts: (string | undefined)[] = [];
 mock.module('../../../src/runtime/docker.ts', () => ({
@@ -27,7 +28,10 @@ mock.module('../../../src/auth/proxy.ts', () => ({
   AuthProxy: class {
     address = 'http://127.0.0.1:1234';
     resolvedPort = 1234;
-    constructor(private readonly opts: { hostname?: string }) {}
+    keyRefused = true;
+    constructor(private readonly opts: { hostname?: string }) {
+      proxyOptions = opts;
+    }
 
     async start() {
       lifecycle.push('proxy:start');
@@ -154,6 +158,39 @@ describe('withAuthProxy owned-container lifecycle', () => {
       lifecycle.indexOf('proxy:stop'),
     );
     expect(lifecycle.at(-1)).toBe('proxy:stop');
+  });
+});
+
+describe('auth.viaProxy', () => {
+  it('hands key and gateway to the proxy only, and reports a refused key', async () => {
+    process.env.CCPOD_TEST_KEY = 'sk-SECRET';
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const config = {
+        auth: { keyEnv: 'CCPOD_TEST_KEY', type: 'api-key', viaProxy: true },
+        env: { ANTHROPIC_BASE_URL: 'https://gw.example/a' },
+        services: {},
+      } as unknown as Parameters<typeof withAuthProxy>[0];
+      const injected = await withAuthProxy(config, true, async (p) => p);
+      expect(proxyOptions).toMatchObject({
+        apiKey: 'sk-SECRET',
+        apiUpstream: 'https://gw.example/a',
+      });
+      expect(injected?.baseUrl).toBe('http://host.docker.internal:1234');
+      expect(JSON.stringify(injected)).not.toContain('SECRET');
+      const message = String(error.mock.calls);
+      expect(message).toContain('gw.example refused the API key from CCPOD_');
+      expect(message).not.toContain('SECRET');
+      // Joining a running container needs neither.
+      delete process.env.CCPOD_TEST_KEY;
+      expect(await withAuthProxy(config, false, async (p) => p)).toBeNull();
+      await expect(withAuthProxy(config, true, async () => 0)).rejects.toThrow(
+        /needs an API key/,
+      );
+    } finally {
+      delete process.env.CCPOD_TEST_KEY;
+      error.mockRestore();
+    }
   });
 });
 

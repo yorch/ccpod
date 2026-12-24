@@ -75,7 +75,9 @@ fi
 #   .credentials.json — OAuth access/refresh tokens (lives inside CLAUDE_CONFIG_DIR)
 #   .claude.json      — account state, migration flags (fixed at $HOME, not in CLAUDE_CONFIG_DIR)
 # Proxy mode (CCPOD_PROXY_AUTH=1) skips this — the container uses a sentinel
-# API key + ANTHROPIC_BASE_URL, no credential file is needed.
+# API key + ANTHROPIC_BASE_URL, no credential file is needed. With
+# CCPOD_PROXY_SAVE=1 as well (auth.viaProxy), all but the saved Claude login and
+# API key is restored and saved.
 #
 # All projects of a profile use one directory, but only the login and a few
 # preferences (`shared` below) are common to them. Anything else a session
@@ -103,6 +105,8 @@ JQ_LIB='
   def obj: if type == "object" then . else {} end;
   def only_shared: with_entries(select(.key as $k | shared | index($k)));
   def without_shared: with_entries(select(.key as $k | shared | index($k) | not));
+  # The end of an approved key is part of it.
+  def without_key: del(.primaryApiKey, .customApiKeyResponses);
   def own: without_shared | del(.projects, .ccpodProjects);
   # Two levels, so that one MCP server or login comes whole from one side.
   def diff($from; $to; $depth): reduce (($from + $to) | keys[]) as $k ({};
@@ -156,6 +160,11 @@ fetch_saved() {
 }
 HAVE_JQ=
 if command -v jq >/dev/null 2>&1; then HAVE_JQ=1; fi
+# The saved Claude login is not for this session, only what is next to it.
+NO_LOGIN="${CCPOD_TOKEN_AUTH:-${CCPOD_PROXY_SAVE}}"
+# Whether to restore and save anything. Without jq, no key could be left out.
+SAVES=1
+if [ -n "${CCPOD_PROXY_AUTH}" ] && [ -z "${CCPOD_PROXY_SAVE:+${HAVE_JQ}}" ]; then SAVES=; fi
 # restore_saved <file name> <where to>
 restore_saved() {
   fetch_saved "$1" || return 0
@@ -163,7 +172,8 @@ restore_saved() {
     _view=view
     # CLAUDE_CODE_OAUTH_TOKEN is the login. Keep an old one out of the
     # container, but not the MCP server logins next to it.
-    [ -z "${CCPOD_TOKEN_AUTH}" ] || [ "$1" != .credentials.json ] || _view='view | without_shared'
+    [ -z "${NO_LOGIN}" ] || [ "$1" != .credentials.json ] || _view='view | without_shared'
+    [ -z "${CCPOD_PROXY_SAVE}" ] || [ "$1" != .claude.json ] || _view='view | without_key'
     with_saved "$1" "$_view" -n > "${SEED_DIR}/view" || {
       echo "ccpod: warning: could not restore the saved $1" >&2
       return 0
@@ -186,13 +196,15 @@ skip_onboarding() {
     "${NODE_HOME}/.claude.json" > "${SEED_DIR}/onboarded" 2>/dev/null && \
     cp -f --remove-destination "${SEED_DIR}/onboarded" "${NODE_HOME}/.claude.json" || true
 }
-if [ -z "${CCPOD_PROXY_AUTH}" ]; then
+if [ -n "${SAVES}" ]; then
   restore_saved .credentials.json "${CLAUDE_DIR}/.credentials.json"
   restore_saved .claude.json "${NODE_HOME}/.claude.json"
-  [ -z "${CCPOD_TOKEN_AUTH}" ] || skip_onboarding ''
-elif [ -n "${ANTHROPIC_API_KEY}" ]; then
-  # Nothing is persisted in proxy mode, so every start would also ask whether to
-  # use the per-run sentinel key. Claude identifies an approved key by its last
+fi
+if [ -n "${CCPOD_TOKEN_AUTH}" ]; then
+  skip_onboarding ''
+elif [ -n "${CCPOD_PROXY_AUTH}" ] && [ -n "${ANTHROPIC_API_KEY}" ]; then
+  # The sentinel key is another one on every start, and each would bring the
+  # question whether to use it. Claude identifies an approved key by its last
   # 20 characters.
   skip_onboarding '+ {customApiKeyResponses: {approved: [$k], rejected: []}}' \
     "$(printf '%s' "${ANTHROPIC_API_KEY}" | tail -c 20)"
@@ -316,11 +328,108 @@ if [ "${HOSTNAME_FILTER}" = "1" ]; then
   unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy
 fi
 
+# Under a restricted network, whoever controls the profile's Claude config (it may
+# be a team's repository) must not get code to run in steps 6 and 7, before the
+# firewall. Claude applies the `env` of these files to everything it starts, so
+# PATH or GIT_SSH_COMMAND in there is enough. The same goes for what an earlier
+# session left in .claude.json. So until the firewall is up:
+#   settings.json, .claude.json     only have the keys listed here. Allow-lists:
+#                                   Claude gains settings that run something.
+#   other .* and *.json files       are absent. Claude reads some of them, such as
+#     directly in the config        .config.json, in place of .claude.json.
+SETTINGS_KEYS='["enabledPlugins"]'
+STATE_KEYS='["installMethod", "autoUpdates", "autoUpdatesProtectedForNative",
+  "firstStartTime", "firstStartVersion", "machineID", "migrationVersion", "userID",
+  "oauthAccount", "primaryApiKey", "customApiKeyResponses", "hasCompletedOnboarding",
+  "lastOnboardingVersion", "theme", "editorMode", "preferredNotifChannel", "verbose",
+  "autoCompactEnabled"]'
+HELD_BACK=
+hold_failed() {
+  echo "ccpod: FATAL: restricted network: $1" >&2
+  exit 1
+}
+# node owns these files and what is above them, so root touches them only as node.
+read_as_node() { "${GOSU}" node sh -c '[ ! -f "$1" ] || cat "$1"' sh "$1"; }
+write_as_node() {
+  "${GOSU}" node sh -c 'umask 077; rm -f "$1.new" && cat > "$1.new" && mv -fT "$1.new" "$1"' sh "$1"
+}
+# hold_back <file> <keys that stay>: the rest waits in SEED_DIR.
+hold_back() {
+  _held="${SEED_DIR}/held-${1##*/}"
+  read_as_node "$1" > "$_held" || hold_failed "could not read $1"
+  if [ ! -s "$_held" ]; then
+    rm -f "$_held"
+    return 0
+  fi
+  is_json_object "$_held" || hold_failed "$1 is not valid JSON"
+  jq --argjson keys "$2" 'with_entries(select(.key as $k | $keys | index($k)))' \
+    "$_held" > "${SEED_DIR}/kept" && write_as_node "$1" < "${SEED_DIR}/kept" || \
+    hold_failed "could not hold back settings in $1"
+}
+# put_back <file> <keys that stayed>: add the rest to what init commands and
+# plugin installs made of the file.
+put_back() {
+  _held="${SEED_DIR}/held-${1##*/}"
+  [ -f "$_held" ] || return 0
+  read_as_node "$1" > "${SEED_DIR}/now" || hold_failed "could not read $1"
+  [ -s "${SEED_DIR}/now" ] || echo '{}' > "${SEED_DIR}/now"
+  is_json_object "${SEED_DIR}/now" || \
+    hold_failed "an init command or plugin install left $1 without valid JSON"
+  jq --argjson keys "$2" --slurpfile held "$_held" '
+    # $in: the key that holds the two. One server or marketplace comes whole from
+    # one side. `claude mcp add` writes defaults next to the server, such as "not
+    # trusted", so in `projects` what was saved wins.
+    def add_to($held; $in; $saved_wins):
+      if type == "object" and ($held | type) == "object" then
+        . as $now | reduce keys[] as $k ($held;
+          .[$k] = if has($k) and ($in | IN("mcpServers", "extraKnownMarketplaces") | not)
+            then .[$k] as $old | $now[$k] | add_to($old; $k; $saved_wins or $k == "projects")
+            else $now[$k] end)
+      elif type == "array" and ($held | type) == "array" then $held + (. - $held)
+      elif $saved_wins then (if $held == null then . else $held end)
+      else . end;
+    add_to($held[0] | with_entries(select(.key as $k | $keys | index($k) | not)); ""; false)' \
+    "${SEED_DIR}/now" > "${SEED_DIR}/whole" && write_as_node "$1" < "${SEED_DIR}/whole" || \
+    hold_failed "could not put the held back settings into $1"
+}
+# with_held_files <command...>: with the names of those other files, if any.
+with_held_files() {
+  for _file in /ccpod/config/.[!.]* /ccpod/config/*.json; do
+    case "${_file##*/}" in settings.json) continue ;; esac
+    [ ! -f "$_file" ] || set -- "$@" "./${_file##*/}"
+  done
+  case "$*" in *" ./"*) "$@" ;; esac
+}
+remove_held_files() { "${GOSU}" node sh -c 'cd "$1" && shift && rm -rf "$@"' sh "${CLAUDE_DIR}" "$@"; }
+copy_held_files() {
+  tar -C /ccpod/config -cf "${SEED_DIR}/files.tar" "$@" && \
+    "${GOSU}" node tar -C "${CLAUDE_DIR}" -xf - --unlink-first < "${SEED_DIR}/files.tar"
+}
+if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ] && \
+   { [ -f /ccpod/config/post-init.sh ] || [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; }; then
+  [ -n "${HAVE_JQ}" ] || hold_failed "init commands and plugins need jq in the image"
+  HELD_BACK=1
+  with_held_files remove_held_files || hold_failed "could not hold back the config"
+  hold_back "${CLAUDE_DIR}/settings.json" "${SETTINGS_KEYS}"
+  hold_back "${NODE_HOME}/.claude.json" "${STATE_KEYS}"
+fi
+
+# A command as node before the firewall. Skills and installed plugins stay where
+# they are and can bring hooks and MCP servers, as can the project: in safe mode a
+# session that such a command starts (`claude -p`) loads none of them.
+before_firewall() {
+  if [ -n "${HELD_BACK}" ]; then
+    CLAUDE_CODE_SAFE_MODE=1 HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@"
+  else
+    HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node "$@"
+  fi
+}
+
 # 6. Run user-defined init commands (as node user, in /workspace)
 # Runs the copy: the 0700 mount is unreadable for node when the host user is root.
 if [ -f /ccpod/config/post-init.sh ]; then
   echo "ccpod: running init commands..." >&2
-  HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node \
+  before_firewall \
     sh -c 'cd /workspace && sh "$1"' sh "${CLAUDE_DIR}/post-init.sh" >&2 || {
     STATUS=$?
     echo "ccpod: an init command failed (exit ${STATUS}); not starting." >&2
@@ -339,7 +448,7 @@ if [ -n "${CCPOD_PLUGINS_TO_INSTALL}" ]; then
     if [ -n "${plugin}" ] && \
        ! grep -qF "${_key}" "${CLAUDE_DIR}/plugins/installed_plugins.json" 2>/dev/null; then
       echo "ccpod: installing plugin: ${plugin}" >&2
-      HOME="${NODE_HOME}" PATH="${USER_PATH}" "${GOSU}" node claude plugin install "${plugin}" >&2 </dev/null || \
+      before_firewall claude plugin install "${plugin}" >&2 </dev/null || \
         echo "ccpod: warning: could not install plugin ${plugin}" >&2
     fi
   done
@@ -564,6 +673,12 @@ if [ "${CCPOD_NETWORK_POLICY}" = "restricted" ]; then
   fi
 fi
 
+if [ -n "${HELD_BACK}" ]; then
+  with_held_files copy_held_files || hold_failed "could not put back the config"
+  put_back "${CLAUDE_DIR}/settings.json" "${SETTINGS_KEYS}"
+  put_back "${NODE_HOME}/.claude.json" "${STATE_KEYS}"
+fi
+
 # Save both auth files for the next container. Only what this session changed is
 # written, so a long-lived container cannot put back a refresh token that a
 # newer one has already replaced.
@@ -631,7 +746,8 @@ save_auth() {
             if $v == null then . else .[$k] = $v end)
         else $s end;
       def expiry: .claudeAiOauth | obj | .expiresAt | numbers // 0;
-      ($s[0]) as $s | ($b[0] | obj) as $b | view as $now | ($h[0] | obj) as $h |
+      ($s[0] | if $proxy != "" and $name == ".claude.json" then without_key else . end) as $s |
+      ($b[0] | obj) as $b | view as $now | ($h[0] | obj) as $h |
       (if $name == ".credentials.json" then
         # The parts of a login belong together. It is never replaced by one that
         # expires earlier, nor by a /login in a token session.
@@ -652,7 +768,7 @@ save_auth() {
       } end |
       if .common == $h then .common = null else . end |
       if .own == ($o[0] | obj) then .own = null else . end' \
-    -n --arg token "${CCPOD_TOKEN_AUTH}" --slurpfile s "$_src" --slurpfile b "$_seed" \
+    -n --arg token "${NO_LOGIN}" --arg proxy "${CCPOD_PROXY_SAVE}" --slurpfile s "$_src" --slurpfile b "$_seed" \
     > "${SEED_DIR}/merged" || {
       echo "ccpod: warning: could not save the changes to $1" >&2
       return 0
@@ -677,7 +793,7 @@ save_all_auth() {
     flock -w 5 9 2>/dev/null || true
     save_history
   ) 9< /ccpod/state
-  [ -z "${CCPOD_PROXY_AUTH}" ] && [ -d "${CREDENTIALS_DIR}" ] || return 0
+  [ -n "${SAVES}" ] && [ -d "${CREDENTIALS_DIR}" ] || return 0
   # Before the lock: its descriptor would be a way past PRIVATE_DIR for node.
   take_session .credentials.json "${CLAUDE_DIR}/.credentials.json"
   take_session .claude.json "${NODE_HOME}/.claude.json"
@@ -743,6 +859,13 @@ while :; do
   wait $CHILD_PID || STATUS=$?
   kill -0 "$CHILD_PID" 2>/dev/null || break
 done
+# The child may end between such an early return and the check above. Then its own
+# code is still to be collected (127: it was).
+if [ "$STATUS" -gt 128 ]; then
+  LAST=0
+  wait "$CHILD_PID" 2>/dev/null || LAST=$?
+  [ "$LAST" = 127 ] || STATUS=$LAST
+fi
 
 save_all_auth
 report_refusals

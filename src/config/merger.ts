@@ -61,29 +61,35 @@ function classifyIpv6(ip: string): Ipv6Kind {
   return 'other';
 }
 
-function sanitizeProjectServices(
-  services: Record<string, ServiceConfig>,
-): Record<string, ServiceConfig> {
-  const out: Record<string, ServiceConfig> = {};
+/** For services that this machine's user has not written: a project's, a team's. */
+export function sanitizeServices<T extends ServiceConfig>(
+  services: Record<string, T>,
+  owner: 'Project' | 'Shared',
+): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const [name, svc] of Object.entries(services)) {
     const volumes = (svc.volumes ?? []).map((v) => {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*:/.test(v)) {
         throw new Error(
-          `Project service '${name}' volume '${v}' is not a named volume. ` +
-            'Host-path mounts from project config require profile-level ' +
-            'allowProjectHostMounts: true.',
+          `${owner} service '${name}' volume '${v}' is not a named volume. ` +
+            (owner === 'Project'
+              ? 'Host-path mounts from project config require profile-level ' +
+                'allowProjectHostMounts: true.'
+              : 'Only a service in profile.yml can mount host paths.'),
         );
       }
       if (/^ccpod-/i.test(v)) {
         throw new Error(
-          `Project service '${name}' volume '${v}' uses the reserved 'ccpod-' ` +
+          `${owner} service '${name}' volume '${v}' uses the reserved 'ccpod-' ` +
             'name prefix (it could mount ccpod-managed volumes such as plugin installs). ' +
             'Rename the volume.',
         );
       }
       return v;
     });
-    const ports = (svc.ports ?? []).map((p) => sanitizePort(name, p));
+    const ports = (svc.ports ?? []).map((p) =>
+      sanitizePort(`${owner} service '${name}'`, p),
+    );
     out[name] = { ...svc, ports, volumes };
   }
   return out;
@@ -116,15 +122,16 @@ function warnReplacedServices(
 }
 
 // A sidecar has a network of its own, without the restrictions, so a project
-// must not get access to one by declaring it. For the profile's own services
-// the profile owner has declared both.
-function withServiceAccess(
-  network: ProfileConfig['network'],
-  services: Record<string, ServiceConfig>,
+// must not get one by declaring it. Blocking the way to it is not enough: it
+// could connect to the Claude container, which answers. So it does not start,
+// unless the profile lists its name.
+function dropUnlistedServices(
+  profile: ProfileConfig,
   projectServices: Record<string, ServiceConfig>,
-): ProfileConfig['network'] {
-  if (network.policy !== 'restricted') {
-    return network;
+  strategy: ProjectConfig['merge'],
+): Record<string, ServiceConfig> {
+  if (profile.network.policy !== 'restricted') {
+    return projectServices;
   }
   for (const name of Object.keys(projectServices)) {
     // `pypi.org` would be on the list, but mean the internet host.
@@ -133,27 +140,88 @@ function withServiceAccess(
         `Project service '${name}' has a name that could be an internet host. The profile restricts the network, so use a name without dots.`,
       );
     }
-    if (!network.allow.includes(name)) {
-      console.warn(
-        `Warning: the profile restricts the network, so the container cannot reach the project's service '${name}'. ` +
-          `To allow it, add '${name}' to network.allow in the profile. Sidecars themselves have unrestricted network access.`,
+  }
+  const unlisted = unlistedProjectServices(profile, {
+    services: projectServices,
+  });
+  const listed = Object.fromEntries(
+    Object.entries(projectServices).filter(
+      ([name]) => !unlisted.includes(name),
+    ),
+  );
+  const keepsProfiles =
+    strategy !== 'override' || Object.keys(listed).length === 0;
+  for (const name of unlisted) {
+    console.warn(
+      `Warning: the profile restricts the network, so the project's service '${name}' is not started: sidecars have unrestricted network access. ` +
+        (keepsProfiles && Object.hasOwn(profile.services, name)
+          ? "The profile's own service of that name is used instead. "
+          : '') +
+        `To allow the project's, add '${name}' to network.allow in the profile.`,
+    );
+  }
+  return listed;
+}
+
+/** Services of the project that only `network.allow` keeps from starting. */
+export function unlistedProjectServices(
+  profile: ProfileConfig,
+  project: Pick<ProjectConfig, 'services'> | null,
+): string[] {
+  return profile.network.policy === 'restricted' &&
+    profile.allowProjectServices &&
+    !profile.isolation
+    ? Object.keys(project?.services ?? {}).filter(
+        (name) => !profile.network.allow.includes(name),
+      )
+    : [];
+}
+
+/**
+ * Docker's DNS ignores case, so `DB` would also answer for `db`. `services` are
+ * the ones that `owner` declares, or has the last word on; `others` those they
+ * are combined with.
+ */
+export function assertDistinctServiceNames(
+  owner: 'Profile' | 'Project' | 'Shared',
+  services: Record<string, unknown>,
+  others: Record<string, unknown> = {},
+): void {
+  const seen = new Map(
+    Object.keys(others).map((name) => [name.toLowerCase(), name]),
+  );
+  for (const name of Object.keys(services)) {
+    const other = seen.get(name.toLowerCase());
+    if (other !== undefined && other !== name) {
+      throw new Error(
+        `${owner} service '${name}' differs from the service '${other}' only in upper and lower case, which Docker's DNS ignores. Rename one of them, or use exactly the same name.`,
       );
     }
+    seen.set(name.toLowerCase(), name);
   }
-  const own = Object.keys(services).filter(
-    (name) => !Object.hasOwn(projectServices, name),
-  );
-  return { ...network, allow: [...new Set([...network.allow, ...own])] };
 }
 
-function portError(serviceName: string, spec: string, detail: string): Error {
+// For the profile's own services the profile owner has declared both.
+function withServiceAccess(
+  network: ProfileConfig['network'],
+  services: Record<string, ServiceConfig>,
+): ProfileConfig['network'] {
+  return network.policy === 'restricted'
+    ? {
+        ...network,
+        allow: [...new Set([...network.allow, ...Object.keys(services)])],
+      }
+    : network;
+}
+
+function portError(service: string, spec: string, detail: string): Error {
   return new Error(
-    `Project service '${serviceName}' port '${spec}' ${detail}; ` +
-      `project service ports may only bind ${ALLOWED_HOSTS_MSG}.`,
+    `${service} port '${spec}' ${detail}; ` +
+      `its ports may only bind ${ALLOWED_HOSTS_MSG}.`,
   );
 }
 
-function sanitizePort(serviceName: string, spec: string): string {
+function sanitizePort(service: string, spec: string): string {
   // Bracketed IPv6 host: [ip]:host:container. Match this first because its
   // colons would otherwise fool a naive split-by-colon.
   const bracketed = spec.match(/^\[([^\]]+)\]:(.+)$/);
@@ -163,17 +231,17 @@ function sanitizePort(serviceName: string, spec: string): string {
       case 'loopback':
         return spec;
       case 'wildcard':
-        throw portError(serviceName, spec, 'binds to all IPv6 interfaces');
+        throw portError(service, spec, 'binds to all IPv6 interfaces');
       default:
-        throw portError(serviceName, spec, `binds to ${ip}`);
+        throw portError(service, spec, `binds to ${ip}`);
     }
   }
   const parts = spec.split(':');
   if (parts.length === 1) {
-    throw portError(serviceName, spec, 'would publish on all interfaces');
+    throw portError(service, spec, 'would publish on all interfaces');
   }
   if (parts.length > 3) {
-    throw portError(serviceName, spec, 'is not a valid port mapping');
+    throw portError(service, spec, 'is not a valid port mapping');
   }
   // Each side is `N` or `N-M`; the container side may carry /tcp|/udp|/sctp.
   const inRange = (n: string) => Number(n) >= 1 && Number(n) <= 65535;
@@ -197,16 +265,12 @@ function sanitizePort(serviceName: string, spec: string): string {
       isPortRange(parts[hostIdx + 1], true)
     )
   ) {
-    throw portError(
-      serviceName,
-      spec,
-      'has a non-numeric or out-of-range port',
-    );
+    throw portError(service, spec, 'has a non-numeric or out-of-range port');
   }
   if (parts.length === 3) {
     const ip = parts[0] ?? '';
     if (!ALLOWED_IPV4_HOSTS.has(ip)) {
-      throw portError(serviceName, spec, `binds to ${ip || '0.0.0.0'}`);
+      throw portError(service, spec, `binds to ${ip || '0.0.0.0'}`);
     }
     return spec;
   }
@@ -251,18 +315,21 @@ export function mergeConfigs(
     pluginIsolation: profile.pluginIsolation,
     plugins: profile.plugins,
     profileName: profile.name,
+    resources: profile.resources,
+    security: profile.security,
     ssh: profile.ssh,
     state: overrides.state ?? profile.state,
     stateIsolation: profile.stateIsolation,
   };
 
+  assertDistinctServiceNames('Profile', profile.services);
   if (profile.isolation) {
     return {
       ...base,
       autoDetectMcp: profile.ports.autoDetectMcp,
       claudeArgs: profile.claudeArgs,
       init: profile.init,
-      network: withServiceAccess(profile.network, profile.services, {}),
+      network: withServiceAccess(profile.network, profile.services),
       ports: parsePorts(profile.ports.list ?? []),
       services: profile.services,
     };
@@ -279,6 +346,15 @@ export function mergeConfigs(
       'Warning: project .ccpod.yml declares network settings, but network ' +
         'policy is controlled by the profile only — ignoring them.',
     );
+  }
+
+  // What confines the container is not for the project in it to change.
+  for (const key of ['resources', 'security'] as const) {
+    if (project?.[key] !== undefined) {
+      console.warn(
+        `Warning: project .ccpod.yml declares ${key}, which only the profile controls — ignoring it.`,
+      );
+    }
   }
 
   const autoDetectMcp =
@@ -307,7 +383,12 @@ export function mergeConfigs(
     } else {
       projectServices = profile.allowProjectHostMounts
         ? (project.services ?? {})
-        : sanitizeProjectServices(project.services ?? {});
+        : sanitizeServices(project.services ?? {}, 'Project');
+      projectServices = dropUnlistedServices(
+        profile,
+        projectServices,
+        strategy,
+      );
     }
   }
   if (strategy === 'deep') {
@@ -325,6 +406,7 @@ export function mergeConfigs(
     strategy === 'override' && Object.keys(projectServices).length > 0
       ? projectServices
       : { ...profile.services, ...projectServices };
+  assertDistinctServiceNames('Project', services);
 
   const claudeArgs = mergeClaudeArgs(profile, project);
 
@@ -346,7 +428,7 @@ export function mergeConfigs(
     autoDetectMcp,
     claudeArgs,
     init,
-    network: withServiceAccess(profile.network, services, projectServices),
+    network: withServiceAccess(profile.network, services),
     ports,
     services,
   };

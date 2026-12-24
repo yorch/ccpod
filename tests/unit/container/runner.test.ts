@@ -1052,6 +1052,11 @@ describe('forceRemoveOwnedContainers', () => {
 
 describe('forced exit of a container that can hold a login', () => {
   it('asks it to stop instead of killing it before the login is saved', async () => {
+    // Tests before this one can leave containers registered.
+    forceRemoveOwnedContainers(
+      () => {},
+      () => {},
+    );
     const ownedId = 'd'.repeat(64);
     const { deps, spawnMock } = makeDeps([
       { exitCode: 1, stderr: 'No such container', stdout: '' },
@@ -1291,6 +1296,116 @@ describe('security options', () => {
 
   it('omits --security-opt when the spec has none', async () => {
     expect(await runArgs(makeSpec())).not.toContain('--security-opt');
+  });
+
+  it('drops all capabilities before adding some', async () => {
+    const args = (
+      await runArgs(makeSpec({ capAdd: ['CHOWN'], capDrop: ['ALL'] }))
+    ).join(' ');
+    expect(args).toContain('--cap-drop ALL --cap-add CHOWN');
+  });
+
+  it('passes the limits that are set', async () => {
+    const all = await runArgs(
+      makeSpec({ resources: { cpus: 1.5, memory: '4g', pids: 500 } }),
+    );
+    expect(all.join(' ')).toContain('--memory 4g --cpus 1.5 --pids-limit 500');
+    const none = (
+      await runArgs(makeSpec({ resources: { pids: 'unlimited' } }))
+    ).join(' ');
+    expect(none).not.toMatch(/--memory|--cpus|--pids-limit/);
+  });
+});
+
+describe('a container that its limits stop', () => {
+  const absent = { exitCode: 1, stderr: 'No such container', stdout: '' };
+  const resources = { cpus: 64, memory: '4g' };
+  const messages = async (exitCode: number, limits = resources) => {
+    const { deps, spawnMock } = makeDeps([absent]);
+    spawnMock.mockImplementation(async () => exitCode);
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await runContainer(makeSpec({ resources: limits }), deps)).toBe(
+        exitCode,
+      );
+      return error.mock.calls.join('\n');
+    } finally {
+      error.mockRestore();
+    }
+  };
+
+  it('points at the profile when docker run fails', async () => {
+    expect(await messages(125)).toContain('resources: cpus: 64, memory: 4g');
+    // The default says nothing about why Docker refused.
+    for (const pids of [undefined, 4096, 'unlimited']) {
+      expect(await messages(125, { pids } as never)).toBe('');
+    }
+    expect(await messages(1)).toBe('');
+  });
+
+  it('mentions the default when the error is about it', async () => {
+    const spec = makeSpec({ proxyAuth: true, resources: { pids: 4096 } });
+    const failing = (stderr: string) =>
+      runContainer(
+        spec,
+        makeDeps([absent, { exitCode: 1, stderr, stdout: '' }]).deps,
+      );
+    await expect(failing('pids cgroup is not mounted')).rejects.toThrow(
+      /pids: 4096, the default; 'unlimited'/,
+    );
+    await expect(failing('name in use')).rejects.not.toThrow(/pids/);
+
+    const { deps } = makeDeps(
+      [
+        absent,
+        { exitCode: 0, stderr: '', stdout: 'a'.repeat(64) },
+        { exitCode: 0, stderr: '', stdout: 'created' },
+        { exitCode: 0, stderr: '', stdout: 'runc: cannot set pids.max' },
+        { exitCode: 0, stderr: '', stdout: '' },
+      ],
+      128,
+    );
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runContainer(
+        makeSpec({ resources: { pids: 4096 }, tty: false }),
+        deps,
+        new AbortController().signal,
+      );
+      expect(error.mock.calls.join()).toContain('pids: 4096, the default');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('names the memory limit when the session was killed', async () => {
+    expect(await messages(137)).toContain('resources.memory: 4g');
+    expect(await messages(137, { cpus: 1 } as typeof resources)).toBe('');
+  });
+
+  it('points at the profile when docker create fails, and shows its warnings', async () => {
+    const spec = makeSpec({ proxyAuth: true, resources });
+    const failing = makeDeps([
+      absent,
+      { exitCode: 1, stderr: 'range of CPUs is from 0.01 to 4', stdout: '' },
+    ]);
+    await expect(runContainer(spec, failing.deps)).rejects.toThrow(
+      /range of CPUs.*\n.*resources: cpus: 64/,
+    );
+
+    const id = 'a'.repeat(64);
+    const ignoring = makeDeps([
+      absent,
+      { exitCode: 0, stderr: 'WARNING: Limitation discarded.', stdout: id },
+      { exitCode: 0, stderr: '', stdout: 'exited' },
+    ]);
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runContainer(spec, ignoring.deps);
+      expect(error.mock.calls.join()).toContain('Limitation discarded');
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

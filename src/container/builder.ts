@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { relative, sep } from 'node:path';
+import { secretFilePath, usesAuthProxy } from '../auth/resolver.ts';
 import {
   CONTAINER_CONFIG_DIR,
   CONTAINER_CREDENTIALS_DIR,
@@ -13,7 +14,9 @@ import { pluginsVolumeName, type VolumeSpec } from '../plugins/volume.ts';
 import { getCredentialsDir, getStateDir } from '../profile/manager.ts';
 import type { ResolvedConfig } from '../types/index.ts';
 import { VERSION } from '../version.ts';
+import type { Limits } from './limits.ts';
 import { hostBind } from './mounts.ts';
+import { containerPrivileges, type Privileges } from './privileges.ts';
 import { sshAccess } from './ssh.ts';
 
 export const LABEL_PROFILE = 'ccpod.profile';
@@ -40,6 +43,7 @@ const ANTHROPIC_HOSTS: Record<ResolvedConfig['auth']['type'], string[]> = {
   // Never refreshed, so no login hosts.
   'oauth-token': ['api.anthropic.com'],
   // The host-side proxy talks to the API; the container only needs the proxy.
+  // The same goes for `viaProxy`.
   proxy: [],
 };
 
@@ -60,11 +64,10 @@ export interface BuildSpecOptions {
   stdin?: boolean;
 }
 
-export interface ContainerSpec {
+export interface ContainerSpec extends Privileges {
   autoRemove?: boolean;
   /** `-v` or `--mount` values, see mounts.ts. */
   binds: string[];
-  capAdd?: string[];
   cmd?: string[];
   env: string[];
   // Shell mode only: name of the main (claude) container to `docker exec`
@@ -78,15 +81,14 @@ export interface ContainerSpec {
   /** Created, with its labels, before the container. */
   pluginsVolume?: VolumeSpec;
   portBindings: Record<string, Array<{ HostPort: string; HostIp?: string }>>;
-  // When true, the entrypoint skips copying .credentials.json (proxy mode
-  // uses a sentinel API key + ANTHROPIC_BASE_URL, no credential file).
+  // The container depends on the auth proxy of this ccpod process: it has a
+  // sentinel API key + ANTHROPIC_BASE_URL instead of the credential.
   proxyAuth?: boolean;
+  resources?: Limits;
   // Secret env vars (resolved credential + user-forwarded values). Passed to
   // the container as bare `-e KEY` flags and supplied to docker via its own
   // environment, so the values never land in the run command line.
   secretEnv: Record<string, string>;
-  // Extra `--security-opt` values (e.g. `no-new-privileges` under restricted).
-  securityOpt?: string[];
   tmpfs?: Record<string, string>;
   tty: boolean;
   workingDir: string;
@@ -155,6 +157,18 @@ function hostIds(projectDir: string): { gid: number; uid: number } | null {
   return null;
 }
 
+/** The path of an existing key file relative to `dir`, if it is in there. */
+function keyFileBelow(dir: string, keyFile?: string): string | undefined {
+  if (!keyFile) {
+    return undefined;
+  }
+  const path = secretFilePath(keyFile);
+  const rel = relative(dir, path);
+  return existsSync(path) && rel !== '' && rel.split(sep)[0] !== '..'
+    ? rel
+    : undefined;
+}
+
 // Defense-in-depth: the resolver already blocks CCPOD_* and DOCKER_* from
 // project env. A CCPOD_* could override the control vars ccpod sets itself
 // (docker's last `-e` wins), and a DOCKER_* (e.g. DOCKER_HOST) would redirect
@@ -183,7 +197,7 @@ function hostnameFilterEnv(
   const direct = allowed.filter((host) => services.includes(host));
   const names = allowed.filter((host) => !services.includes(host));
   const noProxy = ['localhost', '127.0.0.1', '::1', ...services];
-  if (config.auth.type === 'proxy') {
+  if (usesAuthProxy(config.auth)) {
     noProxy.push('host.docker.internal');
   }
   const proxyEnv: Record<string, string> = {
@@ -229,7 +243,12 @@ export function buildContainerSpec(
     ? `${defaultName}-s-${opts.session}`
     : defaultName;
   const credentialsDir = getCredentialsDir(config.profileName);
-  const isProxyAuth = config.auth.type === 'proxy';
+  const isProxyAuth = usesAuthProxy(config.auth);
+  // With an API key, only the key stays outside: MCP servers, their logins and
+  // preferences are saved as usual. Older images cannot do that.
+  const savesSession = config.auth.viaProxy
+    ? config.privateCredentials === true
+    : !isProxyAuth;
 
   const binds = [
     hostBind(projectDir, CONTAINER_WORKSPACE, 'rw'),
@@ -239,16 +258,19 @@ export function buildContainerSpec(
   // Proxy mode doesn't use a credential file — the sentinel API key and
   // ANTHROPIC_BASE_URL are injected as env vars. Skip the credentials mount
   // so no OAuth tokens enter the container.
-  if (!isProxyAuth) {
-    binds.push(
-      hostBind(
-        credentialsDir,
-        config.privateCredentials
-          ? CONTAINER_CREDENTIALS_DIR
-          : CONTAINER_LEGACY_CREDENTIALS_DIR,
-        'rw',
-      ),
-    );
+  if (savesSession) {
+    const target = config.privateCredentials
+      ? CONTAINER_CREDENTIALS_DIR
+      : CONTAINER_LEGACY_CREDENTIALS_DIR;
+    binds.push(hostBind(credentialsDir, target, 'rw'));
+    // The key file is usually in that directory. Not even root in the container
+    // needs it.
+    const hidden = config.auth.viaProxy
+      ? keyFileBelow(credentialsDir, config.auth.keyFile)
+      : undefined;
+    if (hidden) {
+      binds.push(hostBind('/dev/null', `${target}/${hidden}`, 'ro'));
+    }
   }
 
   const ssh = sshAccess(config.ssh);
@@ -318,7 +340,7 @@ export function buildContainerSpec(
   const secretEnv = stripControlEnv(config.env);
   // Proxy injection happens here (after the CCPOD_*/DOCKER_* strip above) so
   // callers never have to mutate a built spec. The container runs claude in
-  // API-key mode with the sentinel key; the proxy swaps in the real token.
+  // API-key mode with the sentinel key; the proxy swaps in the real credential.
   if (opts.proxy) {
     secretEnv.ANTHROPIC_BASE_URL = opts.proxy.baseUrl;
     secretEnv.ANTHROPIC_API_KEY = opts.proxy.sentinelKey;
@@ -345,6 +367,9 @@ export function buildContainerSpec(
 
   if (isProxyAuth) {
     env.push('CCPOD_PROXY_AUTH=1');
+    if (savesSession) {
+      env.push('CCPOD_PROXY_SAVE=1');
+    }
   }
   if (config.auth.type === 'oauth-token') {
     env.push('CCPOD_TOKEN_AUTH=1');
@@ -354,20 +379,15 @@ export function buildContainerSpec(
     env.push(`CCPOD_PLUGINS_TO_INSTALL=${config.plugins.join(',')}`);
   }
 
-  const capAdd: string[] = [];
-  const securityOpt: string[] = [];
-  if (config.network.policy === 'restricted') {
-    capAdd.push('NET_ADMIN');
-    // The firewall is set up by root before dropping to `node`; forbid any
-    // later privilege gain (setuid binaries) from undoing that boundary.
-    securityOpt.push('no-new-privileges');
+  const restricted = config.network.policy === 'restricted';
+  if (restricted) {
     env.push('CCPOD_NETWORK_POLICY=restricted');
     // Proxy mode also needs the host-side auth proxy, but only on its one
     // port — the entrypoint derives that from ANTHROPIC_BASE_URL (see
     // CCPOD_PROXY_AUTH) instead of whitelisting the whole host gateway here.
     const allowed = [
       ...new Set([
-        ...ANTHROPIC_HOSTS[config.auth.type],
+        ...(isProxyAuth ? [] : ANTHROPIC_HOSTS[config.auth.type]),
         ...config.network.allow,
       ]),
     ];
@@ -396,8 +416,7 @@ export function buildContainerSpec(
       [LABEL_VERSION]: VERSION,
       [LABEL_WORKDIR]: projectDir,
     },
-    ...(capAdd.length > 0 ? { capAdd } : {}),
-    ...(securityOpt.length > 0 ? { securityOpt } : {}),
+    ...containerPrivileges(config.security?.privileges, restricted),
     // Unique: sharing one would end the second command with the first.
     name:
       mode === 'shell' ? `${defaultName}-shell-${randomSuffix()}` : mainName,
@@ -408,6 +427,7 @@ export function buildContainerSpec(
     // would block a later `ccpod run` with "port is already allocated".
     portBindings: mode === 'shell' ? {} : portBindings,
     ...(isProxyAuth ? { proxyAuth: true } : {}),
+    resources: config.resources,
     secretEnv,
     tty,
     workingDir: containerWorkdir(projectDir, opts.cwd ?? projectDir),

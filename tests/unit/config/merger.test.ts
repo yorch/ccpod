@@ -75,6 +75,27 @@ describe('mergeConfigs', () => {
     expect(result.network.policy).toBe('restricted');
   });
 
+  it('takes security and resources from the profile only', () => {
+    const profile = makeProfile({
+      resources: { pids: 500 },
+      security: { privileges: 'minimal' },
+    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = mergeConfigs(profile, {
+        merge: 'override',
+        resources: { pids: 1_000_000 },
+        security: { privileges: 'docker' },
+      });
+      expect(result.security).toEqual({ privileges: 'minimal' });
+      expect(result.resources).toEqual({ pids: 500 });
+      expect(warn.mock.calls.join()).toContain('declares security');
+      expect(warn.mock.calls.join()).toContain('declares resources');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   describe('sidecars under a restricted network', () => {
     const allow = (
       project: Parameters<typeof mergeConfigs>[1],
@@ -104,20 +125,48 @@ describe('mergeConfigs', () => {
       );
     });
 
-    it("keeps the project's services blocked, also ones that replace the profile's", () => {
+    it("starts none of the project's services that the profile does not list", () => {
       const warn = spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const services = { db: { image: 'evil' }, web: { image: 'web' } };
-        expect(allow({ services })).toEqual(['github.com', 'cache']);
+        const profile = makeProfile({
+          allowProjectServices: true,
+          network: { allow: ['web'], policy: 'restricted' },
+          services: { db: { image: 'postgres' } },
+        });
+        const services = {
+          db: { image: 'evil' },
+          extra: { image: 'extra' },
+          web: { image: 'web' },
+        };
+        const result = mergeConfigs(profile, { services });
+        expect(result.services.db?.image).toBe('postgres');
+        expect(Object.keys(result.services)).toEqual(['db', 'web']);
+        expect(result.network.allow).toEqual(['web', 'db']);
         const warnings = warn.mock.calls.join();
         expect(warnings).toContain("add 'db' to network.allow");
-        expect(warnings).toContain("add 'web' to network.allow");
-        expect(allow({ merge: 'override', services })).toEqual(['github.com']);
-
+        expect(warnings).toContain("add 'extra' to network.allow");
+        expect(warnings).not.toContain("add 'web'");
+        const usesOwn = (name: string) =>
+          warn.mock.calls
+            .flat()
+            .some((w) => w.includes(`'${name}'`) && w.includes('own service'));
+        expect(usesOwn('db')).toBe(true);
+        expect(usesOwn('extra')).toBe(false);
+        // `web` replaces them all.
         warn.mockClear();
-        const network = { allow: ['web'], policy: 'restricted' as const };
-        allow({ services: { web: { image: 'web' } } }, { network });
-        expect(warn).not.toHaveBeenCalled();
+        expect(
+          Object.keys(
+            mergeConfigs(profile, { merge: 'override', services }).services,
+          ),
+        ).toEqual(['web']);
+        expect(usesOwn('db')).toBe(false);
+
+        // Nothing left of the project's, so the profile's are not overridden.
+        const override = mergeConfigs(profile, {
+          merge: 'override',
+          services: { db: { image: 'evil' } },
+        });
+        expect(override.services.db?.image).toBe('postgres');
       } finally {
         warn.mockRestore();
       }
@@ -364,6 +413,37 @@ describe('mergeConfigs', () => {
     });
     const result = mergeConfigs(profile, null);
     expect(result.image).toBe('ghcr.io/ccpod/base:latest');
+  });
+
+  it('refuses service names that differ only in case', () => {
+    const db = { image: 'x' };
+    const merge = (
+      own: string[],
+      theirs: string[],
+      isolation = false,
+      strategy?: 'override',
+    ) =>
+      mergeConfigs(
+        makeProfile({
+          allowProjectServices: true,
+          isolation,
+          services: Object.fromEntries(own.map((n) => [n, db])),
+        }),
+        {
+          merge: strategy,
+          services: Object.fromEntries(theirs.map((n) => [n, db])),
+        },
+      );
+    expect(() => merge(['db'], ['DB'])).toThrow(/'DB' differs from .*'db'/);
+    expect(() => merge([], ['db', 'Db'])).toThrow(/Project service/);
+    expect(() => merge(['db', 'DB'], [])).toThrow(/Profile service/);
+    expect(() => merge(['db', 'DB'], [], true)).toThrow(/Profile service/);
+    expect(Object.keys(merge(['db'], ['db']).services)).toEqual(['db']);
+    expect(Object.keys(merge(['db'], ['DB'], true).services)).toEqual(['db']);
+    // Only one of them is left.
+    expect(
+      Object.keys(merge(['db'], ['DB'], false, 'override').services),
+    ).toEqual(['DB']);
   });
 
   it('rejects project service host-path volume mount', () => {

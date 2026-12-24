@@ -67,6 +67,7 @@ auth:
   type: api-key              # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY  # env var to read key from
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be a regular file under ~/.ccpod (symlinks rejected)
+  # viaProxy: true           # keep the key on the host; a local proxy adds it to requests
 
 state: ephemeral             # "ephemeral" (default) | "persistent"
 
@@ -123,7 +124,7 @@ env:
   # the profile lists them in allowProjectEnvForward.
 ```
 
-> **Trust boundary:** a repo's `.ccpod.yml` is untrusted. `network:` is owned by the profile (a project's `network:` is ignored with a warning), project `services:` and `init:` are ignored unless the profile sets `allowProjectServices` / `allowProjectInit`, project `claudeArgs:` are limited to a few harmless flags unless it sets `allowProjectClaudeArgs`, and `profile:` needs your one-time approval. See [Project config](https://ccpod.brnby.com/project-config/overview/).
+> **Trust boundary:** a repo's `.ccpod.yml` is untrusted. `network:` is owned by the profile (a project's `network:` is ignored with a warning, as are `security:` and `resources:`), project `services:` and `init:` are ignored unless the profile sets `allowProjectServices` / `allowProjectInit`, project `claudeArgs:` are limited to a few harmless flags unless it sets `allowProjectClaudeArgs`, and `profile:` needs your one-time approval. See [Project config](https://ccpod.brnby.com/project-config/overview/).
 
 **Merge strategies:**
 
@@ -185,7 +186,7 @@ ccpod down --profile <name>      Limit teardown to a specific profile
 ccpod down --session <name>      Stop only that session (sidecars keep running)
 
 ccpod state clear [--profile <name>]      Delete state directory (resets projects/todos)
-ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state
+ccpod prune [--dry-run] [--force]         Remove stopped containers, orphaned networks/volumes/state/logins
 
 ccpod config get <key>           Get a global config value
 ccpod config set <key> <value>   Set a global config value
@@ -222,6 +223,7 @@ Reset: `ccpod state clear [--profile <name>]` — deletes `~/.ccpod/state/<profi
     .ccpod-sync-lock        # timestamp of last git sync
     config/                 # cloned Claude config (only if source: git)
   credentials/<name>/       # auth tokens — persist across container restarts
+  projects/<name>/<hash>    # file holding the project path (used by prune)
   state/<name>/             # projects, todos, statsig (persistent mode only)
     <projectHash>/          # per-project dirs when stateIsolation: per-project
       .ccpod-project        # marker holding the project path (used by prune)
@@ -270,7 +272,7 @@ config:
   ref: main
 ```
 
-Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). The plugin list, image and other `profile.yml` settings are not in that repo; share them with `ccpod profile export` and `ccpod profile install`.
+Everyone gets the same CLAUDE.md, settings, skills and hooks. Updates flow in daily (or on demand with `ccpod profile update team`). Plugins, sidecars, `init` commands, a few `claude` flags and the permissions preset can come from the repo too, in a [`ccpod-shared.yml`](https://ccpod.brnby.com/profiles/team/#share-plugins-sidecars-and-commands). The image, network and other `profile.yml` settings stay on each machine; share them with `ccpod profile export` and `ccpod profile install`.
 
 ---
 

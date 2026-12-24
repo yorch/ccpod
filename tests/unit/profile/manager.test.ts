@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -18,11 +19,13 @@ import {
   getProfileDir,
   listProfiles,
   profileExists,
+  projectStatus,
   resolveProfileDockerfile,
   retireConfigDir,
   updateProfileDockerfile,
   updateProfileImage,
 } from '../../../src/profile/manager.ts';
+import { recordProject } from '../../../src/profile/project-logins.ts';
 
 let testBase: string;
 
@@ -92,13 +95,16 @@ describe('deleteProfile', () => {
     expect(existsSync(join(testBase, 'profiles', 'todelete'))).toBe(false);
   });
 
-  it('removes credentials and state dirs when they exist', () => {
+  it('removes credentials, state and project records when they exist', () => {
     makeProfile('todelete');
+    recordProject('todelete', testBase);
+    recordProject('other', testBase);
     mkdirSync(join(testBase, 'credentials', 'todelete'), { recursive: true });
     mkdirSync(join(testBase, 'state', 'todelete'), { recursive: true });
     deleteProfile('todelete');
     expect(existsSync(join(testBase, 'credentials', 'todelete'))).toBe(false);
     expect(existsSync(join(testBase, 'state', 'todelete'))).toBe(false);
+    expect(readdirSync(join(testBase, 'projects'))).toEqual(['other']);
   });
 });
 
@@ -229,6 +235,21 @@ describe('resolveProfileDockerfile', () => {
     expect(resolveProfileDockerfile('/opt/Dockerfile', 'work')).toBe(
       '/opt/Dockerfile',
     );
+  });
+});
+
+describe('projectStatus', () => {
+  it('does not take an unmounted drive for a deleted project', () => {
+    const drive = join(testBase, 'drive');
+    const project = join(drive, 'project');
+    expect(projectStatus(project)).toBe('unreachable');
+    mkdirSync(project, { recursive: true });
+    expect(projectStatus(project)).toBe('there');
+    rmSync(project, { recursive: true });
+    expect(projectStatus(project)).toBe('unreachable');
+    mkdirSync(join(drive, 'other'));
+    expect(projectStatus(project)).toBe('gone');
+    expect(projectStatus('relative')).toBe('there');
   });
 });
 

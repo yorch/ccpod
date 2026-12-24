@@ -58,4 +58,4 @@ It needs a Claude subscription, and a GitHub connection to clone from GitHub. It
 - **Hostile code.** The container shares the kernel. [A stricter profile](../untrusted-repos/) lowers the risk but does not make it a virtual machine.
 - **An agent that builds or runs containers.** ccpod does not give Claude access to Docker.
 - **Agents other than Claude Code**, or native Windows.
-- **Hiding API keys from the agent.** Code in the container can read the API key or token.
+- **Hiding every credential from the agent.** ccpod can keep the Anthropic [API key or Claude login](../../profiles/configuration/#auth-required) on the host, but not by default, and code in the container can still use it while the session runs. Other secrets that you forward, such as `GITHUB_TOKEN`, are readable in the container.

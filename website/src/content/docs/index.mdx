@@ -47,7 +47,7 @@ Your Claude setup (settings, skills, hooks, `CLAUDE.md`, plugins) usually lives 
 ## Who is ccpod for?
 
 - **Developers with many repos or more than one machine** who want one Claude setup for all of them.
-- **Teams** that want a shared `CLAUDE.md`, settings, skills and hooks, synced from a git repo.
+- **Teams** that want a shared `CLAUDE.md`, settings, skills, hooks, plugins and sidecars, synced from a git repo.
 - **Projects that need local services**, such as Postgres or Redis, next to Claude.
 - **Anyone who wants Claude's commands off the host**, with only the project mounted.
 
@@ -80,15 +80,15 @@ Older profiles, and ones you write by hand without these settings, have an open 
 **Not protected**
 
 - The project is mounted read-write. Claude can change or delete anything in it, including git hooks and build scripts that you later run on the host.
-- Code in the container can read what Claude can read: the project, the variables you forward, and the API key, token or Claude login (`auth.type: proxy` keeps a login outside). It can send that to any host the network allows.
+- Code in the container can read what Claude can read: the project, the variables you forward, and the API key, token or Claude login ([`auth.type: proxy` and `auth.viaProxy`](./profiles/configuration/#auth-required) keep a login or key outside, though code can still use it while the session runs). It can send that to any host the network allows.
 
 [Run on untrusted repos](./guides/untrusted-repos/) has a stricter profile and more limits.
 
 ## A sample session
 
-*Illustration: this playback is a scripted placeholder, not a recording of a real run. See [the demo page](./demo/) for how to record your own.*
+A real recording of the setup wizard and the first start, typed by a script. It uses a placeholder API key, so it stops at Claude's start screen, before any prompt. [More about this recording](./demo/).
 
-<Asciinema src="/casts/ccpod-demo.cast" poster="npt:0:02" />
+<Asciinema src="/casts/ccpod-demo.cast" poster="npt:0:08" speed={1} />
 
 ## ccpod and plain Claude Code
 
@@ -107,7 +107,7 @@ ccpod init
 ccpod run
 ```
 
-To share a setup with your team, point a profile at a git repo. Everyone gets the same `CLAUDE.md`, settings, skills and hooks, synced daily.
+To share a setup with your team, point a profile at a git repo. Everyone gets the same `CLAUDE.md`, settings, skills and hooks, synced daily, and [plugins and sidecars](./profiles/team/#share-plugins-sidecars-and-commands) if you list them there.
 
 ```yaml
 # ~/.ccpod/profiles/team/profile.yml

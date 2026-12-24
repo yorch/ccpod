@@ -70,6 +70,8 @@ config:
   ref: main
 ```
 
+Plugins, sidecars and `init` commands can come from the repo too, in a [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands).
+
 On a new machine, install ccpod, run `ccpod init`, and use the same `config` block, or export the whole profile with `ccpod profile export default` and install it with `ccpod profile install`.
 
 Before you push, check that the repo contains no API keys, tokens, or credential files, and that it is not a copy of `~/.claude/` with its history. Settings files and hooks sometimes embed secrets. Pass those through `env:` in the profile instead.

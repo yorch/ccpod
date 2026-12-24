@@ -36,7 +36,7 @@ Ctrl-C reaches Claude as SIGINT, and ccpod exits with 130. If Claude has not end
 
 ### Reattaching
 
-Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first, or start another session next to it with `--session`. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
+Running `ccpod run` again for a project whose container is still running reattaches to it. The container keeps the options it was started with; if they or the config changed since, ccpod says so, and `ccpod down` applies them on the next run. With `auth.type: proxy` or `auth.viaProxy` this is refused: the container's auth proxy belongs to the `ccpod run` process that started it, so run `ccpod down` first, or start another session next to it with `--session`. Detaching (Ctrl-P Ctrl-Q) from a proxy-mode session leaves a container that can no longer reach the API; ccpod warns when that happens.
 
 ### Parallel sessions
 
@@ -98,7 +98,7 @@ Everything after `--` is the command; anything before `--` that is not a flag (f
 
 ## `ccpod doctor`
 
-Passively checks local runtime configuration, project/profile config validity, credential-source presence (not credential contents), image configuration, and profile sync freshness. Checks name the paths and runtime locations they inspected (profile directory, project config path, daemon socket/host); nothing secret is read. It does not contact Docker unless you pass `--probe`; that read-only daemon probe has a 5-second timeout and reports the first line of any daemon error. `--json` prints the check summary, and the command exits non-zero if any check fails.
+Passively checks local runtime configuration, project/profile config validity, credential-source presence (not credential contents), image configuration, what a `ccpod-shared.yml` adds, and profile sync freshness. Checks name the paths and runtime locations they inspected (profile directory, project config path, daemon socket/host); nothing secret is read. It does not contact Docker unless you pass `--probe`; that read-only daemon probe has a 5-second timeout and reports the first line of any daemon error. `--json` prints the check summary, and the command exits non-zero if any check fails.
 
 ```sh
 ccpod doctor
@@ -163,7 +163,7 @@ Installs a profile from any source — auto-detected:
 | `/path/...`, `./path/...`, `~/...` | Local file |
 | Anything else | Base64-encoded profile string |
 
-Git and URL sources ask for confirmation before fetching. Sources beginning with `-` are rejected (they would be parsed as git options). After parsing, ccpod lists anything notable the profile enables — init commands, sidecar images, a non-default image or local Dockerfile, extra `claudeArgs`, plugins, published ports, `config.path`, the permissive permissions preset, restricted-network allow-lists, `auth.keyFile`, literal env vars, a `~/.ssh` mount, unrestricted network, `allowProject*` trust flags — and asks you to confirm before writing it. `--yes` (`-y`) skips both prompts. If a profile with the same name already exists, you're prompted to overwrite, rename, or cancel.
+Git and URL sources ask for confirmation before fetching. Sources beginning with `-` are rejected (they would be parsed as git options). After parsing, ccpod lists anything notable the profile enables — init commands, sidecar images, a non-default image or local Dockerfile, extra `claudeArgs`, plugins, published ports, `config.path`, a config repo, `config.allowSharedSetup`, the permissive permissions preset, `security.privileges: docker`, plugins shared between projects, restricted-network allow-lists, `auth.keyFile`, literal env vars, an `ANTHROPIC_BASE_URL` that sends prompts and the credential elsewhere, a `~/.ssh` mount, unrestricted network, `allowProject*` trust flags — and asks you to confirm before writing it. `--yes` (`-y`) skips both prompts. If a profile with the same name already exists, you're prompted to overwrite, rename, or cancel.
 
 ### `ccpod profile export <name>`
 
@@ -265,11 +265,14 @@ Garbage-collects ccpod leftovers:
 - stopped ccpod containers;
 - orphaned `ccpod-net-*` sidecar networks (skipped when `--profile` is given);
 - unreferenced plugins volumes whose profile is gone from disk, or whose project directory no longer exists. A shared volume that an existing profile no longer uses is kept, and prune prints the command to remove it;
-- per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept.
+- per-project state directories whose project directory no longer exists. Each state dir records its project path in a `.ccpod-project` marker; dirs without one (from older versions) are kept;
+- the MCP servers, MCP logins and settings that such a project saved in `~/.ccpod/credentials/<profile>/`. The Claude login and everything else the projects share stays. ccpod records the project's path when it runs (from 0.12 on); prune keeps what has no recorded path and says for how many projects. To remove that of projects you deleted, see [Remove what a deleted project left](../storage/#remove-what-a-deleted-project-left). The project's entry in the common `.claude.json` is only removed while the profile has no containers; if it has, prune asks you to run it again later.
+
+A project counts as deleted only if other files are left next to where it was. If the directory above it is missing or empty, the project may be on a drive that is not mounted: prune keeps what belongs to it and names it.
 
 **Flags:**
 - `--dry-run` — show what would be removed, including volumes held only by containers that would go too
-- `--force` / `--yes` — skip confirmation prompts for volumes and state dirs
+- `--force` / `--yes` — skip confirmation prompts for volumes, state dirs and saved logins
 - `--profile <name>` — restrict to one profile
 
 Exits non-zero if something could not be removed.
@@ -304,11 +307,11 @@ ccpod config set <key> <value>                  # set a global config value
 
 ### `ccpod config show`
 
-Prints the merged result for the current directory: auth, image, network, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. Env values are redacted and host env values are never resolved.
+Prints the merged result for the current directory: auth, image, network, security, resources, ports, services, init, plugins, claudeArgs, isolation, permissions, the `allowProject*` flags, and env (keys only), followed by a preview of the user-level CLAUDE.md that ccpod writes, and whether Claude reads a project CLAUDE.md in addition. `--json` emits JSON. `--explain` adds each value's source, merge/provenance details, project inputs ignored by policy, and any inputs runtime would reject; rejected inputs cause a non-zero exit rather than being presented as usable config. What a team's [`ccpod-shared.yml`](../../profiles/team/#share-plugins-sidecars-and-commands) adds is part of the result, as of the last sync; `--explain` lists it, and what was ignored. Env values are redacted and host env values are never resolved.
 
 ### `ccpod config validate`
 
-Validates the profile and project schemas, then runs the same merge `ccpod run` performs, so errors that only appear after merging (bad port mappings, unknown `dependsOn`) are reported here and the command exits non-zero. An empty `.ccpod.yml` is accepted.
+Validates the profile and project schemas and the profile's `ccpod-shared.yml` (as last synced), then runs the same merge `ccpod run` performs, so errors that only appear after merging (bad port mappings, unknown `dependsOn`) are reported here and the command exits non-zero. An empty `.ccpod.yml` is accepted.
 
 ### `ccpod config get/set`
 

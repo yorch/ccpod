@@ -20,6 +20,7 @@ config:
   # repo: https://github.com/org/claude-config
   # sync: daily                 # "always" | "daily" | "pin"
   # ref: main
+  # shared: true                # read ccpod-shared.yml from there
 
 image:
   use: ghcr.io/yorch/ccpod:latest
@@ -30,6 +31,7 @@ auth:
   type: api-key                 # "api-key" | "oauth" | "oauth-token" | "proxy"
   keyEnv: ANTHROPIC_API_KEY     # env var to read from (api-key only)
   # keyFile: ~/.ccpod/credentials/default/api-key  # must be under ~/.ccpod (api-key only)
+  # viaProxy: true              # keep the key on the host (api-key only)
 
 state: ephemeral                # "ephemeral" (default) | "persistent"
 
@@ -49,6 +51,14 @@ ports:
   list:
     - "3000:3000"               # host:container, on all host interfaces
   autoDetectMcp: true           # expose HTTP/SSE MCP ports from .mcp.json
+
+security:
+  privileges: minimal           # "minimal" (default) | "docker" (needed for sudo)
+
+# resources:                    # memory and cpus: no limit unless set
+#   memory: 8g
+#   cpus: 4
+#   pids: 4096                  # the default
 
 plugins:
   - mcp-server-brave-search     # delta-installed on first run
@@ -83,6 +93,8 @@ Unknown keys are reported with a warning, and a suggestion when they look like a
 | `repo` | string | Required when `source: git`. Accepts `https://`, `http://`, `ssh://`, `git://`, or scp-style `user@host:path` URLs; values starting with `-` are rejected. Cached checkouts are verified as clean, owned Git repositories with the configured origin before reuse or reset. Unsafe destinations fail closed; a failed remote fetch may use a previously verified cached copy. |
 | `sync` | `always` \| `daily` \| `pin` | When to refresh the clone. `pin` never re-pulls. |
 | `ref` | string | Branch, tag, or commit to check out. Defaults to remote HEAD. |
+| `shared` | boolean | Default `true`: if the config source has a [`ccpod-shared.yml`](../team/#share-plugins-sidecars-and-commands), add its `plugins`, `services`, `init`, `claudeArgs` and `permissions` to this profile. `false` ignores the file. |
+| `allowSharedSetup` | boolean | Default `false`. Matters only with `network.policy: restricted`: `true` lets the `init` commands and `plugins` of `ccpod-shared.yml` run, which happens before the network filter starts. |
 
 ### `image` *(required)*
 
@@ -100,8 +112,28 @@ When `use: build`, both `ccpod run` and `ccpod image build` use the same tag `cc
 | `type` | `api-key` \| `oauth` \| `oauth-token` \| `proxy` | |
 | `keyEnv` | string | Env var name to read on the host (`api-key` only). |
 | `keyFile` | string | File on the host to read (`api-key` only). Must be a path under `~/.ccpod/` (no `..`; any symlink below `~/.ccpod/` and any non-regular file is rejected, because the credentials dir is writable from the container); use `keyEnv` for keys stored elsewhere. |
+| `viaProxy` | boolean | Keep the API key on the host (`api-key` only). Default `false`. See below. |
 | `tokenEnv` | string | Env var name to read on the host (`oauth-token` only). Default `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `tokenFile` | string | File on the host to read when `tokenEnv` is not set (`oauth-token` only). Same rules as `keyFile`. |
+
+For `api-key`, the key is an environment variable in the container, so code in it can read the key and send it elsewhere. With `viaProxy: true`, which the setup wizard offers, the key stays on the host:
+
+```yaml
+auth:
+  type: api-key
+  keyEnv: ANTHROPIC_API_KEY
+  viaProxy: true
+```
+
+ccpod then starts a small HTTP proxy on the host for each session. The container gets the proxy's address and a random key that only works there, and the proxy replaces it with yours.
+
+- **It does not stop code from using the key.** As long as the session runs, any code in the container can send its own requests through the proxy, to every API endpoint that the key may use, and you pay for them. It cannot take the key along. Give the key a spend limit.
+- MCP servers, their logins and preferences are saved between sessions as usual, and code in the container can read them. A Claude login or API key saved from earlier sessions stays out. This needs an image of the same release as ccpod; with an older one, nothing is saved and ccpod warns.
+- ccpod does not pass on variables that contain the key, also under another name, nor `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` switches, which Claude would use instead of the key. It warns when it drops one. It cannot find copies of the key in your project or in the files of your profile.
+- For an LLM gateway, put `ANTHROPIC_BASE_URL=https://...` under `env:`. The proxy sends the requests there, with your key as `x-api-key`; it does not put the key in an `Authorization` header. The address is used from the host, so write `localhost` instead of `host.docker.internal`, and publish the port of a sidecar on `127.0.0.1`. Use a gateway that you trust: one that repeats request headers in its answers, for example in error messages, would hand the key to the container. ccpod stops with an error if the profile's `settings.json` sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, because Claude would then go around the proxy.
+- The session ends with `ccpod run`: you cannot detach from it and reattach. Start more sessions with `--session`.
+- With `network.policy: restricted`, the container reaches only the proxy, not Anthropic itself. Add `api.anthropic.com` to `network.allow` if you want WebFetch.
+- If Anthropic refuses the key, Claude says that it is invalid, and ccpod names the variable or file it came from when the session ends.
 
 For `oauth`, ccpod manages tokens in `~/.ccpod/credentials/<name>/`.
 
@@ -116,7 +148,7 @@ auth:
 - A missing token, or an API key or refresh token in its place, stops `ccpod run` with an error that does not show the value.
 - Claude prefers `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the `CLAUDE_CODE_USE_*` provider switches to this token. ccpod does not pass them on in this mode, and warns when it drops one. It also warns when the profile's `settings.json` sets one of them or an `apiKeyHelper`.
 - A saved login from an earlier `auth.type: oauth` stays on the host and does not enter the container.
-- Code in the container can read the token, as with an API key. Use `proxy` to keep the credential on the host.
+- Code in the container can read the token, as with an API key. Use `proxy`, or an API key with `viaProxy`, to keep the credential on the host.
 - `claude --bare` ignores this token, and it cannot fetch claude.ai connectors or start Remote Control sessions.
 
 For `proxy`, ccpod starts a local HTTP proxy that shares the host's OAuth session without copying credentials into the container. The container runs claude in API-key mode with a sentinel key, and the proxy injects the real OAuth bearer token into each request. This eliminates the refresh-token rotation race that occurs when multiple containers share the same OAuth login. The proxy holds the only refresh token, serializes refreshes with a single-flight lock, and writes refreshed tokens back to the host credential store (the Keychain on macOS, the credentials file elsewhere). Requires host OAuth credentials — run `claude /login` on the host first. If native `claude` runs concurrently on the host and refreshes the same OAuth session, the proxy re-reads the host credential store to recover, but a brief window of 401s is possible.
@@ -191,6 +223,38 @@ Things to know in such a session:
 
 See [Network Policy](../../features/network/).
 
+### `security`
+
+| `privileges` | |
+|---|---|
+| `minimal` (default) | The container starts without Docker's usual [capabilities](https://docs.docker.com/engine/security/#linux-kernel-capabilities), except the few its setup needs, and with `no-new-privileges`. Claude and everything it starts run as a normal user, and cannot become root in the container. |
+| `docker` | Docker's default capabilities, and setuid programs such as `sudo` work. ccpod 0.11 and older did this. |
+
+With `minimal`, these do not work:
+
+- `sudo`, `su` and other setuid programs, in `init` commands, custom images and sessions. `sudo` says `The "no new privileges" flag is set`. Install packages in a [Dockerfile](#image-required) instead of with `sudo apt-get` in `init`, or set `privileges: docker`.
+- Programs that were given file capabilities with `setcap`: the kernel refuses to start them (`Operation not permitted`). Only `cap_net_bind_service` is fine. `ping` from Debian needs none.
+
+Listening on a port below 1024 works as before with Docker.
+
+With `network.policy: restricted`, `no-new-privileges` stays on also with `docker`, so `sudo` does not work there: root could remove the firewall.
+
+The setting applies to the containers of `ccpod run`, `shell`, `exec` and `plugins update`, not to [sidecars](../../features/sidecars/). A project's `.ccpod.yml` cannot change it, and `ccpod profile install` lists `docker` among the things to look at.
+
+### `resources`
+
+Limits for the container that Claude runs in. Without `memory` and `cpus` it can use all of the machine, or of the Docker VM on macOS. Sidecars are not limited.
+
+| Field | Notes |
+|---|---|
+| `memory` | A size with a unit: `512m`, `8g`. When it is used up, the kernel kills a process in the container, often Claude itself; ccpod then names this setting. With swap on the host, the container may use as much again in swap. |
+| `cpus` | CPU time in CPUs, for example `1.5`. Docker refuses more than the machine has, so a profile used on several machines needs the smallest. |
+| `pids` | Most processes and threads at once: a number of at least 64, or `unlimited`. Default `4096`. It stops fork bombs. An idle session has about 20, a Node.js test runner about 12 per worker, so the default leaves room for large parallel builds. With `unlimited`, ccpod sets no limit; Podman then applies its own of 2048. |
+
+ccpod passes them to Docker as `--memory`, `--cpus` and `--pids-limit`. Rootless Docker and Podman need cgroup v2 with these controllers delegated to your user; without that they refuse the container or ignore the limit. If yours refuses the default of `pids`, set `pids: unlimited`. To see what applies: `ccpod exec -- cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max`.
+
+A project's `.ccpod.yml` cannot set them. A changed limit applies to new containers: when you reattach to a running session, ccpod warns that its options differ.
+
 ### `ports`
 
 | Field | Notes |
@@ -232,7 +296,7 @@ Project `KEY=literal` entries do not need this, but [blocked names](../../projec
 
 ### `allowProjectServices`
 
-Default `false`. When `true`, the `services:` declared in a project's `.ccpod.yml` are started as sidecars. Otherwise they are ignored with a warning. Even when enabled, project service volumes and ports are sanitized (named volumes only, loopback ports only) unless `allowProjectHostMounts` is also set. Named volumes whose names start with `ccpod-` are rejected, so a project cannot mount ccpod's plugin volumes. See [Untrusted repos](../../guides/untrusted-repos/).
+Default `false`. When `true`, the `services:` declared in a project's `.ccpod.yml` are started as sidecars. Otherwise they are ignored with a warning. With `network.policy: restricted`, only those start whose names are in `network.allow`, because a [sidecar has unrestricted network access](../../features/sidecars/#with-a-restricted-network). Even when enabled, project service volumes and ports are sanitized (named volumes only, loopback ports only) unless `allowProjectHostMounts` is also set. Named volumes whose names start with `ccpod-` are rejected, so a project cannot mount ccpod's plugin volumes. See [Untrusted repos](../../guides/untrusted-repos/).
 
 ### `allowProjectClaudeArgs`
 

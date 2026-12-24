@@ -28,6 +28,7 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
 │   │   ├── .credentials.<projectHash>.json  # one project's MCP logins
 │   │   └── .claude.<projectHash>.json       # one project's MCP servers and settings
 │   └── team/                       # auth tokens for "team" profile
+├── projects/<profile>/<projectHash>  # file holding the project's path (used by prune)
 ├── git-links/<projectHash>/        # link files mounted into worktree and submodule sessions
 └── state/                          # only when state: persistent
     ├── default/                    # projects, todos, statsig for "default"
@@ -36,9 +37,25 @@ ccpod stores everything under `~/.ccpod/` plus a small set of Docker named volum
     └── team/
 ```
 
-Delete a project's two `<projectHash>` files under `credentials/` to forget its MCP servers and their logins. `ccpod prune` does not remove them.
+`ccpod prune` removes what a project saved under `credentials/` once its directory no longer exists. To forget the MCP servers and logins of a project you keep, delete its two `<projectHash>` files there; servers added with `claude mcp add` without `-s user` are in `.claude.json`, under `ccpodProjects.<projectHash>`.
 
 In tests this can be redirected with `CCPOD_TEST_DIR`.
+
+### Remove what a deleted project left
+
+`ccpod prune` keeps the files of projects whose path it does not know (they last ran with ccpod 0.11 or older), and of projects that may be on a drive that is not mounted. If you deleted such a project, remove them by hand:
+
+1. Get its `<projectHash>` from the path it had, without a slash at the end and with symlinks resolved:
+
+   ```sh
+   printf %s /home/me/code/old-project | sha256sum | cut -c1-16   # macOS: shasum -a 256
+   ```
+
+2. End the sessions of the profile (`ccpod down --all --profile <profile>`).
+3. Delete `.claude.<projectHash>.json` and `.credentials.<projectHash>.json` in `~/.ccpod/credentials/<profile>/`, and the entry `<projectHash>` under `ccpodProjects` in the `.claude.json` there.
+4. Delete `~/.ccpod/state/<profile>/<projectHash>/` and `~/.ccpod/projects/<profile>/<projectHash>`, and run `docker volume rm ccpod-plugins-<profile>.<projectHash>`, if they exist.
+
+If you no longer have the path, compare the hashes in the file names with those of the projects you still use.
 
 ## Docker named volumes
 

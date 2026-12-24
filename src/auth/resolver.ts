@@ -3,6 +3,14 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { getCcpodHome } from '../profile/manager.ts';
 import type { ResolvedConfig } from '../types/index.ts';
+import { printableLine } from '../util/printable.ts';
+
+/** The container gets a sentinel key; the credential stays with src/auth/proxy.ts. */
+export function usesAuthProxy(
+  auth: { type?: string; viaProxy?: boolean } | undefined,
+): boolean {
+  return auth?.type === 'proxy' || auth?.viaProxy === true;
+}
 
 export function resolveAuth(
   auth: ResolvedConfig['auth'],
@@ -24,21 +32,148 @@ export function resolveAuth(
     return { CLAUDE_CODE_OAUTH_TOKEN: resolveOAuthToken(auth) };
   }
 
-  const envVar = auth.keyEnv ?? 'ANTHROPIC_API_KEY';
+  if (auth.viaProxy) {
+    // Only a check: the key itself goes to the proxy, see withAuthProxy.
+    requireHostApiKey(auth);
+    return {};
+  }
+
+  const found = readApiKey(auth);
+  if (found) {
+    return { ANTHROPIC_API_KEY: found.key };
+  }
+  console.warn(
+    `Warning: ${auth.keyEnv ?? DEFAULT_KEY_ENV} not set and no keyFile found. Container may fail to authenticate.`,
+  );
+  return {};
+}
+
+const DEFAULT_KEY_ENV = 'ANTHROPIC_API_KEY';
+
+interface ApiKey {
+  key: string;
+  /** Where it came from, for messages. */
+  source: string;
+}
+
+function readApiKey(auth: ResolvedConfig['auth']): ApiKey | undefined {
+  const envVar = auth.keyEnv ?? DEFAULT_KEY_ENV;
   const fromEnv = process.env[envVar];
   if (fromEnv) {
-    return { ANTHROPIC_API_KEY: fromEnv };
+    return { key: fromEnv, source: envVar };
   }
   const fromFile = auth.keyFile
     ? readSecretFile('keyFile', auth.keyFile)
     : undefined;
-  if (fromFile !== undefined) {
-    return { ANTHROPIC_API_KEY: fromFile };
+  return fromFile !== undefined && auth.keyFile
+    ? { key: fromFile, source: auth.keyFile }
+    : undefined;
+}
+
+/** The key for `auth.viaProxy`. Never puts the value into an error. */
+export function requireHostApiKey(auth: ResolvedConfig['auth']): ApiKey {
+  const found = readApiKey(auth);
+  const key = found?.key.trim();
+  if (!found || !key) {
+    throw new Error(
+      `auth.viaProxy needs an API key: set ${auth.keyEnv ?? DEFAULT_KEY_ENV}${auth.keyFile ? ` or write it to ${auth.keyFile}` : ' or configure auth.keyFile'}.`,
+    );
   }
-  console.warn(
-    `Warning: ${envVar} not set and no keyFile found. Container may fail to authenticate.`,
+  if (!/^[\x21-\x7e]+$/.test(key)) {
+    throw new Error(
+      `${found.source} holds spaces, line breaks or special characters, so it is not an API key.`,
+    );
+  }
+  return { key, source: found.source };
+}
+
+/**
+ * Where the proxy sends the requests of `auth.viaProxy`: the ANTHROPIC_BASE_URL
+ * of the profile (or --env; a project cannot set it), such as an LLM gateway.
+ * It is contacted from the host. Undefined means Anthropic.
+ */
+export function apiKeyUpstream(
+  config: Pick<ResolvedConfig, 'env' | 'services'>,
+): string | undefined {
+  const value = config.env.ANTHROPIC_BASE_URL?.trim();
+  if (!value) {
+    return undefined;
+  }
+  const problem = (reason: string) =>
+    new Error(
+      `ANTHROPIC_BASE_URL ${reason}. With auth.viaProxy, ccpod itself sends the requests there, from the host.`,
+    );
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw problem('is not a URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw problem('must start with https:// or http://');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw problem('may not contain a user name, password, query or fragment');
+  }
+  if (url.hostname === 'host.docker.internal') {
+    throw problem(
+      'names host.docker.internal, which only exists in containers; use localhost',
+    );
+  }
+  if (Object.hasOwn(config.services, url.hostname)) {
+    throw problem(
+      `names the sidecar '${url.hostname}', which the host cannot reach by that name; publish its port on 127.0.0.1 and use that address`,
+    );
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
+/** Drop what would bring the key of `auth.viaProxy` into the container anyway. */
+export function withholdApiKey(
+  auth: ResolvedConfig['auth'],
+  env: Record<string, string>,
+): Record<string, string> {
+  const key = auth.viaProxy ? readApiKey(auth)?.key.trim() : undefined;
+  if (!key) {
+    return env;
+  }
+  return Object.fromEntries(
+    Object.entries(env).filter(([name, value]) => {
+      if (!value.includes(key)) {
+        return true;
+      }
+      // This one becomes the sentinel key, which needs no mention.
+      if (name !== 'ANTHROPIC_API_KEY') {
+        console.warn(
+          `Warning: not passing ${name} to the container: it holds the API key that auth.viaProxy keeps on the host.`,
+        );
+      }
+      return false;
+    }),
   );
-  return {};
+}
+
+const VIA_PROXY_SETTINGS_ENV = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+];
+
+/** settings.json is applied over the environment, so it would undo the proxy. */
+export function assertSettingsKeepProxy(
+  auth: ResolvedConfig['auth'],
+  settings: { env?: unknown },
+): void {
+  const { env } = settings;
+  if (!auth.viaProxy || !env || typeof env !== 'object') {
+    return;
+  }
+  const found = VIA_PROXY_SETTINGS_ENV.filter((name) => name in env);
+  if (found.length > 0) {
+    throw new Error(
+      `The profile's settings.json sets env.${found.join(', env.')}, so Claude would not use the proxy that auth.viaProxy starts. Remove it there; for a gateway, put ANTHROPIC_BASE_URL under 'env:' in profile.yml.`,
+    );
+  }
 }
 
 export const DEFAULT_TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN';
@@ -80,7 +215,8 @@ function resolveOAuthToken(auth: ResolvedConfig['auth']): string {
   return token;
 }
 
-// Claude prefers each of these to CLAUDE_CODE_OAUTH_TOKEN.
+// Claude prefers each of these to CLAUDE_CODE_OAUTH_TOKEN, and all but the
+// first to ANTHROPIC_API_KEY.
 // https://code.claude.com/docs/en/authentication#authentication-precedence
 const OUTRANKS_OAUTH_TOKEN = [
   'ANTHROPIC_API_KEY',
@@ -90,28 +226,36 @@ const OUTRANKS_OAUTH_TOKEN = [
   'CLAUDE_CODE_USE_VERTEX',
 ];
 
-export function outranksOAuthToken(
+export function outranksProfileAuth(
   auth: ResolvedConfig['auth'],
   name: string,
 ): boolean {
-  return auth.type === 'oauth-token' && OUTRANKS_OAUTH_TOKEN.includes(name);
+  return (
+    OUTRANKS_OAUTH_TOKEN.includes(name) &&
+    (auth.type === 'oauth-token' ||
+      (auth.viaProxy === true && name !== 'ANTHROPIC_API_KEY'))
+  );
 }
 
-/** Keep other credentials from silently replacing (and billing instead of) the token. */
+/** Keep other credentials from silently replacing (and billing instead of) the profile's. */
 export function dropOutrankingAuthEnv(
   auth: ResolvedConfig['auth'],
   env: Record<string, string>,
 ): Record<string, string> {
   const kept = { ...env };
   for (const name of Object.keys(env)) {
-    if (outranksOAuthToken(auth, name)) {
+    if (outranksProfileAuth(auth, name)) {
       delete kept[name];
       console.warn(
-        `Warning: not passing ${name} to the container: Claude would use it instead of the oauth-token of this profile.`,
+        `Warning: not passing ${name} to the container: Claude would use it instead of the ${authName(auth)} of this profile.`,
       );
     }
   }
   return kept;
+}
+
+export function authName(auth: ResolvedConfig['auth']): string {
+  return auth.type === 'oauth-token' ? 'oauth-token' : 'API key';
 }
 
 /** The same for settings.json, which is the user's own file: only say so. */
@@ -137,12 +281,20 @@ export function warnOutrankingSettings(
   }
 }
 
+export function secretFilePath(configured: string): string {
+  return resolvePath(
+    configured
+      .replace(/^~\/\.ccpod(?=\/|$)/, getCcpodHome())
+      .replace(/^~/, homedir()),
+  );
+}
+
 /** Contents of auth.keyFile / auth.tokenFile, or undefined when it is absent. */
 function readSecretFile(
   field: 'keyFile' | 'tokenFile',
   configured: string,
 ): string | undefined {
-  const path = resolvePath(configured.replace(/^~/, homedir()));
+  const path = secretFilePath(configured);
   // Schema already restricts these to "~/.ccpod/..." strings. Resolve symlinks
   // before reading so a symlink under ~/.ccpod that targets /etc/shadow can't
   // bypass the schema check.
@@ -376,7 +528,7 @@ export function resolveEnvForwarding(
       // profile and CLI entries are the user's own and still fail loudly.
       if (!allowInterpolation && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
         console.warn(
-          `Warning: project .ccpod.yml env entry '${name}' is not a valid variable name — ignoring it.`,
+          `Warning: project .ccpod.yml env entry '${printableLine(name)}' is not a valid variable name — ignoring it.`,
         );
         continue;
       }
@@ -392,13 +544,13 @@ export function resolveEnvForwarding(
         }
         if (projectEligibility.reason === 'blocked project env key') {
           console.warn(
-            `Warning: project .ccpod.yml env entry '${name}' is not allowed ` +
+            `Warning: project .ccpod.yml env entry '${printableLine(name)}' is not allowed ` +
               '(it could redirect API traffic, run code inside Claude, or ' +
               'bypass sandbox controls). Set it in the profile if you need it — ignoring it.',
           );
         } else {
           console.warn(
-            `Warning: project .ccpod.yml env entry '${name}' forwards a host variable, ` +
+            `Warning: project .ccpod.yml env entry '${printableLine(name)}' forwards a host variable, ` +
               `but the profile does not list it in allowProjectEnvForward — ignoring it.`,
           );
         }
@@ -417,7 +569,7 @@ export function resolveEnvForwarding(
         // ${VAR}. Untrusted project config may only do it for names the
         // profile explicitly allows via allowProjectEnvForward.
         console.warn(
-          `Warning: project .ccpod.yml env entry '${name}' forwards a host variable, ` +
+          `Warning: project .ccpod.yml env entry '${printableLine(name)}' forwards a host variable, ` +
             `but the profile does not list it in allowProjectEnvForward — ignoring it.`,
         );
       } else if (process.env[name] !== undefined) {

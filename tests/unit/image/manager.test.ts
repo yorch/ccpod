@@ -19,6 +19,7 @@ import {
   ensureImage,
   ensureLocalImage,
   supportsPrivateCredentials,
+  supportsProxySave,
   updateImage,
   warnOutdatedImage,
 } from '../../../src/image/manager.ts';
@@ -310,11 +311,30 @@ describe('supportsPrivateCredentials', () => {
     }
   });
 
+  it('supportsProxySave needs a newer image than the private mount', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {});
+    const run = (stdout: string) =>
+      supportsProxySave(
+        'img',
+        makeDeps({ exitCode: 0, stderr: '', stdout }).deps,
+      );
+    try {
+      expect(await run('private,proxy-save\n')).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+      expect(await run('private\n')).toBe(false);
+      expect(error.mock.calls[0]?.[0]).toContain('not saved');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('is what the official Dockerfile sets', async () => {
     const dockerfile = await Bun.file(
       join(import.meta.dir, '../../../docker/Dockerfile'),
     ).text();
-    expect(dockerfile).toContain('LABEL ccpod.credentials="private"');
+    expect(dockerfile).toContain(
+      'LABEL ccpod.credentials="private,proxy-save"',
+    );
   });
 });
 

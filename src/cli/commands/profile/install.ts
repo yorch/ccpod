@@ -71,7 +71,7 @@ export default defineCommand({
       );
       console.log(
         chalk.yellow(
-          '  Profiles can declare init scripts, sidecar images, and git config that runs on every ccpod run.',
+          '  Profiles can declare init scripts, sidecar images, and a git config repo, which can change later and add init commands, sidecars and plugins of its own. They run on every ccpod run.',
         ),
       );
       console.log(

@@ -84,6 +84,12 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
         `  keyEnv: ${yamlQuote(profile.auth?.keyEnv ?? 'ANTHROPIC_API_KEY')}`,
       );
     }
+    if (profile.auth.viaProxy) {
+      s.push(
+        '  # The key stays on the host; a local proxy adds it to requests.',
+      );
+      s.push('  viaProxy: true');
+    }
   }
   if (profile.auth?.type === 'oauth-token') {
     if (profile.auth.tokenFile) {
@@ -235,6 +241,28 @@ export function buildAnnotatedProfileYaml(profile: ProfileConfigInput): string {
   if (profile.git?.worktree !== undefined) {
     s.push(`  worktree: ${profile.git.worktree}`);
   }
+  s.push('');
+
+  s.push(
+    '# Limits for the container. pids counts processes and threads; it is 4096 unless you',
+  );
+  s.push(
+    '# set another number or unlimited. The others have no limit unless set.',
+  );
+  s.push('# resources:');
+  s.push('#   memory: 8g');
+  s.push('#   cpus: 4');
+  s.push('#   pids: 4096');
+  s.push('');
+
+  s.push(
+    "# minimal: nothing in the container can become root. docker: Docker's defaults, for",
+  );
+  s.push(
+    '# images and init commands that need sudo; it helps them only with network.policy: full.',
+  );
+  s.push('security:');
+  s.push(`  privileges: ${profile.security?.privileges ?? 'minimal'}`);
   s.push('');
 
   s.push('# Session state persistence across container restarts.');

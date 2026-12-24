@@ -19,6 +19,7 @@ The wizard first asks which mode you want:
 `ccpod profile create <name>` runs the same wizard for another profile. Both modes:
 - Detect your container runtime (Docker / OrbStack / Colima / Podman)
 - Ask for your auth method — detected options are offered first: host Claude Code OAuth (macOS Keychain), `ANTHROPIC_API_KEY` if set in your environment, or auth copied from an existing profile
+- With an API key, ask whether to pass it to the container or [keep it on this machine](../../profiles/configuration/#auth-required)
 - Ask what Claude may reach. **Filtered**, the suggestion, allows package registries, GitHub, GitLab and what Claude needs, and blocks every other host, including web pages Claude tries to fetch. **Full** allows everything. See [Network Policy](../../features/network/#what-the-wizard-writes)
 - Keep your SSH keys out of the container, unless you turn SSH on in full mode. Private repositories then need [a token](../../features/ssh/#private-repositories-over-https)
 - Create a `default` profile at `~/.ccpod/profiles/default/profile.yml`

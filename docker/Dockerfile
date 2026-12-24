@@ -70,8 +70,9 @@ RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/lib/ccpod \
 # without this label: older entrypoints would filter by address instead.
 LABEL ccpod.network-filters="address,hostname"
 # Tells ccpod to mount the saved logins below /ccpod/private, which this
-# entrypoint reads and `node` cannot enter.
-LABEL ccpod.credentials="private"
+# entrypoint reads and `node` cannot enter. `proxy-save`: it knows
+# CCPOD_PROXY_SAVE (auth.viaProxy).
+LABEL ccpod.credentials="private,proxy-save"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["claude"]

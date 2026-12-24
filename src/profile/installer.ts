@@ -25,7 +25,12 @@ interface RiskyProfileFields {
     type?: string;
   };
   claudeArgs?: string[];
-  config: { path?: string; repo?: string };
+  config: {
+    allowSharedSetup?: boolean;
+    path?: string;
+    repo?: string;
+    shared?: boolean;
+  };
   env: string[];
   image?: { dockerfile?: string; use: string };
   init: string[];
@@ -34,6 +39,7 @@ interface RiskyProfileFields {
   pluginIsolation?: 'per-profile' | 'per-project';
   plugins?: string[];
   ports?: { list?: string[] };
+  security?: { privileges: string };
   services: Record<string, { image: string }>;
   ssh: { mountSshDir: boolean };
 }
@@ -55,7 +61,20 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
     out.push(`starts sidecar '${name}' from image ${svc.image}`);
   }
   if (profile.config.repo) {
-    out.push(`pulls its Claude config from ${profile.config.repo}`);
+    const shared =
+      profile.config.shared === false
+        ? ''
+        : ', which can also add plugins, sidecars and init commands (ccpod-shared.yml)';
+    out.push(`pulls its Claude config from ${profile.config.repo}${shared}`);
+  }
+  if (
+    profile.config.allowSharedSetup &&
+    profile.config.shared !== false &&
+    profile.network.policy === 'restricted'
+  ) {
+    out.push(
+      'lets the init commands and plugins of its Claude config run before the network is restricted (config.allowSharedSetup)',
+    );
   }
   if (profile.ssh.mountSshDir) {
     out.push('mounts your ~/.ssh directory into the container');
@@ -97,6 +116,13 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   if (profile.plugins && profile.plugins.length > 0) {
     out.push(`installs plugins: ${profile.plugins.join(', ')}`);
   }
+  if (profile.security?.privileges === 'docker') {
+    out.push(
+      profile.network.policy === 'restricted'
+        ? "gives the container Docker's default capabilities (security.privileges: docker)"
+        : "lets programs in the container become root there, with Docker's default capabilities (security.privileges: docker)",
+    );
+  }
   if (profile.pluginIsolation === 'per-profile') {
     out.push(
       'shares installed plugins between all projects (pluginIsolation: per-profile)',
@@ -131,6 +157,12 @@ export function summarizeProfileRisks(profile: RiskyProfileFields): string[] {
   if (profile.auth?.type === 'oauth-token') {
     out.push(
       `uses your long-lived Claude token from ${[profile.auth.tokenEnv ?? 'CLAUDE_CODE_OAUTH_TOKEN', profile.auth.tokenFile].filter(Boolean).join(' or ')} (readable inside the container)`,
+    );
+  }
+  const gateway = profile.env.find((e) => /^\s*ANTHROPIC_BASE_URL\s*=/.test(e));
+  if (gateway) {
+    out.push(
+      `sends your prompts and Claude credential to ${gateway.slice(gateway.indexOf('=') + 1)} instead of Anthropic`,
     );
   }
   const literalEnv = profile.env.filter(

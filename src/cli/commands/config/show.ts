@@ -4,9 +4,10 @@ import chalk from 'chalk';
 import { defineCommand } from 'citty';
 import { stringify as yamlStringify } from 'yaml';
 import {
+  authName,
   DEFAULT_TOKEN_ENV,
   explainProjectEnvEntry,
-  outranksOAuthToken,
+  outranksProfileAuth,
 } from '../../../auth/resolver.ts';
 import { planClaudeMd } from '../../../config/claude-md.ts';
 import {
@@ -21,6 +22,7 @@ import {
   loadProjectConfig,
 } from '../../../config/loader.ts';
 import { mergeConfigs } from '../../../config/merger.ts';
+import { withSharedConfig } from '../../../config/shared.ts';
 import {
   getProfileDir,
   resolveProfileDockerfile,
@@ -50,7 +52,14 @@ export default defineCommand({
     const projectConfig = loadProjectConfig(cwd);
     const profileName = resolveProfileName(args.profile, cwd);
 
-    const profile = loadProfileConfig(getProfileDir(profileName));
+    const profileDir = getProfileDir(profileName);
+    const localProfile = loadProfileConfig(profileDir);
+    if (!existsSync(getConfigSourceDir(localProfile, profileDir))) {
+      console.warn(
+        `Warning: the profile's config source is not there${localProfile.config.source === 'git' ? ` yet; run 'ccpod profile update ${profileName}' to fetch it` : ''}. What it adds is missing below.`,
+      );
+    }
+    const { profile, shared } = withSharedConfig(localProfile, profileDir);
     const merged = mergeConfigs(profile, projectConfig);
 
     // Display env forwarding keys (values are resolved at run time from the
@@ -78,9 +87,20 @@ export default defineCommand({
           return;
         }
       }
-      if (outranksOAuthToken(profile.auth, key)) {
+      if (profile.auth.viaProxy) {
+        if (key === 'ANTHROPIC_BASE_URL') {
+          envDisplay[key] = '<used by the auth proxy on the host>';
+          return;
+        }
+        if (key === 'ANTHROPIC_API_KEY' || entry === profile.auth.keyEnv) {
+          envDisplay[key] =
+            '<ignored: auth.viaProxy keeps the key on the host>';
+          return;
+        }
+      }
+      if (outranksProfileAuth(profile.auth, key)) {
         envDisplay[key] =
-          '<ignored: Claude would prefer it to the oauth-token>';
+          `<ignored: Claude would prefer it to the ${authName(profile.auth)}>`;
         return;
       }
       if (eqIdx !== -1) {
@@ -124,6 +144,8 @@ export default defineCommand({
       plugins: merged.plugins,
       ports: merged.ports,
       profile: merged.profileName,
+      resources: merged.resources,
+      security: merged.security,
       services: redactServiceEnv(merged.services),
       ssh: merged.ssh,
       state: merged.state,
@@ -131,7 +153,7 @@ export default defineCommand({
     };
 
     const explanation = args.explain
-      ? explainConfig(profile, projectConfig)
+      ? explainConfig(profile, projectConfig, shared)
       : undefined;
     if (explanation?.errors.length) {
       const details = explanation.errors
@@ -167,10 +189,7 @@ export default defineCommand({
     console.log(yamlStringify(display));
 
     // Show CLAUDE.md preview
-    const configSourceDir = getConfigSourceDir(
-      profile,
-      getProfileDir(profileName),
-    );
+    const configSourceDir = getConfigSourceDir(profile, profileDir);
 
     const profileMd = readIfExists(join(configSourceDir, 'CLAUDE.md'));
     const claudeMd = planClaudeMd({

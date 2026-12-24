@@ -2,8 +2,14 @@ import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { type ZodType, z } from 'zod';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
+import { printableLine } from '../util/printable.ts';
 import { closest } from '../util/suggest.ts';
-import { profileConfigSchema, projectConfigSchema } from './schema.ts';
+import {
+  profileConfigSchema,
+  projectConfigSchema,
+  type SharedConfig,
+  sharedConfigSchema,
+} from './schema.ts';
 
 function childSchema(schema: unknown, key: string): unknown {
   if (schema instanceof z.ZodRecord) {
@@ -42,6 +48,7 @@ function unwrap(schema: unknown): unknown {
   while (
     current instanceof z.ZodOptional ||
     current instanceof z.ZodDefault ||
+    current instanceof z.ZodPrefault ||
     current instanceof z.ZodNullable
   ) {
     current = current.unwrap();
@@ -83,7 +90,7 @@ export function findUnknownKeys(
       if (!Object.hasOwn(shape, key)) {
         const hint = closest(key, Object.keys(shape));
         out.push(
-          `unknown key '${prefix}${key}'${hint ? ` (did you mean '${hint}'?)` : ''}`,
+          `unknown key '${printableLine(prefix + key)}'${hint ? ` (did you mean '${hint}'?)` : ''}`,
         );
         continue;
       }
@@ -104,10 +111,11 @@ function parseConfigFile<T>(
   path: string,
   schema: ZodType<T>,
   whenEmpty?: unknown,
+  text?: string,
 ): Parsed<T> {
   let raw: unknown;
   try {
-    raw = parseYaml(readFileSync(path, 'utf8')) ?? whenEmpty;
+    raw = parseYaml(text ?? readFileSync(path, 'utf8')) ?? whenEmpty;
   } catch (err) {
     throw new Error(
       `${path}: ${err instanceof Error ? err.message.trimEnd() : String(err)}`,
@@ -137,4 +145,23 @@ export function parseProfileFile(path: string): Parsed<ProfileConfig> {
 export function parseProjectFile(path: string): Parsed<ProjectConfig> {
   // An empty .ccpod.yml is a valid "no overrides" file.
   return parseConfigFile(path, projectConfigSchema, {});
+}
+
+export function parseSharedFile(
+  path: string,
+  text: string,
+): Parsed<SharedConfig> {
+  const parsed = parseConfigFile(path, sharedConfigSchema, {}, text);
+  const profileKeys = Object.keys(profileConfigSchema.shape);
+  return {
+    ...parsed,
+    unknownKeys: parsed.unknownKeys.map((message) => {
+      const key = profileKeys.find((k) =>
+        message.startsWith(`unknown key '${k}'`),
+      );
+      return key
+        ? `'${key}': it cannot be shared, set it in profile.yml`
+        : message;
+    }),
+  };
 }

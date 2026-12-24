@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -458,6 +464,50 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(spec.binds.some((b) => b.includes('credentials'))).toBe(false);
   });
 
+  it('viaProxy: saves the session, but hides the key file and sends no key', () => {
+    const credentials = join(testDir, 'credentials', 'test-profile');
+    const keyFile = join(credentials, 'api_key');
+    const build = (privateCredentials: boolean) =>
+      buildContainerSpec(
+        makeConfig({
+          auth: { keyFile, type: 'api-key', viaProxy: true },
+          env: { ANTHROPIC_BASE_URL: 'https://gateway.example' },
+          network: {
+            allow: ['example.com'],
+            filter: 'hostname',
+            policy: 'restricted',
+          },
+          privateCredentials,
+          profileName: 'test-profile',
+        }),
+        PROJECT_DIR,
+        true,
+        undefined,
+        { proxy: { baseUrl: 'http://proxy:1', sentinelKey: 'sentinel' } },
+      );
+    // Mounting over a missing file would create it on the host.
+    expect(build(true).binds.join()).not.toContain('/dev/null');
+    mkdirSync(credentials, { recursive: true });
+    writeFileSync(keyFile, 'secret');
+    const spec = build(true);
+    const at = '/ccpod/private/credentials';
+    expect(spec.binds).toContain(`${credentials}:${at}:rw`);
+    expect(spec.binds).toContain(`/dev/null:${at}/api_key:ro`);
+    expect(spec.proxyAuth).toBe(true);
+    expect(spec.env).toContain('CCPOD_PROXY_AUTH=1');
+    expect(spec.env).toContain('CCPOD_PROXY_SAVE=1');
+    expect(spec.env).toContain('CCPOD_ALLOWED_HOSTNAMES=example.com');
+    expect(spec.env.join()).toContain('host.docker.internal');
+    expect(spec.secretEnv).toEqual({
+      ANTHROPIC_API_KEY: 'sentinel',
+      ANTHROPIC_BASE_URL: 'http://proxy:1',
+    });
+
+    const old = build(false);
+    expect(old.binds.join()).not.toContain('credentials');
+    expect(old.env).not.toContain('CCPOD_PROXY_SAVE=1');
+  });
+
   it('includes credentials mount in non-proxy modes', () => {
     const spec = buildContainerSpec(
       makeConfig({ auth: { keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' } }),
@@ -522,15 +572,33 @@ describe('buildContainerSpec — proxy auth mode', () => {
     expect(spec.env).toContain('CCPOD_PROXY_AUTH=1');
   });
 
-  it('adds no-new-privileges only under restricted network', () => {
+  it('limits privileges under every network policy, unless the profile opts out', () => {
     const restricted = buildContainerSpec(
       makeConfig({ network: { allow: [], policy: 'restricted' } }),
       PROJECT_DIR,
       true,
     );
     expect(restricted.securityOpt).toEqual(['no-new-privileges']);
-    const full = buildContainerSpec(makeConfig(), PROJECT_DIR, true);
-    expect(full.securityOpt).toBeUndefined();
+    expect(restricted.capAdd).toContain('NET_ADMIN');
+    for (const mode of ['claude', 'shell'] as const) {
+      const full = buildContainerSpec(
+        makeConfig(),
+        PROJECT_DIR,
+        true,
+        undefined,
+        { mode },
+      );
+      expect(full.capDrop).toEqual(['ALL']);
+      expect(full.capAdd).not.toContain('NET_ADMIN');
+      expect(full.securityOpt).toEqual(['no-new-privileges']);
+    }
+    const optedOut = buildContainerSpec(
+      makeConfig({ security: { privileges: 'docker' } }),
+      PROJECT_DIR,
+      true,
+    );
+    expect(optedOut.capDrop).toBeUndefined();
+    expect(optedOut.securityOpt).toBeUndefined();
   });
 
   it('mounts a project path containing ":"', () => {

@@ -24,6 +24,7 @@ type SimContainer = {
   health?: string;
   healthcheck?: boolean;
   id: string;
+  spec?: string;
   state: string;
 };
 let execCalls: ExecCall[] = [];
@@ -38,6 +39,8 @@ let createThrows = false;
 let healthSequence: string[] = [];
 let replaceDuringReadiness = false;
 let networkExists = true;
+let psResult: ExecResult | undefined;
+let rmFailure = '';
 const dockerExecMock = mock(
   async (
     args: string[],
@@ -51,6 +54,29 @@ const dockerExecMock = mock(
       }
       networkExists = args[1] !== 'rm';
       return { exitCode: 0, stderr: '', stdout: '' };
+    }
+    if (args[0] === 'ps') {
+      return psResult
+        ? psResult
+        : {
+            exitCode: 0,
+            stderr: '',
+            stdout: [...containers]
+              .map(([name, c]) =>
+                [c.id, name, c.state, 'img', '', 'prof', 'abc123'].join('\t'),
+              )
+              .join('\n'),
+          };
+    }
+    if (args[0] === 'rm' && rmFailure) {
+      return { exitCode: 1, stderr: rmFailure, stdout: '' };
+    }
+    if (args[0] === 'rm') {
+      for (const [name, c] of containers) {
+        if (c.id === args.at(-1) && c.state === 'running') {
+          containers.delete(name);
+        }
+      }
     }
     if (args[0] === 'inspect') {
       const name = args.at(-1) ?? '';
@@ -83,7 +109,7 @@ const dockerExecMock = mock(
       return {
         exitCode: 0,
         stderr: '',
-        stdout: `${current.id}|${current.state}|${current.health ?? ''}|${current.healthcheck ? 'yes' : ''}`,
+        stdout: `${current.id}|${current.state}|${current.health ?? ''}|${current.healthcheck ? 'yes' : ''}|${current.spec ?? ''}`,
       };
     }
     if (args[0] === 'create') {
@@ -155,6 +181,8 @@ beforeEach(() => {
   healthSequence = [];
   replaceDuringReadiness = false;
   networkExists = true;
+  psResult = undefined;
+  rmFailure = '';
   dockerExecMock.mockClear();
 });
 afterEach(() => {
@@ -169,6 +197,80 @@ const removedIds = () =>
     .filter(({ args }) => args[0] === 'rm')
     .map(({ args }) => args.at(-1));
 const containerName = (service: string) => `ccpod-svc-prof-abc123-${service}`;
+
+describe('startSidecars with a restricted network', () => {
+  const up = (name: string, spec?: string) =>
+    containers.set(name, { id: `id-${name}`, spec, state: 'running' });
+  const start = (services: Record<string, ServiceConfig>, own = ['db']) =>
+    startSidecars(services, 'n', 'prof', 'abc123', { own, restricted: true });
+  let warn: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    warn = spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  it('removes what may not run, also when nothing is left to start', async () => {
+    up(containerName('evil'));
+    up(containerName('main'));
+    // The sessions of the project.
+    up('ccpod-prof-abc123');
+    up('ccpod-prof-abc123-shell-1');
+    await start({});
+    expect(removedIds()).toEqual([
+      `id-${containerName('evil')}`,
+      `id-${containerName('main')}`,
+    ]);
+    expect(warn.mock.calls.join()).toContain("removed the sidecar 'evil'");
+    const ps = execCalls.find(({ args }) => args[0] === 'ps')?.args.join(' ');
+    expect(ps).toContain('ps -a ');
+    expect(ps).toContain('ccpod.profile=prof');
+    expect(ps).toContain('ccpod.project=abc123');
+    expect(execCalls.some(({ args }) => args[0] === 'network')).toBe(false);
+  });
+
+  it("replaces a project's service that has the name of the profile's", async () => {
+    await start({ db: { image: 'db' } });
+    const create = execCalls.find(({ args }) => args[0] === 'create')?.args;
+    const spec = create
+      ?.find((arg) => arg.startsWith('ccpod.spec='))
+      ?.slice('ccpod.spec='.length);
+
+    up(containerName('db'), spec);
+    up(containerName('web'), 'other');
+    execCalls = [];
+    await start({ db: { image: 'db' }, web: { image: 'web' } });
+    expect(removedIds()).toEqual([]);
+
+    // The profile's own, changed since: its data is not thrown away.
+    expect(spec).toEndWith('.own');
+    up(containerName('db'), 'other.own');
+    execCalls = [];
+    await start({ db: { image: 'db' }, web: { image: 'web' } });
+    expect(removedIds()).toEqual([]);
+    expect(warn.mock.calls.join()).toContain('changed since it was started');
+
+    // A project's, one that ccpod 0.11 started, and one of a still older ccpod.
+    for (const old of ['other.repo', 'other', undefined]) {
+      up(containerName('db'), old);
+      execCalls = [];
+      await start({ db: { image: 'db' } });
+      expect(removedIds()).toContain(`id-${containerName('db')}`);
+      expect(startedIds()).toHaveLength(1);
+      containers.clear();
+    }
+  });
+
+  it('stops the start when Docker does not answer or refuses', async () => {
+    up(containerName('evil'));
+    rmFailure = 'permission denied';
+    await expect(start({ db: { image: 'db' } })).rejects.toThrow(
+      /Could not remove the sidecar 'evil'.*permission denied/,
+    );
+    psResult = { exitCode: 1, stderr: 'cannot connect', stdout: '' };
+    await expect(start({})).rejects.toThrow(/cannot connect/);
+    expect(startedIds()).toEqual([]);
+  });
+});
 
 describe('startSidecars', () => {
   it('starts each service once when two sessions start together', async () => {

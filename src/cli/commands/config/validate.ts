@@ -2,20 +2,37 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { defineCommand } from 'citty';
+import { resolveEnvForwarding } from '../../../auth/resolver.ts';
 import { explainConfig } from '../../../config/explain.ts';
 import {
   findProjectConfig,
+  findProjectRoot,
+  getConfigSourceDir,
   resolveConfigPath,
 } from '../../../config/loader.ts';
 import { mergeConfigs } from '../../../config/merger.ts';
 import { parseProfileFile, parseProjectFile } from '../../../config/parse.ts';
 import { PROFILE_NAME_REGEX } from '../../../config/schema.ts';
+import { readProfileSettings } from '../../../config/settings.ts';
+import {
+  applySharedConfig,
+  describeShared,
+  type SharedReport,
+  sharedWarnings,
+  unlistedServices,
+} from '../../../config/shared.ts';
 import { validateServiceDependencies } from '../../../container/sidecars.ts';
 import { getProfileDir } from '../../../profile/manager.ts';
-import type { ProfileConfig, ProjectConfig } from '../../../types/index.ts';
+import type {
+  ProfileConfig,
+  ProjectConfig,
+  ResolvedConfig,
+} from '../../../types/index.ts';
+import { printable } from '../../../util/printable.ts';
 import { rejectExtraPositionals } from '../../args.ts';
 import { formatCliError } from '../../errors.ts';
 import { validateProfileArg } from '../../validate.ts';
+import { assertViaProxyWorks } from '../../via-proxy.ts';
 
 export default defineCommand({
   args: {
@@ -119,13 +136,39 @@ export default defineCommand({
       );
     }
 
+    let shared: SharedReport | undefined;
+    if (profileConfig) {
+      try {
+        const applied = applySharedConfig(profileConfig, profileDir);
+        shared = applied.shared;
+        profileConfig = applied.profile;
+        if (shared) {
+          const ok = shared.unknownKeys.length === 0;
+          report(
+            `shared config (${shared.path})`,
+            ok,
+            [`adds ${describeShared(shared)}`, ...sharedWarnings(shared)].join(
+              '\n       ',
+            ),
+          );
+          allOk &&= ok;
+        }
+      } catch (error) {
+        report('shared config', false, errorMessage(error));
+        allOk = false;
+      }
+    }
+
     // Schema checks alone miss errors that only surface when profile and project
     // are merged (bad port mappings, unknown dependsOn, ...). Run the same
     // merge `ccpod run` does so validate agrees with it.
     if (profileConfig) {
       try {
         const merged = mergeConfigs(profileConfig, projectConfig ?? null);
-        validateServiceDependencies(merged.services);
+        validateServiceDependencies(
+          merged.services,
+          unlistedServices(profileConfig, projectConfig ?? null, shared),
+        );
         const rejected = explainConfig(profileConfig, projectConfig ?? null);
         if (rejected.errors.length > 0) {
           throw new Error(
@@ -133,6 +176,9 @@ export default defineCommand({
           );
         }
         report('merged config (ports, service dependencies)', true);
+        allOk =
+          checkViaProxy(profileConfig, merged.services, profileDir, cwd) &&
+          allOk;
       } catch (error) {
         report('merged config', false, formatCliError(error));
         allOk = false;
@@ -150,10 +196,42 @@ export default defineCommand({
   },
 });
 
+function checkViaProxy(
+  profile: ProfileConfig,
+  services: ResolvedConfig['services'],
+  profileDir: string,
+  cwd: string,
+): boolean {
+  if (!profile.auth.viaProxy) {
+    return true;
+  }
+  const label = 'auth.viaProxy (upstream, key file, settings.json)';
+  try {
+    const configSourceDir = getConfigSourceDir(profile, profileDir);
+    assertViaProxyWorks(profile.auth, {
+      configSourceDir,
+      // The only variable it looks at, which a project cannot set.
+      env: resolveEnvForwarding(
+        profile.env.filter((e) => /^\s*ANTHROPIC_BASE_URL\s*(=|$)/.test(e)),
+        [],
+        [],
+      ),
+      projectDir: findProjectRoot(cwd),
+      services,
+      settings: readProfileSettings(profile, configSourceDir),
+    });
+    report(label, true);
+    return true;
+  } catch (error) {
+    report(label, false, errorMessage(error));
+    return false;
+  }
+}
+
 function report(label: string, ok: boolean, detail?: string): void {
   console.log(`${ok ? chalk.green('  ✓') : chalk.red('  ✗')}  ${label}`);
   if (detail) {
-    console.log(chalk.dim(`       ${detail}`));
+    console.log(chalk.dim(`       ${printable(detail)}`));
   }
 }
 

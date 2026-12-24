@@ -8,6 +8,11 @@ import {
   loadProfileConfig,
   loadProjectConfig,
 } from '../../config/loader.ts';
+import {
+  applySharedConfig,
+  describeShared,
+  sharedWarnings,
+} from '../../config/shared.ts';
 import { getLastSync } from '../../profile/lock.ts';
 import {
   getCcpodHome,
@@ -18,6 +23,7 @@ import {
 import { sharesStateByDefault } from '../../profile/state-isolation.ts';
 import { detectRuntime } from '../../runtime/detector.ts';
 import { dockerExec } from '../../runtime/docker.ts';
+import { printableLine } from '../../util/printable.ts';
 import { rejectExtraPositionals } from '../args.ts';
 import { validateProfileArg } from '../validate.ts';
 
@@ -42,7 +48,7 @@ function firstLine(value: string): string {
       .find((entry) => entry !== '') ?? '';
   // Redact BEFORE truncating: cutting inside `user:password@` would leave the
   // credential prefix behind with no `@` left for the redactor to match.
-  const redacted = redactLocation(line);
+  const redacted = redactLocation(printableLine(line));
   return redacted.length > DETAIL_MAX
     ? `${redacted.slice(0, DETAIL_MAX)}…`
     : redacted;
@@ -160,6 +166,20 @@ export async function collectChecks(
     return checks;
   }
 
+  try {
+    const { shared } = applySharedConfig(profile, getProfileDir(profileName));
+    if (shared) {
+      const warnings = sharedWarnings(shared);
+      add(
+        'shared config',
+        warnings.length > 0 ? 'warn' : 'ok',
+        [`adds ${describeShared(shared)}`, ...warnings].join('; '),
+      );
+    }
+  } catch (err) {
+    add('shared config', 'fail', errorDetail(err));
+  }
+
   if (profile.auth.type === 'api-key') {
     const envPresent = Boolean(process.env[profile.auth.keyEnv]);
     const keyFilePath = profile.auth.keyFile?.replace(
@@ -177,7 +197,7 @@ export async function collectChecks(
       'auth',
       source ? 'ok' : 'warn',
       source
-        ? `credential source present: ${source} (contents not checked)`
+        ? `credential source present: ${source} (contents not checked)${profile.auth.viaProxy ? '; the key stays on the host' : ''}`
         : `credential availability unknown; set ${profile.auth.keyEnv} or configure auth.keyFile`,
     );
   } else if (profile.auth.type === 'oauth-token') {

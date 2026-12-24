@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { profileConfigSchema } from '../../../src/config/schema.ts';
 
 const spawned: Array<{ args: string[]; env?: Record<string, string> }> = [];
@@ -51,9 +51,30 @@ describe('updatePlugins', () => {
     expect(args.filter((_, i) => args[i - 1] === '-v')).toEqual([
       'vol:/ccpod/plugins',
     ]);
+    expect(args.join(' ')).toContain('--cap-drop ALL');
+    expect(args).toContain('no-new-privileges');
     expect(env).toEqual({ TOKEN: 'secret' });
     expect(args.join(' ')).not.toContain('secret');
     expect(args.slice(-3)).toEqual(['sh', 'a@m', 'b@m']);
     expect(args.join(' ')).toContain('claude plugin marketplace update');
+  });
+
+  it('keeps the key of auth.viaProxy out', async () => {
+    process.env.CCPOD_TEST_KEY = 'sk-SECRET';
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const profile = profileConfigSchema.parse({
+        auth: { keyEnv: 'CCPOD_TEST_KEY', viaProxy: true },
+        config: { source: 'local' },
+        env: ['KEEP=1', 'CCPOD_TEST_KEY', 'COPY=$' + '{CCPOD_TEST_KEY}'],
+        name: 'p',
+        ssh: { agentForward: false },
+      });
+      await updatePlugins('vol', 'img', profile, ['a@m']);
+      expect(spawned[0]?.env).toEqual({ KEEP: '1' });
+    } finally {
+      delete process.env.CCPOD_TEST_KEY;
+      warn.mockRestore();
+    }
   });
 });

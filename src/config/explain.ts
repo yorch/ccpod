@@ -1,6 +1,13 @@
 import { explainProjectEnvEntry } from '../auth/resolver.ts';
 import type { ProfileConfig, ProjectConfig } from '../types/index.ts';
 import { describeRefusedArgs, filterProjectClaudeArgs } from './claude-args.ts';
+import { unlistedProjectServices } from './merger.ts';
+import {
+  describeShared,
+  SHARED_FILE,
+  type SharedReport,
+  sharedFields,
+} from './shared.ts';
 
 export function redactLiteral(_value: string): string {
   return '<redacted>';
@@ -59,13 +66,17 @@ function explainClaudeArgsSource(
   return project.claudeArgs ? 'profile + project' : 'profile';
 }
 
+/** `profile` is the effective one, with what `shared` added to it. */
 export function explainConfig(
   profile: ProfileConfig,
   project: ProjectConfig | null,
+  shared?: SharedReport,
 ) {
   const projectApplied = !profile.isolation && project !== null;
   const ignored: Array<{ path: string; reason: string }> = [];
   const errors: Array<{ path: string; reason: string }> = [];
+  const services = Object.keys(project?.services ?? {});
+  const unlisted = unlistedProjectServices(profile, project);
   if (profile.isolation && project) {
     ignored.push({
       path: '.ccpod.yml',
@@ -77,6 +88,14 @@ export function explainConfig(
         path: 'project.network',
         reason: 'network policy is profile-owned',
       });
+    }
+    for (const key of ['resources', 'security'] as const) {
+      if (project[key] !== undefined) {
+        ignored.push({
+          path: `project.${key}`,
+          reason: `${key} is profile-owned`,
+        });
+      }
     }
     const refusedArgs = profile.allowProjectClaudeArgs
       ? []
@@ -103,6 +122,12 @@ export function explainConfig(
         reason: 'profile allowProjectServices is false',
       });
     }
+    for (const name of unlisted) {
+      ignored.push({
+        path: `project.services.${name}`,
+        reason: 'network is restricted and network.allow does not list it',
+      });
+    }
     for (const [index, entry] of (project.env ?? []).entries()) {
       const decision = explainProjectEnvEntry(
         entry,
@@ -125,7 +150,7 @@ export function explainConfig(
   const projectServicesApply =
     projectApplied &&
     profile.allowProjectServices &&
-    Object.keys(project?.services ?? {}).length > 0;
+    services.length > unlisted.length;
   const sources = {
     allowProject: 'profile',
     auth: 'profile',
@@ -161,6 +186,8 @@ export function explainConfig(
         ? 'profile + loopback-only project ports'
         : 'profile',
     profile: 'selected profile directory',
+    resources: 'profile (project values ignored)',
+    security: 'profile (project values ignored)',
     services: projectServicesApply
       ? project?.merge === 'override'
         ? 'project (override)'
@@ -170,5 +197,25 @@ export function explainConfig(
     state: 'profile',
     stateIsolation: 'profile',
   };
-  return { errors, ignored, sources };
+  for (const field of sharedFields(shared)) {
+    sources[field] =
+      field === 'permissions'
+        ? SHARED_FILE
+        : sources[field].replace(/^profile/, `profile + ${SHARED_FILE}`);
+  }
+  if (!shared) {
+    return { errors, ignored, sources };
+  }
+  for (const message of shared.unknownKeys) {
+    ignored.push({ path: SHARED_FILE, reason: message });
+  }
+  for (const { path, reason } of shared.ignored) {
+    ignored.push({ path: `${SHARED_FILE}: ${path}`, reason });
+  }
+  return {
+    errors,
+    ignored,
+    shared: { adds: describeShared(shared), file: shared.path },
+    sources,
+  };
 }

@@ -114,6 +114,8 @@ describe('buildAnnotatedProfileYaml()', () => {
     expect(parsed.ports.autoDetectMcp).toBe(true);
     expect(parsed.ssh.agentForward).toBe(true);
     expect(parsed.ssh.mountSshDir).toBe(false);
+    expect(parsed.security.privileges).toBe('minimal');
+    expect(parsed.resources).toBeUndefined();
   });
 
   it('includes comments for every section', () => {
@@ -161,6 +163,18 @@ describe('buildAnnotatedProfileYaml()', () => {
       expect(yaml).toContain('type: api-key');
       expect(yaml).toContain('keyFile:');
       expect(yaml).not.toContain('keyEnv');
+    });
+
+    it('renders viaProxy', () => {
+      const yaml = buildAnnotatedProfileYaml({
+        ...baseProfile,
+        auth: { keyEnv: 'K', type: 'api-key', viaProxy: true },
+      });
+      expect(profileConfigSchema.parse(yamlParse(yaml)).auth).toEqual({
+        keyEnv: 'K',
+        type: 'api-key',
+        viaProxy: true,
+      });
     });
 
     it('renders oauth without key fields', () => {

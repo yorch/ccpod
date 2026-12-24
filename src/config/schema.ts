@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { OFFICIAL_IMAGE } from '../constants.ts';
+import { DEFAULT_PIDS_LIMIT, OFFICIAL_IMAGE } from '../constants.ts';
 
 export const PROFILE_NAME_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -108,6 +108,8 @@ export function isHostnameAllowEntry(entry: string): boolean {
   );
 }
 
+const MEMORY_SIZE_MSG = 'must be a size with a unit, such as 512m or 4g';
+
 export const profileConfigSchema = z
   .object({
     allowProjectClaudeArgs: z.boolean().default(false),
@@ -124,13 +126,17 @@ export const profileConfigSchema = z
         type: z
           .enum(['api-key', 'oauth', 'oauth-token', 'proxy'])
           .default('api-key'),
+        // api-key only: keep the key on the host, behind the auth proxy.
+        viaProxy: z.boolean().optional(),
       })
       .default({ keyEnv: 'ANTHROPIC_API_KEY', type: 'api-key' }),
     claudeArgs: z.array(z.string()).default([]),
     config: z.object({
+      allowSharedSetup: z.boolean().default(false),
       path: z.string().optional(),
       ref: gitRefSchema.optional(),
       repo: gitRepoSchema.optional(),
+      shared: z.boolean().default(true),
       source: z.enum(['local', 'git']),
       sync: z.enum(['always', 'daily', 'pin']).default('daily'),
     }),
@@ -176,6 +182,29 @@ export const profileConfigSchema = z
       .default('per-project'),
     plugins: z.array(z.string()).default([]),
     ports: portsConfigSchema,
+    // `prefault`, so that the default of `pids` also applies when the section
+    // is absent.
+    resources: z
+      .object({
+        // Docker refuses more than the host has.
+        cpus: z.number().min(0.01).optional(),
+        memory: z
+          .string({ error: MEMORY_SIZE_MSG })
+          .regex(/^(?!0+(\.0+)?[a-z])\d+(\.\d+)?[mg]b?$/i, MEMORY_SIZE_MSG)
+          .optional(),
+        // Counts threads: an idle session has about 20.
+        pids: z
+          .union([z.number().int().min(64), z.literal('unlimited')], {
+            error: "expected a whole number of at least 64, or 'unlimited'",
+          })
+          .default(DEFAULT_PIDS_LIMIT),
+      })
+      .prefault({}),
+    security: z
+      .object({
+        privileges: z.enum(['docker', 'minimal']).default('minimal'),
+      })
+      .default({ privileges: 'minimal' }),
     services: z.record(serviceNameSchema, serviceConfigSchema).default({}),
     ssh: z
       .object({
@@ -194,6 +223,15 @@ export const profileConfigSchema = z
         code: 'custom',
         message: 'config.repo is required when config.source is "git"',
         path: ['config', 'repo'],
+      });
+    }
+    // Someone who sets it on another type believes the credential is hidden.
+    if (profile.auth.viaProxy && profile.auth.type !== 'api-key') {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'auth.viaProxy needs auth.type: api-key (a login stays on the host with auth.type: proxy)',
+        path: ['auth', 'viaProxy'],
       });
     }
     if (profile.network.filter === 'hostname') {
@@ -252,7 +290,19 @@ export const projectConfigSchema = z.object({
       'Profile name may only contain letters, digits, hyphens, and underscores (max 64 chars)',
     )
     .optional(),
+  // Owned by the profile; known here only to say so.
+  resources: z.unknown().optional(),
+  security: z.unknown().optional(),
   services: z.record(serviceNameSchema, serviceConfigSchema).optional(),
 });
 
+/** The fields a team can share in `ccpod-shared.yml`, see shared.ts. */
+export const sharedConfigSchema = projectConfigSchema
+  .pick({ claudeArgs: true, init: true, services: true })
+  .extend({
+    permissions: profileConfigSchema.shape.permissions,
+    plugins: z.array(z.string()).optional(),
+  });
+
+export type SharedConfig = z.output<typeof sharedConfigSchema>;
 export type ProfileConfigInput = z.input<typeof profileConfigSchema>;
